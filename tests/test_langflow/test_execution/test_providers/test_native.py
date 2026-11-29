@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from laomedo.agents.connections.controllers import ProviderControllers
@@ -286,6 +286,7 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 capability,
                 prepared.plan.graph_digest,
                 worker_graph_digest=prepared.job.graph_digest,
+                admission=Mock(check=AsyncMock()),
             )
             worker = DockerProviderGraphWorker(
                 GraphWorkerSettings(
@@ -370,47 +371,17 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
 
                 # Exercise accountless text composition in the same real native
                 # sandbox. Only the first transport fixture used an inert Agent.
-                from laomedo.integrations.langflow.assistant.catalog import (
-                    ComponentCatalog,
-                )
-                from laomedo.integrations.langflow.assistant.models import DraftGraph
-
-                graph, _ = ComponentCatalog(catalog._registry).compile(
-                    DraftGraph.model_validate(
-                        {
-                            "nodes": [
-                                {
-                                    "key": "join",
-                                    "component_type": "input_output/CombineText",
-                                    "fields": {
-                                        "text1": "Clean",
-                                        "text2": "text workflow",
-                                        "delimiter": " ",
-                                    },
-                                },
-                                {
-                                    "key": "out",
-                                    "component_type": "input_output/TextOutput",
-                                },
-                            ],
-                            "edges": [
-                                {
-                                    "source": "join",
-                                    "output": "combined_text",
-                                    "target": "out",
-                                    "input": "input_value",
-                                }
-                            ],
-                        }
-                    )
-                )
+                graph = self.text_graph(catalog)
                 text = ProviderGraphAdmission(connections, catalog.admission).prepare(
                     owner, "lease", flow, uuid4(), graph, timeout_seconds=60.0
                 )
                 self.assertEqual(text.plan.nodes, ())
                 text_capability = controllers.graph_runs.admit(text.plan)
                 text_dispatcher = ProviderGraphDispatcher(
-                    controllers, text_capability, text.plan.graph_digest
+                    controllers,
+                    text_capability,
+                    text.plan.graph_digest,
+                    admission=Mock(check=AsyncMock()),
                 )
                 text_worker = DockerProviderGraphWorker(
                     worker.settings, text.job, text_dispatcher
@@ -427,6 +398,59 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 if lease.poll() is None:
                     lease.terminate()
                 await asyncio.to_thread(lease.wait, timeout=10)
+
+    def text_graph(self, catalog):
+        """Use literal installed node metadata, independent of assistant authoring."""
+        combined = deepcopy(catalog._registry["input_output"]["CombineText"])
+        output = deepcopy(catalog._registry["input_output"]["TextOutput"])
+        for name, value in {
+            "text1": "Clean",
+            "text2": "text workflow",
+            "delimiter": " ",
+        }.items():
+            combined["template"][name]["value"] = value
+        return {
+            "nodes": [
+                {
+                    "id": "join",
+                    "type": "genericNode",
+                    "data": {
+                        "id": "join",
+                        "type": "CombineText",
+                        "node": combined,
+                    },
+                },
+                {
+                    "id": "out",
+                    "type": "genericNode",
+                    "data": {
+                        "id": "out",
+                        "type": "TextOutput",
+                        "node": output,
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "source": "join",
+                    "target": "out",
+                    "data": {
+                        "sourceHandle": {
+                            "id": "join",
+                            "name": "combined_text",
+                            "dataType": "CombineText",
+                            "output_types": ["Message"],
+                        },
+                        "targetHandle": {
+                            "id": "out",
+                            "fieldName": "input_value",
+                            "inputTypes": ["Message"],
+                            "type": "str",
+                        },
+                    },
+                }
+            ],
+        }
 
 
 @unittest.skipUnless(

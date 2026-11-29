@@ -7,6 +7,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
+from pydantic import SecretStr
+from laomedo.integrations.langflow.authentication.models import (
+    PrivateBrowserContext,
+    PrivateSession,
+)
+from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.integrations.langflow.authentication.errors import (
+    PrivateRequestRefused,
+    PrivateSessionRequired,
+)
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -34,7 +44,24 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
         self.executor = SimpleNamespace(
             browser=Mock(), execute=AsyncMock(side_effect=self.execute)
         )
-        self.routes = ProviderCanvasRoutes("http://127.0.0.1:17885", self.executor)
+        self.context = PrivateBrowserContext(
+            session=PrivateSession(
+                owner_id=self.owner.id, issued_at=1.0, expires_at=9999999999.0
+            ),
+            cookie=SecretStr("fixture-cookie"),
+            upstream_token=SecretStr("fixture-token"),
+        )
+        self.policy = SimpleNamespace(
+            authorize=AsyncMock(return_value=self.context),
+            mutation=Mock(),
+            revalidate_run=AsyncMock(),
+        )
+        self.scope = GitHubConnectionScope(
+            owner_id=self.owner.id, lease_binding=SecretStr("lease"), check=AsyncMock()
+        )
+        self.routes = ProviderCanvasRoutes(
+            "http://127.0.0.1:17885", self.executor, self.policy
+        )
         self.routes.snapshot = AsyncMock(
             return_value=SimpleNamespace(
                 id=uuid4(), data={"nodes": [{"id": "text"}], "edges": []}
@@ -47,7 +74,7 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
     async def authenticated(self):
         return self.owner
 
-    async def execute(self, snapshot, action, actor, run_id, *, on_event=None):
+    async def execute(self, snapshot, action, actor, run_id, *, scope, on_event=None):
         on_event(ProviderWorkerEvent(event="build_start", data={"id": "text"}))
         on_event(
             ProviderWorkerEvent(
@@ -90,6 +117,67 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Actual fixture output", response.text)
         self.assertIn('"type":"RUN_FINISHED"', response.text)
         self.executor.execute.assert_awaited_once()
+        self.assertEqual(self.routes.jobs, {})
+
+    async def test_missing_private_session_or_csrf_refuses_before_flow_lookup(self):
+        for refusal in (PrivateSessionRequired(), PrivateRequestRefused()):
+            with self.subTest(code=refusal.code):
+                self.policy.mutation.side_effect = refusal
+                async with self.client() as client:
+                    response = await client.post(
+                        "/api/v2/workflows", json=self.payload()
+                    )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json(), {"detail": {"code": refusal.code}})
+        self.routes.snapshot.assert_not_awaited()
+        self.executor.execute.assert_not_awaited()
+
+    async def test_queued_output_is_withheld_after_scope_expires_and_task_drains(self):
+        expired, cleaned = asyncio.Event(), asyncio.Event()
+
+        async def execute(*args, on_event=None, **kwargs):
+            on_event(
+                ProviderWorkerEvent(
+                    event="end_vertex",
+                    data={
+                        "build_data": {
+                            "id": "text",
+                            "valid": True,
+                            "data": {"results": {"text": "PRIVATE_QUEUED_OUTPUT"}},
+                        }
+                    },
+                )
+            )
+            expired.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleaned.set()
+
+        self.executor.execute.side_effect = execute
+        identifier = uuid4()
+        adapter = get_stream_adapter(
+            "agui",
+            StreamAdapterContext(
+                run_id=str(identifier),
+                thread_id=str(identifier),
+            ),
+        )
+        events = self.routes.events(
+            self.routes.snapshot.return_value,
+            object(),
+            self.owner,
+            identifier,
+            adapter,
+            scope=self.scope,
+        )
+        await anext(events)
+        await anext(events)
+        await asyncio.wait_for(expired.wait(), 2)
+        self.scope.check.side_effect = PrivateSessionRequired()
+        with self.assertRaises(PrivateSessionRequired):
+            await anext(events)
+        self.assertTrue(cleaned.is_set())
         self.assertEqual(self.routes.jobs, {})
 
     async def test_refused_modes_overrides_and_foreign_origin_never_dispatch(self):
@@ -169,7 +257,9 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             StreamAdapterContext(run_id=str(identifier), thread_id=str(identifier)),
         )
         snapshot = self.routes.snapshot.return_value
-        events = self.routes.events(snapshot, object(), self.owner, identifier, adapter)
+        events = self.routes.events(
+            snapshot, object(), self.owner, identifier, adapter, scope=self.scope
+        )
         await anext(events)
         await entered.wait()
         await events.aclose()
@@ -179,7 +269,7 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
     async def test_stalled_observer_drops_progress_without_aborting_execution(self):
         completed = asyncio.Event()
 
-        async def execute(*args, on_event=None):
+        async def execute(*args, scope, on_event=None):
             for _ in range(PROVIDER_PROGRESS_QUEUE_SIZE + 10):
                 on_event(ProviderWorkerEvent(event="build_start", data={"id": "text"}))
             completed.set()
@@ -192,7 +282,12 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             StreamAdapterContext(run_id=str(identifier), thread_id=str(identifier)),
         )
         events = self.routes.events(
-            self.routes.snapshot.return_value, object(), self.owner, identifier, adapter
+            self.routes.snapshot.return_value,
+            object(),
+            self.owner,
+            identifier,
+            adapter,
+            scope=self.scope,
         )
         await anext(events)
         task = self.routes.jobs[identifier].task

@@ -76,7 +76,7 @@ class ProviderDispatcherTests(unittest.TestCase):
         )
         self.capability = self.controllers.graph_runs.admit(self.plan)
         self.dispatcher = ProviderGraphDispatcher(
-            self.controllers, self.capability, self.plan.graph_digest
+            self.controllers, self.capability, self.plan.graph_digest, admission=Mock()
         )
         self.body = {
             "request_id": str(uuid4()),
@@ -181,7 +181,11 @@ class ProviderDispatcherTests(unittest.TestCase):
         capability = self.controllers.graph_runs.admit(plan)
         fence = SimpleNamespace(check_dispatch=Mock())
         self.dispatcher = ProviderGraphDispatcher(
-            self.controllers, capability, plan.graph_digest, mcp_resources=fence
+            self.controllers,
+            capability,
+            plan.graph_digest,
+            mcp_resources=fence,
+            admission=Mock(),
         )
         slot = self.controllers.graph_native(self.profile, node)
         slot.runner.start_async = Mock(wraps=slot.runner.start_async)

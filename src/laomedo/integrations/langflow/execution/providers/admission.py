@@ -1,5 +1,6 @@
 """Derive saved-provider execution bounds from a trusted effective graph snapshot."""
 
+import asyncio
 import re
 import time
 from pathlib import Path
@@ -14,6 +15,8 @@ from laomedo.agents.connections.models import (
     GraphRunPlan,
 )
 from laomedo.github.contract import repository_from_url, labels_value
+from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.integrations.langflow.graph_admission.models import (
     GitHubCatalogSnapshot,
@@ -33,6 +36,56 @@ from laomedo.integrations.langflow.execution.providers.models import (
     ProviderWorkerJob,
     PublicIssueSelection,
 )
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+)
+
+
+class ProviderRunAdmission:
+    """Host-only live browser authority for one exact isolated run plan."""
+
+    def __init__(self, scope: GitHubConnectionScope, plan: GraphRunPlan):
+        if (
+            not isinstance(scope, GitHubConnectionScope)
+            or scope.owner_id != plan.profile_id
+            or scope.lease_binding.get_secret_value() != plan.lease_hash
+        ):
+            raise ProviderConnectionError("provider_session_required")
+        self.scope, self.deadline = scope, plan.deadline
+        self.loop = asyncio.get_running_loop()
+
+    async def check(self):
+        """Repeat durable lease/activity proof without the initiating access JWT."""
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ProviderConnectionError("provider_session_required")
+        try:
+            await asyncio.wait_for(
+                self.scope.revalidate(),
+                timeout=min(PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS, remaining),
+            )
+        except (PrivateSessionError, asyncio.TimeoutError):
+            raise ProviderConnectionError("provider_session_required") from None
+        if time.monotonic() >= self.deadline:
+            raise ProviderConnectionError("provider_session_required")
+
+    def check_dispatch(self):
+        """Revalidate on the owning loop before and after a worker-thread effect."""
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        remaining = self.deadline - time.monotonic()
+        if current is self.loop or not self.loop.is_running() or remaining <= 0:
+            raise ProviderConnectionError("provider_session_required")
+        future = asyncio.run_coroutine_threadsafe(self.check(), self.loop)
+        try:
+            future.result(
+                timeout=min(PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS, remaining)
+            )
+        except BaseException:
+            future.cancel()
+            raise
 
 
 class ProviderGraphAdmission:

@@ -25,12 +25,14 @@ class ProviderGraphDispatcher:
         graph_digest,
         issues=(),
         *,
+        admission,
         gateway=None,
         activity=None,
         worker_graph_digest=None,
         mcp_resources=None,
     ):
         self.controllers = controllers
+        self.admission = admission
         self.capability = capability
         self.graph_digest = graph_digest
         self.plan = controllers.graph_runs.plan(capability, graph_digest)
@@ -66,6 +68,7 @@ class ProviderGraphDispatcher:
     def request(self, call):
         """Handle one bounded pipe call and fence again before releasing its payload."""
         try:
+            self.admission.check_dispatch()
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
             if call.action == "review":
                 status, payload = 200, self._review(call)
@@ -74,6 +77,7 @@ class ProviderGraphDispatcher:
             else:
                 status, payload = self._http(call)
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
+            self.admission.check_dispatch()
             return ProviderWorkerReply(
                 request_id=call.request_id, status=status, payload=payload
             )

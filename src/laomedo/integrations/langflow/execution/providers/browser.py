@@ -20,6 +20,10 @@ from langflow.api.v1.schemas import SimplifiedAPIRequest
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import RunnerDiagnostics
+from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
+from laomedo.integrations.langflow.authentication.policy import (
+    PrivateGitHubRunAdmission,
+)
 from laomedo.integrations.langflow.execution.providers.models import ProviderCanvasJob
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_PROGRESS_QUEUE_SIZE,
@@ -30,9 +34,19 @@ from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerErr
 class ProviderCanvasRoutes:
     """Own browser HTTP tasks only; native authority stays in ProviderGraphExecutor."""
 
-    def __init__(self, origin, executor):
+    def __init__(self, origin, executor, policy):
         self.origin, self.executor = origin, executor
+        self.policy = policy
         self.jobs = {}
+
+    async def admit(self, request, user):
+        """Capture explicit host-only run authority before reading browser input."""
+        try:
+            context = await self.policy.authorize(request, user)
+            self.policy.mutation(request, context)
+            return PrivateGitHubRunAdmission(self.policy, context).scope()
+        except PrivateSessionError as error:
+            raise HTTPException(403, detail={"code": error.code}) from None
 
     async def payload(self, request, model):
         """Require the explicit same-origin browser and bound the body before parsing."""
@@ -77,7 +91,7 @@ class ProviderCanvasRoutes:
         ]
         return graph
 
-    async def snapshot(self, owner, payload):
+    async def snapshot(self, owner, payload, *, scope):
         """Read an owned Flow and authorize execution before considering a canvas override."""
         from langflow.services.database.models.flow.model import Flow, FlowRead
         from langflow.services.deps import session_scope
@@ -109,11 +123,12 @@ class ProviderCanvasRoutes:
         )
         graph = self.executor.admission.input_graph(graph, payload.input_value, "text")
         prepared = self.executor.validate_graph(UUID(str(owner.id)), identifier, graph)
-        await self.executor.check_registered(prepared)
+        await self.executor.check_registered(prepared, scope=scope)
         return snapshot.model_copy(update={"data": graph}, deep=True)
 
     async def run(self, request: Request, user=Depends(get_current_active_user)):
         """Serve only fresh isolated runs on the existing canvas's AG-UI protocol."""
+        scope = await self.admit(request, user)
         payload = await self.payload(request, WorkflowRunRequest)
         if (
             str(payload.mode.value) != "stream"
@@ -127,7 +142,7 @@ class ProviderCanvasRoutes:
         ):
             raise HTTPException(422, detail={"code": "isolated_graph_unsupported"})
         try:
-            snapshot = await self.snapshot(user, payload)
+            snapshot = await self.snapshot(user, payload, scope=scope)
         except (ValueError, KeyError, GraphWorkerError, ProviderConnectionError):
             raise HTTPException(
                 422, detail={"code": "isolated_graph_unsupported"}
@@ -146,7 +161,7 @@ class ProviderCanvasRoutes:
             ),
         )
         return ProviderCanvasResponse(
-            self.events(snapshot, action, user, identifier, adapter),
+            self.events(snapshot, action, user, identifier, adapter, scope=scope),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -158,7 +173,7 @@ class ProviderCanvasRoutes:
             ("data: " + event.data_json + "\n\n").encode() for event in events
         )
 
-    async def events(self, snapshot, action, user, identifier, adapter):
+    async def events(self, snapshot, action, user, identifier, adapter, *, scope):
         """Stream actual worker observations; a terminal message still needs host completion."""
         queue = ProviderCanvasProgress()
         task = asyncio.create_task(
@@ -167,6 +182,7 @@ class ProviderCanvasRoutes:
                 action,
                 user,
                 identifier,
+                scope=scope,
                 on_event=queue.put_nowait,
             )
         )
@@ -175,7 +191,9 @@ class ProviderCanvasRoutes:
         )
         task.add_done_callback(partial(self.settled, identifier))
         try:
+            await scope.revalidate()
             yield self.frames(adapter.initial_events())
+            await scope.revalidate()
             yield self.frames(
                 adapter.translate(
                     "vertices_sorted",
@@ -186,10 +204,13 @@ class ProviderCanvasRoutes:
                 try:
                     event = await asyncio.wait_for(queue.get(), 1)
                 except asyncio.TimeoutError:
+                    await scope.revalidate()
                     yield b": keep-alive\n\n"
                     continue
+                await scope.revalidate()
                 yield self.frames(adapter.translate(event.event, event.data))
             if queue.dropped:
+                await scope.revalidate()
                 yield self.frames(
                     adapter.translate(
                         "warning",
@@ -199,6 +220,7 @@ class ProviderCanvasRoutes:
                         },
                     )
                 )
+            await scope.revalidate()
             if task.cancelled():
                 yield self.frames(adapter.cancel_events("Cancellation requested."))
             elif task.exception() is not None:
@@ -212,6 +234,7 @@ class ProviderCanvasRoutes:
                 )
             else:
                 yield self.frames(adapter.translate("end", {}))
+                await scope.revalidate()
                 yield self.frames(adapter.final_events())
         finally:
             if not task.done():
@@ -226,6 +249,7 @@ class ProviderCanvasRoutes:
 
     async def stop(self, request: Request, user=Depends(get_current_active_user)):
         """Cancel only this authenticated owner's exact active local canvas task."""
+        await self.admit(request, user)
         payload = await self.payload(request, WorkflowStopRequest)
         owner, identifier = UUID(str(user.id)), UUID(str(payload.job_id))
         self.executor.browser(owner)

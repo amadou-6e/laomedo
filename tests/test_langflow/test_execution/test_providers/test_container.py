@@ -6,10 +6,11 @@ from types import SimpleNamespace
 import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.integrations.langflow.execution.providers.container import (
     DockerProviderGraphWorker,
 )
@@ -53,6 +54,7 @@ class ProviderSupervisorTests(unittest.IsolatedAsyncioTestCase):
         )
         dispatcher = SimpleNamespace(
             observe_node=Mock(),
+            admission=SimpleNamespace(check=AsyncMock()),
             plan=plan,
             controllers=controllers,
             capability="host-only",
@@ -128,6 +130,20 @@ class ProviderSupervisorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(GraphWorkerError):
             await worker._exchange(process, job, threading.Event())
+
+    async def test_quiet_worker_cannot_keep_running_after_browser_expiry(self):
+        worker, job = self.worker()
+        worker.dispatcher.admission.check.side_effect = [
+            None,
+            ProviderConnectionError("provider_session_required"),
+        ]
+        process = SimpleNamespace(
+            stdout=asyncio.StreamReader(),
+            stdin=SimpleNamespace(write=Mock(), drain=self.drain),
+        )
+        with self.assertRaises(ProviderConnectionError):
+            await asyncio.wait_for(worker._exchange(process, job, threading.Event()), 2)
+        self.assertEqual(worker.dispatcher.admission.check.await_count, 2)
 
     async def drain(self):
         """Inert pipe writer; actual framing and terminal validation still execute."""

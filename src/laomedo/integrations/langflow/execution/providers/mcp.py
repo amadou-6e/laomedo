@@ -31,9 +31,10 @@ class RegisteredMcpTool:
 class RegisteredMcpTools:
     """Own only this approved graph's clients, managers and per-Agent grants."""
 
-    def __init__(self, connections, prepared):
+    def __init__(self, connections, prepared, *, admission):
         """Retain the admitted plan on its host loop without opening transports."""
         self.connections = connections
+        self.admission = admission
         self.plan = prepared.plan
         self.selections = prepared.mcps
         self.registry = None
@@ -121,6 +122,7 @@ class RegisteredMcpTools:
 
     async def check(self, selection=None):
         """Recheck metadata and lease without opening connections or decrypting secrets."""
+        await self.admission.check()
         for item in (selection,) if selection is not None else self.selections:
             await self._row(item)
 
@@ -148,6 +150,7 @@ class RegisteredMcpTools:
                 )
                 self.clients.append(client)
             try:
+                await self.check(selection)
                 _, discovered, _ = await asyncio.wait_for(
                     update_tools(
                         server_name=selection.name,
@@ -228,6 +231,7 @@ class RegisteredMcpTools:
         """Load an exact enabled owner/version, decrypting only for approved discovery."""
         from langflow.services.deps import session_scope
 
+        await self.admission.check()
         self.connections.check_lease(self.plan.lease_hash)
         for node in self.plan.nodes:
             account = self.connections.admitted(

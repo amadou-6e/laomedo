@@ -8,6 +8,9 @@ import asyncio
 import threading
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
+import time
+from pydantic import SecretStr
+from laomedo.github.connections.models import GitHubConnectionScope
 
 from langflow.services.auth.context import (
     AuthCredentialContext,
@@ -36,6 +39,9 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.owner, self.flow, self.job_id = uuid4(), uuid4(), uuid4()
+        self.scope = GitHubConnectionScope(
+            owner_id=self.owner, lease_binding=SecretStr("lease"), check=AsyncMock()
+        )
         self.controllers = SimpleNamespace(
             service=Mock(),
             graph_runs=Mock(),
@@ -90,7 +96,12 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.prepared = SimpleNamespace(
-            plan=SimpleNamespace(graph_digest="sha256:" + "a" * 64),
+            plan=SimpleNamespace(
+                graph_digest="sha256:" + "a" * 64,
+                profile_id=self.owner,
+                lease_hash="lease",
+                deadline=time.monotonic() + 60,
+            ),
             job=Mock(),
             issues=(),
             mcps=(),
@@ -106,7 +117,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         response = await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id)
+            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
         )
         self.assertEqual(response.session_id, str(self.job_id))
         self.jobs.create_job.assert_awaited_once()
@@ -119,6 +130,41 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             [{"node_id": "codex", "state": "succeeded"}],
         )
         self.assertTrue(metadata["native_cleanup_confirmed"])
+        self.assertEqual(self.executor.workers, {})
+
+    async def test_expired_scope_never_creates_job_or_dispatches_model(self):
+        from laomedo.integrations.langflow.authentication.errors import (
+            PrivateSessionRequired,
+        )
+
+        self.scope.check.side_effect = PrivateSessionRequired()
+        with self.assertRaises(ProviderConnectionError):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+            )
+        self.jobs.create_job.assert_not_awaited()
+        self.controllers.graph_runs.admit.assert_not_called()
+        self.worker_factory.assert_not_called()
+
+    async def test_completed_native_output_is_withheld_when_lease_expires(self):
+        from laomedo.integrations.langflow.authentication.errors import (
+            PrivateSessionRequired,
+        )
+
+        self.scope.check.side_effect = [None, None, PrivateSessionRequired()]
+        with self.assertRaises(ProviderConnectionError):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+            )
+        self.worker.run.assert_awaited_once()
         self.assertEqual(self.executor.workers, {})
 
     async def test_host_refusal_survives_worker_generic_failure(self):
@@ -135,7 +181,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
             await self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         self.assertEqual(
             self.jobs.update_job_metadata.call_args.args[1][
@@ -159,7 +209,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             ProviderConnectionError, "skill_revision_unavailable"
         ):
             await self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         self.assertEqual(
             self.jobs.update_job_status.call_args.args[1].value, "completed"
@@ -184,7 +238,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
             await self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         self.worker_factory.assert_not_called()
         self.controllers.finish_graph.assert_called_once()
@@ -204,7 +262,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(McpError):
                 await self.executor.execute(
-                    self.snapshot, self.request, self.actor, str(self.job_id)
+                    self.snapshot,
+                    self.request,
+                    self.actor,
+                    str(self.job_id),
+                    scope=self.scope,
                 )
         self.worker_factory.assert_not_called()
         self.controllers.graph_runs.admit.assert_not_called()
@@ -227,7 +289,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             return_value=resources,
         ):
             await self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         self.assertIs(self.executor.mcp_resources[self.job_id], resources)
         self.assertFalse(
@@ -254,7 +320,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.controllers.prepare_graph.side_effect = prepare
         task = asyncio.create_task(
             self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         )
         self.assertTrue(await asyncio.to_thread(entered.wait, 2))
@@ -296,7 +366,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.request.input_value = "Approved text"
         self.request.input_type = "text"
         await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id)
+            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
         )
         admitted = self.executor.admission.prepare.call_args.args[-1]
         self.assertEqual(
@@ -309,7 +379,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.create_job.side_effect = RuntimeError("duplicate job UUID")
         with self.assertRaises(RuntimeError):
             await self.executor.execute(
-                self.snapshot, self.request, self.actor, str(self.job_id)
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
             )
         self.worker_factory.assert_not_called()
         self.controllers.graph_runs.admit.assert_not_called()
@@ -322,6 +396,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
                 self.request,
                 SimpleNamespace(id=uuid4()),
                 str(self.job_id),
+                scope=self.scope,
             )
         set_current_auth_context(AuthCredentialContext(method="api_key"))
         with self.assertRaises(ProviderConnectionError):
@@ -339,7 +414,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_unconfirmed_cleanup_is_retained_and_never_reported_confirmed(self):
         self.worker.stops = None
         await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id)
+            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
         )
         self.assertIs(self.executor.uncertain[self.job_id], self.worker)
         self.assertFalse(

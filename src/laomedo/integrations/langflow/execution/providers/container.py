@@ -84,6 +84,7 @@ class DockerProviderGraphWorker(DockerGraphWorker):
             raise GraphWorkerError()
 
     async def _authorize_job(self, job, first_vertex):
+        await self.dispatcher.admission.check()
         if self._remaining(job.job_id) is None:
             raise GraphWorkerError()
         for node in self.plan.nodes:
@@ -121,6 +122,7 @@ class DockerProviderGraphWorker(DockerGraphWorker):
         self._pending.add(pending)
         try:
             while True:
+                await self.dispatcher.admission.check()
                 remaining = self._remaining(self.job_id)
                 if cancelled.is_set() or remaining is None or remaining <= 0:
                     raise GraphWorkerError()
@@ -155,6 +157,7 @@ class DockerProviderGraphWorker(DockerGraphWorker):
         await process.stdin.drain()
         request_id = 0
         while True:
+            await self.dispatcher.admission.check()
             remaining = self._remaining(job.job_id)
             if cancelled.is_set() or remaining is None or remaining <= 0:
                 raise GraphWorkerError()
@@ -165,6 +168,7 @@ class DockerProviderGraphWorker(DockerGraphWorker):
             except asyncio.TimeoutError:
                 continue
             message = GraphWorkerChannel.read_message(BytesIO(data))
+            await self.dispatcher.admission.check()
             if "event" in message:
                 result = GraphWorkerResult.model_validate(message)
                 if result.job_id != job.job_id:
@@ -192,6 +196,7 @@ class DockerProviderGraphWorker(DockerGraphWorker):
                 )
             else:
                 reply = await self._request(call, cancelled)
+            await self.dispatcher.admission.check()
             output = BytesIO()
             GraphWorkerChannel.write_message(output, reply.model_dump(mode="json"))
             process.stdin.write(output.getvalue())

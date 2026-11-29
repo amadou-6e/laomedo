@@ -38,6 +38,7 @@ class ProviderAppSettings(BaseSettings):
 PROVIDER_WORKER_MODULE = "laomedo.integrations.langflow.execution.providers"
 PROVIDER_EVENT_BYTES = 256 * 1024
 PROVIDER_PROGRESS_QUEUE_SIZE = 64
+PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS = 30.0
 PROVIDER_STATUS_FIELDS = frozenset(
     {
         "run_id",

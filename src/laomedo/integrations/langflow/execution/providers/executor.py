@@ -12,6 +12,7 @@ from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.host.mediation.store import MediationStore
 from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,
+    ProviderRunAdmission,
 )
 from laomedo.integrations.langflow.execution.providers.container import (
     DockerProviderGraphWorker,
@@ -67,12 +68,16 @@ class ProviderGraphExecutor:
             owner, browser.lease_hash, flow_id or uuid4(), uuid4(), graph
         )
 
-    async def check_registered(self, prepared):
+    async def check_registered(self, prepared, *, scope):
         """Dry-check registered ownership/version without discovery or native grants."""
+        admission = ProviderRunAdmission(scope, prepared.plan)
+        await admission.check()
         if prepared.mcps:
-            await RegisteredMcpTools(self.controllers.service, prepared).check()
+            await RegisteredMcpTools(
+                self.controllers.service, prepared, admission=admission
+            ).check()
 
-    async def execute(self, snapshot, request, actor, run_id, *, on_event=None):
+    async def execute(self, snapshot, request, actor, run_id, *, scope, on_event=None):
         """Project the actual isolated result into the existing assistant evidence owner."""
         from lfx.graph.schema import RunOutputs
         from langflow.api.v1.schemas import RunResponse
@@ -95,6 +100,8 @@ class ProviderGraphExecutor:
         prepared = self.admission.prepare(
             owner, browser.lease_hash, UUID(str(snapshot.id)), job_id, graph
         )
+        admission = ProviderRunAdmission(scope, prepared.plan)
+        await admission.check()
         if request.output_component in {item.vertex_id for item in prepared.mcps}:
             raise ProviderConnectionError("mcp_tool_not_selected")
         job = prepared.job.model_copy(
@@ -121,11 +128,14 @@ class ProviderGraphExecutor:
             created = True
             await jobs.update_job_status(job_id, JobStatus.IN_PROGRESS)
             if prepared.mcps:
-                resources = RegisteredMcpTools(self.controllers.service, prepared)
+                resources = RegisteredMcpTools(
+                    self.controllers.service, prepared, admission=admission
+                )
                 self.mcp_resources[job_id] = resources
                 plan = await resources.prepare()
                 prepared = prepared.model_copy(update={"plan": plan})
             capability = self.controllers.graph_runs.admit(prepared.plan)
+            await admission.check()
             await self._prepare_native(capability, prepared.plan.graph_digest)
             gateway = await asyncio.to_thread(self._public_gateway, prepared)
             from laomedo.agents.activity.settings import Settings as ActivitySettings
@@ -148,6 +158,7 @@ class ProviderGraphExecutor:
                 activity=activity,
                 worker_graph_digest=job.graph_digest,
                 mcp_resources=self.mcp_resources.get(job_id),
+                admission=admission,
             )
             worker = DockerProviderGraphWorker(self.settings, job, dispatcher)
             worker.on_event = on_event
@@ -159,7 +170,7 @@ class ProviderGraphExecutor:
                 raise GraphWorkerError()
             succeeded = True
             # Native completion is independent of permission to release its outputs.
-            self.browser(owner)
+            await admission.check()
             await asyncio.to_thread(self.admission.check_resources, graph)
             if job_id in self.mcp_resources:
                 await self.mcp_resources[job_id].check()

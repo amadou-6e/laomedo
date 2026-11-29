@@ -234,7 +234,13 @@ class ProviderControllerTests(unittest.TestCase):
         self.assertFalse(self.manager.stop(self.profile, self.one))
         slot = self.manager.slots[(self.profile, self.one, 1, "assistant")]
         self.assertEqual(slot.runner.status(record["run_id"])["status"], "cancelled")
-        self.assertTrue(self.manager.stop(self.profile, self.one))
+        # The HTTP response can arrive before its handler releases the operation
+        # receipt. Stop correctly refuses that still-live request; wait for the
+        # actual cleanup boundary rather than assuming send() finished it.
+        deadline = time.monotonic() + 3
+        while not self.manager.stop(self.profile, self.one):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
         with self.assertRaises(ProviderConnectionError):
             self.manager.assistant_endpoint(self.profile, self.one, 2)
         with self.assertRaises(ProviderConnectionError):

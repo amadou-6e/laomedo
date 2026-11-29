@@ -23,6 +23,19 @@ and anonymous public Issue reads. It never starts a native Langflow application
 inside the account broker. The isolated worker has no network, host mounts,
 Docker socket, account stores, runner tokens or review grants.
 
+`ProviderRunAdmission` in `admission.py` binds the authenticated browser adapter's
+host-only `GitHubConnectionScope` to the exact plan owner and lease. Its `check`
+revalidates the durable private lease and active ordinary profile; it does not
+retain the initiating JWT. `check_dispatch` bridges worker threads back to the
+host loop with the plan deadline, refusing calls from that loop instead of
+deadlocking it. No scope or callback is serialized into a worker or graph.
+The executor requires this explicit admission before creating a job. Dispatch,
+MCP discovery/calls, worker progress, queued browser events and final output
+repeat the check. Expiry withholds output and drains cleanup without replay.
+Browser run and stop requests require the private policy's same-origin and CSRF
+proof before parsing their bodies. Cancelling cleanup remains possible after
+revocation; revocation cannot restore authority for another effect.
+
 ## Layout and responsibilities
 
 `models.py` owns the credential-free `ProviderWorkerJob`, per-vertex virtual
