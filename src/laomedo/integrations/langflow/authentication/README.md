@@ -1,5 +1,30 @@
 # Private browser session admission
 
+`provider.py` owns the opt-in `ProviderBrokerRuntime` application and its
+`ProviderBrowserRoutes`. It extends the credential-only factory with fixed
+installed metadata, private data-only Flow reads/writes, and the isolated v2
+canvas adapter. It never mounts native graph execution, component evaluation,
+file upload, publication or dynamic template APIs. `configuration` disables
+custom components; `admit_flow_write` validates trusted effective source and
+refuses filesystem/publication/MCP credential fields before native persistence.
+Flow mutations require the current private browser policy and CSRF proof;
+PATCH is admitted only by this explicit Flow caller, not private controls by
+default. Bounded duplicate-free JSON uses the shared private request reader.
+`validation_failure` suppresses native validation inputs so rejected values
+cannot reflect credential-shaped text in an error response.
+`ProviderBrokerRuntime.admit_source` checks the explicit clean source export for
+links, repository metadata and environment files. `create_app` installs the
+shared MCP registry, host executor and curated browser routes; `configure_app`
+is the trusted composition hook for a dependent feature's additional routes.
+No assistant compiler or runtime is imported here. `lifespan` owns readiness,
+cancels/drains its canvas tasks and closes/reconciles revoked worker resources
+before native service teardown. An inactive launcher cannot select this app
+implicitly; normal custom-code deployments remain separate.
+`admit_public_roots` requires absolute installed component/frontend directories,
+disjoint from profile and private state. The compiled frontend must contain its
+index and no repository metadata, environment files, links or reparse points.
+This prevents a mistaken static-root selection from publishing private state.
+
 `broker.py` owns `PrivateBrokerRuntime`, the trusted process application factory.
 `create_app` builds a separate FastAPI application with only explicit native login/session
 routes, the current-profile projection, owned profile registration and private

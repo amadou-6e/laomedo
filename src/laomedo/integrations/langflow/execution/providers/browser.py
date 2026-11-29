@@ -26,6 +26,7 @@ from laomedo.integrations.langflow.authentication.policy import (
 )
 from laomedo.integrations.langflow.execution.providers.models import ProviderCanvasJob
 from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_GRAPH_BODY_BYTES,
     PROVIDER_PROGRESS_QUEUE_SIZE,
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
@@ -59,7 +60,7 @@ class ProviderCanvasRoutes:
         data = bytearray()
         async for chunk in request.stream():
             data.extend(chunk)
-            if len(data) > 16 * 1024 * 1024:
+            if len(data) > PROVIDER_GRAPH_BODY_BYTES:
                 raise HTTPException(413, detail={"code": "assistant_input_invalid"})
         try:
             return model.model_validate_json(bytes(data))

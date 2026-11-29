@@ -75,6 +75,10 @@ checks do not establish real transport acceptance. A local OS user directly
 editing the database or signing credentials is outside this convenience-lock
 trust boundary.
 
+`ProfileCookieBoundary.outermost` moves its existing registration outside later
+authentication middleware before the ASGI stack is built. It refuses missing,
+duplicate or already-running registrations rather than adding a second translator.
+
 `ProfileCookieBoundary` gives the upstream access, refresh and store-key cookies
 and the private GitHub session cookie a port-specific browser name. The app
 installs it outside the private session adapter, so both see canonical cookie

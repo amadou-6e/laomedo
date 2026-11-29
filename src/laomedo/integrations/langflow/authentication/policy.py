@@ -209,7 +209,9 @@ class PrivateAccessPolicy:
         if self.store.resolve(context.cookie, owner) is None:
             raise PrivateSessionRequired()
 
-    def mutation(self, request, context: PrivateBrowserContext):
+    def mutation(
+        self, request, context: PrivateBrowserContext, *, methods=frozenset({"POST"})
+    ):
         """Require exact origin and one explicit proof before reading a mutation body."""
         proofs = [
             value
@@ -217,7 +219,7 @@ class PrivateAccessPolicy:
             if key.lower() == PRIVATE_CSRF_HEADER.encode()
         ]
         if (
-            request.method != "POST"
+            request.method not in methods
             or not self.same_origin(request)
             or len(proofs) != 1
             or not compare_digest(proofs[0], self.csrf(context).encode())

@@ -78,6 +78,9 @@ class ProviderCatalogTests(unittest.TestCase):
         self.assertEqual(
             catalog.admission.classification("LaomedoLocalSkill"), "LaomedoLocalSkill"
         )
+        self.assertEqual(
+            catalog.admission.classification("LaomedoGitHubPR"), "LaomedoGitHubPR"
+        )
 
     def _read(self, path, *args, **kwargs):
         """Refuse known credential files while allowing trusted component sources."""

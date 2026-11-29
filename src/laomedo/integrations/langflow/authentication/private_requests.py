@@ -85,7 +85,7 @@ async def admit_private_request(request, user, *, mutating=False):
     return PrivateGitHubAdmission(policy, context).scope()
 
 
-async def read_private_json(request):
+async def read_private_json(request, *, max_bytes=CONNECTION_BODY_BYTES):
     """Read bounded JSON only; never echo raw payload or decode diagnostics."""
     if (
         request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -94,7 +94,7 @@ async def read_private_json(request):
         raise GitHubConnectionInputError()
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > CONNECTION_BODY_BYTES:
+        if len(data) + len(chunk) > max_bytes:
             raise GitHubConnectionInputError()
         data.extend(chunk)
     try:

@@ -366,6 +366,23 @@ class PrivateAccessPolicyTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(), self.assertRaises(PrivateRequestRefused):
                 self.policy.mutation(request, context)
 
+    async def test_flow_patch_requires_explicit_method_and_the_same_private_proof(self):
+        context = await self.policy.authorize(self.request(), self.user)
+        request = self.request(
+            method="PATCH",
+            origin=self.settings.origin,
+            extra=((b"x-laomedo-csrf", self.policy.csrf(context).encode()),),
+        )
+        with self.assertRaises(PrivateRequestRefused):
+            self.policy.mutation(request, context)
+        self.policy.mutation(request, context, methods=frozenset({"POST", "PATCH"}))
+        with self.assertRaises(PrivateRequestRefused):
+            self.policy.mutation(
+                self.request(method="PATCH", origin=self.settings.origin),
+                context,
+                methods=frozenset({"POST", "PATCH"}),
+            )
+
     async def test_callback_has_separate_navigation_and_live_session_admission(self):
         request = self.request(
             fetch_site="cross-site",

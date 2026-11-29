@@ -1,6 +1,7 @@
 {
   "activity_capture_boundary_ambiguous": {"title": "Activity could not be recorded", "description": "The app found conflicting activity recording settings.", "recovery": "Check the run's actual status before trying again. Ask the operator to correct the activity configuration."},
   "activity_native_capture_required": {"title": "Activity could not be recorded", "description": "The app could not set up activity recording for this run.", "recovery": "Check the run's actual status before trying again. Ask the operator to check the activity configuration."},
+  "isolated_graph_unsupported": {"title": "Check this flow", "description": "This flow contains settings that cannot run safely with saved accounts.", "recovery": "Use supported nodes and check their connections before running again."},
   "isolated_graph_worker_required": {"title": "This flow needs isolated execution", "description": "The current app cannot safely run this connected Agent workflow.", "recovery": "Use the app's isolated graph runtime. Ask the operator to configure it before running this flow."},
   "profile_cookie_boundary_unavailable": {"title": "The app could not start safely", "description": "Your local sign-in could not be set up. Saved profiles have not been changed.", "recovery": "Restart the app. If the problem continues, ask the operator to check the startup log."},
   "provider_run_not_settled": {"title": "The source run is still active", "description": "Its workspace is not ready for review yet.", "recovery": "Wait for the run to finish, then try again."},

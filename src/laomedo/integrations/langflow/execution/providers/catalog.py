@@ -23,6 +23,7 @@ class ProviderComponentCatalog:
         ("claude_agent.py", "LaomedoClaudeAgent"),
         ("opencode_agent.py", "LaomedoOpenCodeAgent"),
         ("github_issue.py", "LaomedoGitHubIssue"),
+        ("github_pr.py", "LaomedoGitHubPR"),
         ("skill.py", "LaomedoLocalSkill"),
     )
 
