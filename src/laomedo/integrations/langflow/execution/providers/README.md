@@ -40,6 +40,9 @@ revalidates the durable private lease and active ordinary profile; it does not
 retain the initiating JWT. `check_dispatch` bridges worker threads back to the
 host loop with the plan deadline, refusing calls from that loop instead of
 deadlocking it. No scope or callback is serialized into a worker or graph.
+`ProviderCanvasRoutes.snapshot` checks catalog policy and the complete effective
+graph before selecting a node Run's ancestors. Disconnected or otherwise
+unreachable edited source cannot disappear behind partial-run filtering.
 The executor requires this explicit admission before creating a job. Dispatch,
 MCP discovery/calls, worker progress, queued browser events and final output
 repeat the check. Expiry withholds output and drains cleanup without replay.

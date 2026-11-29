@@ -201,11 +201,12 @@ class ProviderCanvasRoutes:
                 deep=True
             )
         graph = payload.data if payload.data is not None else snapshot.data
-        if payload.stop_component_id:
-            graph = self.through(graph, payload.stop_component_id)
         _validate_catalog_policy_for_write(
             graph, snapshot=get_catalog_policy_service().snapshot
         )
+        graph = self.executor.catalog.admission.effective_graph(graph)
+        if payload.stop_component_id:
+            graph = self.through(graph, payload.stop_component_id)
         graph = self.executor.admission.input_graph(graph, payload.input_value, "text")
         return snapshot.model_copy(update={"data": graph}, deep=True)
 
