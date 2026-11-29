@@ -22,6 +22,10 @@ from laomedo.github.connections.models import (
     GitHubResponseBinding,
     GitHubTokenConnectRequest,
 )
+from laomedo.github.interface.issues.settings import Settings as IssueServiceSettings
+from laomedo.github.interface.pull_requests.settings import (
+    Settings as PRServiceSettings,
+)
 from laomedo.integrations.langflow.authentication.errors import PrivateSessionRequired
 from laomedo.integrations.langflow.authentication.policy import PrivateGitHubAdmission
 from laomedo.integrations.langflow.authentication.private_requests import (
@@ -51,7 +55,13 @@ async def _index_response(request, scope, outcome=None):
 async def connection_capability(request: Request):
     """Expose explicit deployment availability only, without account or owner data."""
     return JSONResponse(
-        {"enabled": hasattr(request.app.state, "private_github_connections")},
+        {
+            "enabled": hasattr(request.app.state, "private_github_connections"),
+            "host_connections": {
+                "issue": bool(IssueServiceSettings().url.strip()),
+                "pr": bool(PRServiceSettings().url.strip()),
+            },
+        },
         headers={"Cache-Control": "no-store"},
     )
 

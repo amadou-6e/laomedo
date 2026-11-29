@@ -24,8 +24,14 @@ export function isPRNode(data: any): boolean {
   return (kind.match(/^ext:[^:]+:([^@]+)@.+$/)?.[1] ?? kind) === "LaomedoGitHubPR";
 }
 
-export function isPRControlHidden(data: any, name: string): boolean {
-  return isPRNode(data) && ["discovery_status", "state", "labels", "github_connection"].includes(name);
+export function isIssueNode(data: any): boolean {
+  const kind = data?.node?.name || data?.node?.type || data?.type || "";
+  return (kind.match(/^ext:[^:]+:([^@]+)@.+$/)?.[1] ?? kind) === "LaomedoGitHubIssue";
+}
+
+export function isGitHubControlHidden(data: any, name: string): boolean {
+  return (isIssueNode(data) && name === "github_connection") ||
+    (isPRNode(data) && ["discovery_status", "state", "labels", "github_connection"].includes(name));
 }
 
 export function prFieldRank(data: any, name: string): number {

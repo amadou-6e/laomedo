@@ -1,4 +1,15 @@
-import type { PrivateGitHubNodeRead } from "../models";
+import type { GitHubNodeKind, PrivateGitHubNodeRead } from "../models";
+
+/** Configuration metadata only. A configured host service is not a saved account. */
+export async function nodeConnectionCapabilities(kind: GitHubNodeKind) {
+  try {
+    const response = await fetch("/api/v1/laomedo/github-connections-capability", {
+      headers: {}, credentials: "same-origin", cache: "no-store",
+    });
+    const value = response.ok ? await response.json() : null;
+    return { enabled: value?.enabled === true, host: value?.host_connections?.[kind] === true };
+  } catch { return { enabled: false, host: false }; }
+}
 
 /** Private browser reads never authorize a graph run or a GitHub modification. */
 export async function privateNodeRequest(

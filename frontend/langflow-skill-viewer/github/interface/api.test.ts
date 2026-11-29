@@ -1,4 +1,4 @@
-import { privateNodeRequest } from "./api";
+import { nodeConnectionCapabilities, privateNodeRequest } from "./api";
 
 const selection = {
   connection_id: "selected-account", repository_url: "https://github.com/owner/private",
@@ -6,6 +6,14 @@ const selection = {
 };
 const originalFetch = global.fetch;
 afterEach(() => { global.fetch = originalFetch; });
+
+test("node capability uses only explicit deployment booleans", async () => {
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: true, host_connections: { issue: true, pr: false } }) });
+  expect(await nodeConnectionCapabilities("issue")).toEqual({ enabled: true, host: true });
+  expect(await nodeConnectionCapabilities("pr")).toEqual({ enabled: true, host: false });
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: "true", host_connections: { issue: "https://operator.invalid" } }) });
+  expect(await nodeConnectionCapabilities("issue")).toEqual({ enabled: false, host: false });
+});
 
 test("selected private reads carry browser admission and the exact resource selection", async () => {
   const request = jest.fn()

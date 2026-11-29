@@ -16,6 +16,7 @@ from laomedo.integrations.langflow.authentication.connections import (
     app_registration_callback,
     connection_action,
     connection_callback,
+    connection_capability,
     connection_index,
 )
 from laomedo.integrations.langflow.authentication.errors import PrivateRequestRefused
@@ -83,6 +84,32 @@ class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
                 "app": self.app,
             },
             self.receive,
+        )
+
+    async def test_capability_exposes_only_explicit_service_configuration(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "LAOMEDO_GITHUB_ISSUE_URL": "https://operator.invalid/issue",
+                "LAOMEDO_GITHUB_PR_URL": "  ",
+            },
+        ):
+            response = await connection_capability(self.request(method="GET"))
+        self.assertEqual(
+            json.loads(response.body),
+            {"enabled": True, "host_connections": {"issue": True, "pr": False}},
+        )
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn(b"operator.invalid", response.body)
+        del self.app.state.private_github_connections
+        with patch.dict(
+            "os.environ",
+            {"LAOMEDO_GITHUB_ISSUE_URL": "", "LAOMEDO_GITHUB_PR_URL": ""},
+        ):
+            response = await connection_capability(self.request(method="GET"))
+        self.assertEqual(
+            json.loads(response.body),
+            {"enabled": False, "host_connections": {"issue": False, "pr": False}},
         )
 
     async def test_inventory_uses_csrf_admission_and_exact_pending_identity(self):

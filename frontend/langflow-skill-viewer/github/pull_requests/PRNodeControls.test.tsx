@@ -20,11 +20,23 @@ jest.mock("@/utils/reactflowUtils", () => ({ scapedJSONStringfy: JSON.stringify 
 jest.mock("./utils", () => ({ findPrimaryInput: () => ({ displayHandleMap: new Map([["pr_context", true]]), primaryInputFieldName: "pr_context" }) }));
 jest.mock("../NodeInputField", () => ({ __esModule: true, default: (props: any) => <input aria-label={props.name} data-handle={String(props.displayHandle)} defaultValue={props.data.node.template[props.name].value || ""} /> }));
 jest.mock("@/components/laomedoErrors/NodeErrorNotice", () => ({ __esModule: true, default: ({ label }: any) => <button>{label}</button> }));
-jest.mock("@/modals/github/pull_requests/PRAccountControls", () => ({ __esModule: true, default: () => null }));
+jest.mock("@/modals/github/interface/GitHubAccountControls", () => ({ __esModule: true, default: ({ kind, mode }: any) => <div data-testid={`${kind}-${mode}`} /> }));
 jest.mock("@/modals/skillFilesModal/private/PrivateSkillControls", () => ({ __esModule: true, default: () => null, SkillSourceSuggestions: () => <input aria-label="repository_url" /> }));
 function draw(data: any, showNode = true) {
   return <RenderInputParameters data={data} types={{}} isToolMode={false} showNode={showNode} shownOutputs={[]} showHiddenOutputs={false} />;
 }
+
+test.each(["pr", "issue"])("%s canvas renders the shared connection before the repository and private target", kind => {
+  const data = node();
+  data.type = kind === "pr" ? "LaomedoGitHubPR" : "LaomedoGitHubIssue";
+  data.node.template.github_connection = { ...scalar, show: true, value: "account" };
+  if (kind === "issue") data.node.template.issue_choice = { ...scalar, value: "#7" };
+  render(draw(data));
+  expect(screen.queryByRole("textbox", { name: "github_connection" })).toBeNull();
+  const repository = screen.getByRole("textbox", { name: "repository_url" });
+  expect(screen.getByTestId(`${kind}-account`).compareDocumentPosition(repository) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByTestId(`${kind}-selector`)).toBeInTheDocument();
+});
 test("saved graphs hide State and Labels, keep inline error and sockets without rewriting values", () => {
   const data = node(); const saved = JSON.stringify(data);
   render(draw(data));

@@ -13,10 +13,10 @@ import NodeInputField from "../NodeInputField";
 import { findPrimaryInput } from "./utils";
 import AgentAdvancedControls, { advancedAgentFields, isAgentControlHidden } from "./AgentAdvancedControls";
 import { advancedSkillFields, isConnectedSkillSetting, isGitHubSkillNode, isSkillControlHidden, isSkillNode, skillFieldInfo, skillSourceError, SKILL_SOURCE_ERROR_CODE } from "./SkillNodeControls";
-import { isPRNode, isPRControlHidden, isVisiblePRState, prFieldRank, prFeedback, PR_DISCOVERY_ERROR_CODE } from "./PRNodeControls";
+import { isPRNode, isIssueNode, isGitHubControlHidden, isVisiblePRState, prFieldRank, prFeedback, PR_DISCOVERY_ERROR_CODE } from "./PRNodeControls";
 import NodeErrorNotice from "@/components/laomedoErrors/NodeErrorNotice";
 import PrivateSkillControls, { SkillSourceSuggestions } from "@/modals/skillFilesModal/private/PrivateSkillControls";
-import PRAccountControls from "@/modals/github/pull_requests/PRAccountControls";
+import GitHubAccountControls from "@/modals/github/interface/GitHubAccountControls";
 
 const RenderInputParameters = ({
   data,
@@ -29,10 +29,11 @@ const RenderInputParameters = ({
   const edges = useFlowStore((state) => state.edges);
   const [nativeSource, setNativeSource] = useState(false);
   const feedback = prFeedback(data);
+  const githubKind = isPRNode(data) ? "pr" : isIssueNode(data) ? "issue" : undefined;
 
   const templateFields = useMemo(() => {
     return Object.keys(data.node?.template || {})
-      .filter((templateField) => !isInternalField(templateField) && !isAgentControlHidden(data, templateField, edges) && !isSkillControlHidden(data, templateField) && !isPRControlHidden(data, templateField))
+      .filter((templateField) => !isInternalField(templateField) && !isAgentControlHidden(data, templateField, edges) && !isSkillControlHidden(data, templateField) && !isGitHubControlHidden(data, templateField))
       .sort((a, b) =>
         prFieldRank(data, a) - prFieldRank(data, b) || sortToolModeFields(
           a,
@@ -132,8 +133,8 @@ const RenderInputParameters = ({
 
       return (
         <Fragment key={memoizedKey}>
-        {showNode && isPRNode(data) && templateField === "repository_url" && <PRAccountControls data={data} mode="account" />}
-        {showNode && isPRNode(data) && templateField === "pr_choice" && data.node?.template?.github_connection?.value ? <PRAccountControls data={data} mode="selector" /> : showNode && ((isSkillNode(data) && templateField === "source") || (isPRNode(data) && templateField === "repository_url")) && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} fieldName={templateField} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
+        {showNode && githubKind && templateField === "repository_url" && <GitHubAccountControls data={data} kind={githubKind} mode="account" />}
+        {showNode && githubKind && templateField === (githubKind === "pr" ? "pr_choice" : "issue_choice") && data.node?.template?.github_connection?.value ? <GitHubAccountControls data={data} kind={githubKind} mode="selector" /> : showNode && ((isSkillNode(data) && templateField === "source") || (githubKind && templateField === "repository_url")) && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} fieldName={templateField} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
           lastInput={
             !(shownOutputs.length > 0 || showHiddenOutputs || (!advanced && advancedFields.length > 0)) &&
             idx === fields.length - 1

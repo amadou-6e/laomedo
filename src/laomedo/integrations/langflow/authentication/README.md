@@ -1,5 +1,10 @@
 # Private browser session admission
 
+`connections.connection_capability` publishes deployment booleans only: saved
+account support and whether each explicit host Issue/PR service URL is configured.
+It never tests a credential, exposes a URL, or grants access. Connection selectors
+use this metadata to distinguish an unconfigured host service from a saved account.
+
 `provider.py` owns the opt-in `ProviderBrokerRuntime` application and its
 `ProviderBrowserRoutes`. It extends the credential-only factory with fixed
 installed metadata, private data-only Flow reads/writes, and the isolated v2
