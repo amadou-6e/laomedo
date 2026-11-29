@@ -280,6 +280,7 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
             connections.scope(),
             flow_id=flow_id,
             graph=native.graph,
+            selections=(selection,),
             job_id=job_id,
             approved=False,
         )

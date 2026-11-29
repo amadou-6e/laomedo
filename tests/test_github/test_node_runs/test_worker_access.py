@@ -61,6 +61,7 @@ class GitHubWorkerAccessTests(unittest.IsolatedAsyncioTestCase):
             self.connections.scope(),
             flow_id=flow,
             graph=graph,
+            selections=(selection,),
             job_id=self.job,
             approved=False,
         )
@@ -132,6 +133,7 @@ class GitHubWorkerAccessTests(unittest.IsolatedAsyncioTestCase):
             self.connections.scope(),
             flow_id=flow,
             graph=graph,
+            selections=(selection,),
             job_id=job,
             approved=False,
         )

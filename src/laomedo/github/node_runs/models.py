@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from laomedo.github.connections.models import (
     GitHubConnectionScope,
+    GitHubPrincipal,
     GitHubReadAuthorization,
     GitHubRepositoryIdentity,
 )
@@ -133,6 +134,9 @@ class GitHubNodeAdmission(BaseModel):
         strict=True,
         gt=0,
         description="Verified connection generation; reconnect requires a new run.",
+    )
+    principal: GitHubPrincipal = Field(
+        description="Online-verified account identity shown in this run's approval.",
     )
 
 

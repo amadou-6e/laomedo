@@ -656,7 +656,13 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         flow, job = uuid4(), uuid4()
         reference, _ = await authority.prepare(self.scope, flow, graph, [selection])
         await authority.admit(
-            reference, self.scope, flow_id=flow, graph=graph, job_id=job, approved=True
+            reference,
+            self.scope,
+            flow_id=flow,
+            graph=graph,
+            selections=(selection,),
+            job_id=job,
+            approved=True,
         )
         job_deadline = authority.clock() + 60.0
         capability = authority.issue_worker(job, deadline=job_deadline)
@@ -724,7 +730,13 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         flow, job = uuid4(), uuid4()
         reference, _ = await authority.prepare(self.scope, flow, graph, [selection])
         await authority.admit(
-            reference, self.scope, flow_id=flow, graph=graph, job_id=job, approved=True
+            reference,
+            self.scope,
+            flow_id=flow,
+            graph=graph,
+            selections=(selection,),
+            job_id=job,
+            approved=True,
         )
         capability = authority.issue_worker(job, deadline=authority.clock() + 60)
         self.provider_status = 503

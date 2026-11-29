@@ -1,6 +1,7 @@
 """Run admission invariants with synthetic custody; not live GitHub acceptance."""
 
 import unittest
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from pydantic import SecretStr, ValidationError
@@ -129,13 +130,18 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def prepare(self, selection=None):
+        self.prepared_selection = selection or self.selection
         return await self.authority.prepare(
-            self.scope, self.flow, self.graph, [selection or self.selection]
+            self.scope, self.flow, self.graph, [self.prepared_selection]
         )
 
     async def admit(self, reference, **changes):
         values = dict(
-            flow_id=self.flow, graph=self.graph, job_id=self.job, approved=True
+            flow_id=self.flow,
+            graph=self.graph,
+            selections=(self.prepared_selection,),
+            job_id=self.job,
+            approved=True,
         )
         values.update(changes)
         return await self.authority.admit(reference, self.scope, **values)
@@ -167,7 +173,69 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.resolve(reference))[0].generation, 1)
         with self.assertRaises(GitHubNodeAuthorizationError):
             await self.admit(reference)
-        self.assertEqual(self.connections.reads, 2)
+        self.assertEqual(self.connections.reads, 3)
+
+    async def test_changed_host_selections_cannot_reuse_the_same_projected_graph(self):
+        for changes in (
+            {"vertex_id": "other"},
+            {"kind": "issue"},
+            {"connection_id": uuid4()},
+            {
+                "repository": GitHubRepositoryIdentity(
+                    id=13, full_name="synthetic/other", private=True
+                )
+            },
+            {"number": 6},
+            {"operations": ("close",)},
+        ):
+            with self.subTest(changes=changes):
+                reference, _ = await self.prepare()
+                changed = self.selection.model_copy(update=changes)
+                reads_before_refusal = self.connections.reads
+                with self.assertRaises(GitHubNodeAuthorizationError):
+                    await self.admit(reference, selections=(changed,))
+                self.assertEqual(self.connections.reads, reads_before_refusal)
+                self.assertNotIn(reference, self.authority.pending)
+                self.assertEqual(self.authority.runs, {})
+                self.assertEqual(self.authority.workers, {})
+
+    async def test_numeric_account_identity_is_retained_and_rechecked_at_admission(
+        self,
+    ):
+        reference, nodes = await self.prepare()
+        self.assertEqual(nodes[0].principal, self.connections.principal)
+        self.connections.principal = self.connections.principal.model_copy(
+            update={"id": self.connections.principal.id + 1}
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.admit(reference)
+        self.assertNotIn(reference, self.authority.pending)
+        self.assertEqual(self.authority.runs, {})
+
+    async def test_plan_expiry_during_online_admission_cannot_create_a_job(self):
+        reference, _ = await self.prepare()
+        online = self.connections.authorize_read
+
+        async def expires(scope, connection, repository):
+            authorization = await online(scope, connection, repository)
+            self.now += 301
+            return authorization
+
+        self.connections.authorize_read = AsyncMock(side_effect=expires)
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.admit(reference)
+        self.assertEqual(self.authority.runs, {})
+        self.assertEqual(self.authority.jobs, {})
+        self.assertNotIn(reference, self.authority.pending)
+
+    async def test_changed_numeric_account_cannot_resume_an_admitted_job(self):
+        reference, _ = await self.prepare()
+        await self.admit(reference)
+        self.connections.principal = self.connections.principal.model_copy(
+            update={"id": self.connections.principal.id + 1}
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.resolve(reference)
 
     async def test_worker_requires_separate_capability_not_plan_or_job_identity(self):
         reference, _ = await self.prepare()
@@ -207,12 +275,13 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         capability = self.authority.issue_worker(
             self.job, deadline=self.authority.clock() + 60.0
         )
+        reads_before_refusal = self.connections.reads
         for job, vertex in ((uuid4(), "pr-1"), (self.job, "other")):
             with self.assertRaises(GitHubNodeAuthorizationError):
                 await self.authority.resolve_worker(
                     capability, job_id=job, vertex_id=vertex
                 )
-        self.assertEqual(self.connections.reads, 1)
+        self.assertEqual(self.connections.reads, reads_before_refusal)
 
     async def test_revoked_worker_stops_access_and_replacement_does_not_restore_old_key(
         self,
@@ -292,6 +361,7 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
             job_scope,
             flow_id=self.flow,
             graph=self.graph,
+            selections=(self.selection,),
             job_id=self.job,
             approved=True,
         )
@@ -326,6 +396,7 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
                     scope,
                     flow_id=self.flow,
                     graph=self.graph,
+                    selections=(self.selection,),
                     job_id=self.job,
                     approved=True,
                 )
@@ -336,6 +407,7 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
     ):
         reference, _ = await self.prepare()
         await self.admit(reference)
+        reads_before_refusal = self.connections.reads
         for changes in (
             {"job_id": uuid4()},
             {"vertex_id": "other"},
@@ -344,7 +416,7 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(GitHubNodeAuthorizationError):
                 await self.resolve(reference, **changes)
-        self.assertEqual(self.connections.reads, 1)
+        self.assertEqual(self.connections.reads, reads_before_refusal)
 
     async def test_reconnect_revocation_lease_end_and_finished_job_stop_new_access(
         self,

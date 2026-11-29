@@ -61,6 +61,14 @@ one exact node's repository authorization. It never chooses an account from
 ambient authentication, mints a mediation grant, dispatches a write or accepts a
 serialized run as proof.
 
+`admit` additionally compares the complete canonical selections derived again by
+the host. A worker graph intentionally omits account identifiers, so its digest
+alone cannot bind a changed account, repository or operation envelope. Online
+preparation retains the verified principal in `GitHubNodeAdmission`; admission
+and later resolution recheck that numeric account identity. The principal is
+safe approval display data, never a credential or an independent permission.
+Changed selections consume the submitting owner's plan without creating a run.
+
 `run_for_job` returns the admitted run bound to a native job, and
 `worker_remaining` the seconds left on that job's worker lease; callers use these
 instead of the authority's internal dictionaries. `validate_job_graph` compares

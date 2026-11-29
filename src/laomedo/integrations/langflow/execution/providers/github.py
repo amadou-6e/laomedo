@@ -52,6 +52,7 @@ class ProviderGitHubRun:
                 self.scope,
                 flow_id=job.flow_id,
                 graph=job.graph,
+                selections=selected,
                 job_id=job.job_id,
                 approved=False,
             )

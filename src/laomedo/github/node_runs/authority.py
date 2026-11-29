@@ -75,7 +75,9 @@ class GitHubRunAuthority:
                 raise GitHubNodeAuthorizationError()
             nodes.append(
                 GitHubNodeAdmission(
-                    selection=selection, generation=authorization.generation
+                    selection=selection,
+                    generation=authorization.generation,
+                    principal=authorization.principal,
                 )
             )
         # Validate the exact native identity and digest before retaining anything.
@@ -103,7 +105,9 @@ class GitHubRunAuthority:
             )
         return reference, plan.nodes
 
-    async def admit(self, reference, scope, *, flow_id, graph, job_id, approved):
+    async def admit(
+        self, reference, scope, *, flow_id, graph, selections, job_id, approved
+    ):
         """Consume one matching plan after confirmation; never mint mediation grants."""
         async with self.lock:
             self.pending = {
@@ -124,6 +128,8 @@ class GitHubRunAuthority:
                 deadline <= self.clock()
                 or plan.flow_id != flow_id
                 or plan.graph_digest != self.digest_graph(graph)
+                or not isinstance(selections, (tuple, list))
+                or tuple(selections) != tuple(node.selection for node in plan.nodes)
                 or not isinstance(job_id, UUID)
                 or job_id.int == 0
                 or job_id in self.jobs
@@ -141,6 +147,31 @@ class GitHubRunAuthority:
                     node.selection.repository,
                 ):
                     raise GitHubNodeAuthorizationError()
+                current = await self.connections.authorize_read(
+                    scope, node.selection.connection_id, node.selection.repository.id
+                )
+                if (
+                    current.principal.id != node.principal.id
+                    or current.repository != node.selection.repository
+                    or not self.connections.run_generation_current(
+                        scope.owner_id,
+                        node.selection.connection_id,
+                        node.generation,
+                        node.selection.repository,
+                    )
+                ):
+                    raise GitHubNodeAuthorizationError()
+            await scope.revalidate()
+            if deadline <= self.clock() or any(
+                not self.connections.run_generation_current(
+                    scope.owner_id,
+                    node.selection.connection_id,
+                    node.generation,
+                    node.selection.repository,
+                )
+                for node in plan.nodes
+            ):
+                raise GitHubNodeAuthorizationError()
             run = plan.model_copy(update={"job_id": job_id, "scope": scope})
             self.runs[reference] = run
             self.jobs[job_id] = reference
@@ -277,6 +308,7 @@ class GitHubRunAuthority:
                 node.selection.repository,
             )
             or authorization.repository != node.selection.repository
+            or authorization.principal.id != node.principal.id
         ):
             raise GitHubNodeAuthorizationError()
         return authorization, node.selection
