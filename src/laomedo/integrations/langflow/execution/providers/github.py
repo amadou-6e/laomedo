@@ -1,6 +1,7 @@
 """Host-only private GitHub reads on the shared isolated graph's bound job pipe."""
 
 import asyncio
+import re
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import monotonic
 
@@ -29,23 +30,33 @@ class ProviderGitHubRun:
             check=self.check,
         )
 
-    async def open(self):
-        """Admit the exact read-only graph before any Agent or GitHub dispatch."""
+    async def open(self, approval=None):
+        """Consume exact approved bounds before any Agent or GitHub dispatch."""
         await self.check()
         selected = self.prepared.github_nodes
         job = self.prepared.job
         if (
             not selected
-            or any(node.operations for node in selected)
             or {node.vertex_id for node in selected} != set(job.private_github)
             or len(set(job.private_github)) != len(job.private_github)
             or self.capability is not None
         ):
             raise GitHubNodeAuthorizationError()
-        reference, _ = await self.authority.prepare(
-            self.scope, job.flow_id, job.graph, selected
-        )
-        self.reference = reference
+        write_capable = any(node.operations for node in selected)
+        if write_capable:
+            if (
+                not isinstance(approval, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{43}", approval) is None
+            ):
+                raise GitHubNodeAuthorizationError()
+            reference = approval
+        else:
+            if approval is not None:
+                raise GitHubNodeAuthorizationError()
+            reference, _ = await self.authority.prepare(
+                self.scope, job.flow_id, job.graph, selected
+            )
+            self.reference = reference
         try:
             await self.authority.admit(
                 reference,
@@ -54,13 +65,18 @@ class ProviderGitHubRun:
                 graph=job.graph,
                 selections=selected,
                 job_id=job.job_id,
-                approved=False,
+                approved=write_capable,
             )
+            # A submitted foreign reference is never ours to finish. Only
+            # successful admission transfers ownership of it to this run.
+            self.reference = reference
             self.capability = self.authority.issue_worker(
                 job.job_id, deadline=self.prepared.plan.deadline
             )
         except BaseException:
-            self.authority.finish(reference)
+            if self.reference is not None:
+                self.authority.finish(self.reference)
+                self.reference = None
             raise
 
     async def check(self):

@@ -140,6 +140,33 @@ class GitHubNodeAdmission(BaseModel):
     )
 
 
+class GitHubRunApproval(BaseModel):
+    """Safe combined approval display; no credential or independently usable grant."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    reference: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_-]{43}$",
+        repr=False,
+        description="One-use plan reference, requiring the same owner, lease and graph.",
+    )
+    nodes: tuple[GitHubNodeAdmission, ...] = Field(
+        default=(),
+        description="Online-verified account, repository, target and operation bounds.",
+    )
+
+    @model_validator(mode="after")
+    def write_plan(self):
+        """Readonly bypass has no reference; a write plan has an actual write bound."""
+        if bool(self.reference) != any(
+            node.selection.operations for node in self.nodes
+        ):
+            raise ValueError("github_node_approval_invalid")
+        if self.reference is None and self.nodes:
+            raise ValueError("github_node_approval_invalid")
+        return self
+
+
 class GitHubWorkerLease(BaseModel):
     """Broker-only hashed capability and the admitted job's real timeout backstop."""
 

@@ -54,6 +54,20 @@ class ProviderInputTests(unittest.IsolatedAsyncioTestCase):
             "headers": list(headers),
         }
 
+    async def test_approval_preparation_is_bounded_before_body_parsing(self):
+        app, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
+        scope = self.scope(((b"content-length", b"33"),))
+        scope.update(method="POST", path="/api/v2/workflows/prepare")
+        boundary = ProviderGraphInputBoundary(app, policy=self.policy)
+        with patch(
+            "laomedo.integrations.langflow.execution.providers.browser.PROVIDER_GRAPH_BODY_BYTES",
+            32,
+        ):
+            await boundary(scope, receive, send)
+        receive.assert_not_awaited()
+        app.assert_not_awaited()
+        self.assertEqual(send.call_args_list[0].args[0]["status"], 413)
+
     async def test_declared_length_and_foreign_origin_refuse_before_reading(self):
         app, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
         boundary = ProviderGraphInputBoundary(app, policy=self.policy)

@@ -11,6 +11,11 @@ from uuid import uuid4
 import time
 from pydantic import SecretStr
 from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.models import GitHubNodeSelection
+from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.test_worker_access import WorkerReadFixture
 
 from langflow.services.auth.context import (
     AuthCredentialContext,
@@ -134,6 +139,82 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(metadata["native_cleanup_confirmed"])
         self.assertEqual(self.executor.workers, {})
+
+    async def test_readonly_preparation_creates_no_approval_or_native_job(self):
+        self.executor.github_authority = SimpleNamespace(prepare=AsyncMock())
+        result = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        self.assertEqual(
+            result.model_dump(mode="json"), {"reference": None, "nodes": []}
+        )
+        self.executor.github_authority.prepare.assert_not_awaited()
+        self.jobs.create_job.assert_not_awaited()
+        self.controllers.prepare_graph.assert_not_called()
+        self.worker.run.assert_not_awaited()
+
+    def private_selection(self):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner
+        authority = GitHubRunAuthority(connections)
+        self.executor.github_authority = authority
+        self.executor.github_nodes = WorkerReadFixture(authority)
+        self.prepared.github_nodes = (
+            GitHubNodeSelection(
+                vertex_id="private",
+                kind="pr",
+                connection_id=connections.connection,
+                repository=connections.repository,
+                number=12,
+                operations=("modify",),
+            ),
+        )
+        self.prepared.job = Mock(
+            job_id=self.job_id,
+            flow_id=self.flow,
+            private_github=("private",),
+            graph={"nodes": [{"id": "private"}], "edges": []},
+        )
+        return connections, authority
+
+    async def test_online_plan_timeout_creates_no_job_or_retained_authority(self):
+        connections, authority = self.private_selection()
+        cancelled = asyncio.Event()
+
+        async def stalled(*args):
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        connections.authorize_read = AsyncMock(side_effect=stalled)
+        with patch(
+            "laomedo.integrations.langflow.execution.providers.executor.PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS",
+            0.01,
+        ):
+            with self.assertRaises(GitHubNodeAuthorizationError):
+                await self.executor.prepare_github(self.prepared, scope=self.scope)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(authority.pending, {})
+        self.assertEqual(authority.runs, {})
+        self.jobs.create_job.assert_not_awaited()
+        self.controllers.prepare_graph.assert_not_called()
+
+    async def test_actual_job_consumes_exact_approval_and_releases_it_on_completion(
+        self,
+    ):
+        _, authority = self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        await self.executor.execute(
+            self.snapshot,
+            self.request,
+            self.actor,
+            str(self.job_id),
+            scope=self.scope,
+            github_approval=approval.reference,
+        )
+        self.worker.run.assert_awaited_once()
+        self.assertEqual(authority.pending, {})
+        self.assertEqual(authority.runs, {})
+        self.assertEqual(authority.workers, {})
 
     async def test_expired_scope_never_creates_job_or_dispatches_model(self):
         from laomedo.integrations.langflow.authentication.errors import (

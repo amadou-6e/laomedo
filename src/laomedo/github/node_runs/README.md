@@ -69,6 +69,13 @@ and later resolution recheck that numeric account identity. The principal is
 safe approval display data, never a credential or an independent permission.
 Changed selections consume the submitting owner's plan without creating a run.
 
+`GitHubRunApproval` is the browser's safe approval description: an optional
+one-use reference and the verified node admissions. An empty read-only response
+has neither a reference nor targets. A write plan includes at least one permitted
+operation. The reference is not a GitHub credential; it still requires the exact
+owner, initiating lease, executable graph and freshly derived selections.
+It is never stored in a graph definition, URL or browser storage.
+
 `run_for_job` returns the admitted run bound to a native job, and
 `worker_remaining` the seconds left on that job's worker lease; callers use these
 instead of the authority's internal dictionaries. `validate_job_graph` compares

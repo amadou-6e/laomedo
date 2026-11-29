@@ -14,6 +14,15 @@ from laomedo.integrations.langflow.authentication.models import (
 )
 from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.models import GitHubRunApproval, GitHubNodeSelection
+from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.integrations.langflow.execution.providers.executor import (
+    ProviderGraphExecutor,
+)
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_GITHUB_APPROVAL_HEADER,
+)
+from test_github.test_node_runs.test_authority import NodeConnectionFixture
 from laomedo.integrations.langflow.authentication.errors import (
     PrivateRequestRefused,
     PrivateSessionRequired,
@@ -78,9 +87,10 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.executor.validate_graph = Mock(
-            return_value=SimpleNamespace(plan=self.plan)
+            return_value=SimpleNamespace(plan=self.plan, github_nodes=())
         )
         self.executor.check_registered = AsyncMock(return_value=self.admission)
+        self.executor.prepare_github = AsyncMock(return_value=GitHubRunApproval())
         self.routes = ProviderCanvasRoutes(
             "http://127.0.0.1:17885", self.executor, self.policy
         )
@@ -96,7 +106,17 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
     async def authenticated(self):
         return self.owner
 
-    async def execute(self, snapshot, action, actor, run_id, *, scope, on_event=None):
+    async def execute(
+        self,
+        snapshot,
+        action,
+        actor,
+        run_id,
+        *,
+        scope,
+        on_event=None,
+        github_approval=None,
+    ):
         on_event(ProviderWorkerEvent(event="build_start", data={"id": "text"}))
         on_event(
             ProviderWorkerEvent(
@@ -141,16 +161,103 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
         self.executor.execute.assert_awaited_once()
         self.assertEqual(self.routes.jobs, {})
 
+    async def test_readonly_preparation_creates_no_run_or_write_plan(self):
+        async with self.client() as client:
+            response = await client.post(
+                "/api/v2/workflows/prepare", json=self.payload()
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"reference": None, "nodes": []})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.executor.execute.assert_not_awaited()
+        self.assertEqual(self.routes.jobs, {})
+
+    async def test_preparation_uses_host_verified_targets_without_starting_execution(
+        self,
+    ):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner.id
+        self.executor.github_authority = GitHubRunAuthority(connections)
+        prepared = self.executor.validate_graph.return_value
+        prepared.job = SimpleNamespace(
+            flow_id=uuid4(), graph={"nodes": [], "edges": []}
+        )
+        prepared.github_nodes = (
+            GitHubNodeSelection(
+                vertex_id="private",
+                kind="pr",
+                connection_id=connections.connection,
+                repository=connections.repository,
+                number=12,
+                operations=("modify", "close"),
+            ),
+        )
+
+        async def prepare(prepared, *, scope):
+            return await ProviderGraphExecutor.prepare_github(
+                self.executor, prepared, scope=scope
+            )
+
+        self.executor.prepare_github.side_effect = prepare
+        async with self.client() as client:
+            response = await client.post(
+                "/api/v2/workflows/prepare", json=self.payload()
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["nodes"][0]["selection"]["number"], 12)
+        self.assertEqual(body["nodes"][0]["principal"]["id"], connections.principal.id)
+        self.assertEqual(
+            body["nodes"][0]["selection"]["operations"], ["modify", "close"]
+        )
+        self.assertIn(body["reference"], self.executor.github_authority.pending)
+        self.assertEqual(self.executor.github_authority.runs, {})
+        self.executor.execute.assert_not_awaited()
+        self.assertEqual(self.routes.jobs, {})
+
+    async def test_write_run_requires_plan_header_and_readonly_run_refuses_one(self):
+        prepared = self.executor.validate_graph.return_value
+        async with self.client() as client:
+            response = await client.post(
+                "/api/v2/workflows",
+                json=self.payload(),
+                headers={PROVIDER_GITHUB_APPROVAL_HEADER: "x" * 43},
+            )
+            self.assertEqual(response.status_code, 422)
+            prepared.github_nodes = (SimpleNamespace(operations=("modify",)),)
+            for reference in (None, "invalid"):
+                headers = (
+                    {}
+                    if reference is None
+                    else {PROVIDER_GITHUB_APPROVAL_HEADER: reference}
+                )
+                response = await client.post(
+                    "/api/v2/workflows", json=self.payload(), headers=headers
+                )
+                self.assertEqual(response.status_code, 422)
+            self.executor.execute.assert_not_awaited()
+            response = await client.post(
+                "/api/v2/workflows",
+                json=self.payload(),
+                headers={PROVIDER_GITHUB_APPROVAL_HEADER: "x" * 43},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.executor.execute.call_args.kwargs["github_approval"], "x" * 43
+        )
+        self.assertNotIn("x" * 43, response.text)
+
     async def test_missing_private_session_or_csrf_refuses_before_flow_lookup(self):
-        for refusal in (PrivateSessionRequired(), PrivateRequestRefused()):
-            with self.subTest(code=refusal.code):
-                self.policy.mutation.side_effect = refusal
-                async with self.client() as client:
-                    response = await client.post(
-                        "/api/v2/workflows", json=self.payload()
+        for path in ("/api/v2/workflows", "/api/v2/workflows/prepare"):
+            for refusal in (PrivateSessionRequired(), PrivateRequestRefused()):
+                with self.subTest(path=path, code=refusal.code):
+                    self.policy.mutation.side_effect = refusal
+                    async with self.client() as client:
+                        response = await client.post(path, json=self.payload())
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(
+                        response.json(), {"detail": {"code": refusal.code}}
                     )
-                self.assertEqual(response.status_code, 403)
-                self.assertEqual(response.json(), {"detail": {"code": refusal.code}})
         self.routes.snapshot.assert_not_awaited()
         self.executor.execute.assert_not_awaited()
 
@@ -315,7 +422,7 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
     async def test_stalled_observer_drops_progress_without_aborting_execution(self):
         completed = asyncio.Event()
 
-        async def execute(*args, scope, on_event=None):
+        async def execute(*args, scope, on_event=None, github_approval=None):
             for _ in range(PROVIDER_PROGRESS_QUEUE_SIZE + 10):
                 on_event(ProviderWorkerEvent(event="build_start", data={"id": "text"}))
             completed.set()

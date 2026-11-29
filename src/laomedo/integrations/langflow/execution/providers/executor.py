@@ -8,6 +8,8 @@ from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import RunnerDiagnostics
 from laomedo.github.contract import repository_from_url
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.models import GitHubRunApproval
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.host.mediation.store import MediationStore
@@ -24,6 +26,9 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpTools
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+)
 
 
 class ProviderGraphExecutor:
@@ -91,7 +96,40 @@ class ProviderGraphExecutor:
             ).check()
         return admission
 
-    async def execute(self, snapshot, request, actor, run_id, *, scope, on_event=None):
+    async def prepare_github(self, prepared, *, scope):
+        """Verify one combined write description without jobs, native grants or effects."""
+        await scope.revalidate()
+        if scope.owner_id != prepared.plan.profile_id:
+            raise GitHubNodeAuthorizationError()
+        if not any(node.operations for node in prepared.github_nodes):
+            return GitHubRunApproval()
+        if self.github_authority is None:
+            raise GitHubNodeAuthorizationError()
+        try:
+            reference, nodes = await asyncio.wait_for(
+                self.github_authority.prepare(
+                    scope,
+                    prepared.job.flow_id,
+                    prepared.job.graph,
+                    prepared.github_nodes,
+                ),
+                timeout=PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            raise GitHubNodeAuthorizationError() from None
+        return GitHubRunApproval(reference=reference, nodes=nodes)
+
+    async def execute(
+        self,
+        snapshot,
+        request,
+        actor,
+        run_id,
+        *,
+        scope,
+        on_event=None,
+        github_approval=None,
+    ):
         """Project the actual isolated result into the existing assistant evidence owner."""
         from lfx.graph.schema import RunOutputs
         from langflow.api.v1.schemas import RunResponse
@@ -116,6 +154,10 @@ class ProviderGraphExecutor:
         )
         admission = ProviderRunAdmission(scope, prepared.plan, browser=browser)
         await admission.check()
+        if github_approval is not None and not any(
+            node.operations for node in prepared.github_nodes
+        ):
+            raise GitHubNodeAuthorizationError()
         if request.output_component in {item.vertex_id for item in prepared.mcps}:
             raise ProviderConnectionError("mcp_tool_not_selected")
         job = prepared.job.model_copy(
@@ -145,7 +187,13 @@ class ProviderGraphExecutor:
                 private_github = ProviderGitHubRun(
                     self.github_authority, self.github_nodes, prepared, admission
                 )
-                await private_github.open()
+                try:
+                    await asyncio.wait_for(
+                        private_github.open(github_approval),
+                        timeout=PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    raise GitHubNodeAuthorizationError() from None
             if prepared.mcps:
                 resources = RegisteredMcpTools(
                     self.controllers.service, prepared, admission=admission

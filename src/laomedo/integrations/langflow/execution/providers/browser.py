@@ -1,6 +1,7 @@
 """Authenticated canvas streaming over the same isolated graph execution owner."""
 
 import asyncio
+import re
 from copy import deepcopy
 from functools import partial
 from uuid import UUID, uuid4
@@ -28,6 +29,7 @@ from laomedo.integrations.langflow.execution.providers.models import ProviderCan
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_GRAPH_BODY_BYTES,
     PROVIDER_PROGRESS_QUEUE_SIZE,
+    PROVIDER_GITHUB_APPROVAL_HEADER,
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.github.connections.errors import GitHubConnectionError
@@ -57,7 +59,12 @@ class ProviderGraphInputBoundary:
         graph_path = (
             path == "/api/v1/flows"
             or path.startswith("/api/v1/flows/")
-            or path in {"/api/v2/workflows", "/api/v2/workflows/stop"}
+            or path
+            in {
+                "/api/v2/workflows",
+                "/api/v2/workflows/stop",
+                "/api/v2/workflows/prepare",
+            }
         )
         if (
             scope["type"] != "http"
@@ -213,6 +220,14 @@ class ProviderCanvasRoutes:
 
     async def run(self, request: Request, user=Depends(get_current_active_user)):
         """Serve only fresh isolated runs on the existing canvas's AG-UI protocol."""
+        return await self.handle(request, user, prepare_only=False)
+
+    async def prepare(self, request: Request, user=Depends(get_current_active_user)):
+        """Describe exact potential writes without starting any execution."""
+        return await self.handle(request, user, prepare_only=True)
+
+    async def handle(self, request, user, *, prepare_only):
+        """Use identical native snapshot and admission for approval and execution."""
         scope = await self.admit(request, user)
         payload = await self.payload(request, WorkflowRunRequest)
         if (
@@ -232,6 +247,22 @@ class ProviderCanvasRoutes:
                 UUID(str(user.id)), snapshot.id, snapshot.data
             )
             admission = await self.executor.check_registered(prepared, scope=scope)
+            if prepare_only:
+                approval = await self.executor.prepare_github(prepared, scope=scope)
+                return JSONResponse(
+                    approval.model_dump(mode="json"),
+                    headers={"Cache-Control": "no-store"},
+                )
+            reference = request.headers.get(PROVIDER_GITHUB_APPROVAL_HEADER)
+            write_capable = any(node.operations for node in prepared.github_nodes)
+            if (
+                write_capable
+                and (
+                    reference is None
+                    or re.fullmatch(r"[A-Za-z0-9_-]{43}", reference) is None
+                )
+            ) or (not write_capable and reference is not None):
+                raise GitHubConnectionError()
         except (
             ValueError,
             KeyError,
@@ -257,7 +288,13 @@ class ProviderCanvasRoutes:
         )
         return ProviderCanvasResponse(
             self.events(
-                snapshot, action, user, identifier, adapter, admission=admission
+                snapshot,
+                action,
+                user,
+                identifier,
+                adapter,
+                admission=admission,
+                github_approval=reference,
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
@@ -270,7 +307,17 @@ class ProviderCanvasRoutes:
             ("data: " + event.data_json + "\n\n").encode() for event in events
         )
 
-    async def events(self, snapshot, action, user, identifier, adapter, *, admission):
+    async def events(
+        self,
+        snapshot,
+        action,
+        user,
+        identifier,
+        adapter,
+        *,
+        admission,
+        github_approval=None,
+    ):
         """Stream actual worker observations; a terminal message still needs host completion."""
         queue = ProviderCanvasProgress()
         task = asyncio.create_task(
@@ -281,6 +328,7 @@ class ProviderCanvasRoutes:
                 identifier,
                 scope=admission.scope,
                 on_event=queue.put_nowait,
+                github_approval=github_approval,
             )
         )
         self.jobs[identifier] = ProviderCanvasJob(
@@ -359,8 +407,9 @@ class ProviderCanvasRoutes:
         )
 
     def install(self, app):
-        """Mount the two explicit trusted adapters before the unknown-API fallback."""
+        """Mount explicit preparation, execution and stop before the API fallback."""
         app.add_api_route("/api/v2/workflows", self.run, methods=["POST"])
+        app.add_api_route("/api/v2/workflows/prepare", self.prepare, methods=["POST"])
         app.add_api_route("/api/v2/workflows/stop", self.stop, methods=["POST"])
 
 

@@ -101,7 +101,7 @@ class ProviderGitHubRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.authority.run_for_job(self.prepared.job.job_id))
         self.assertEqual(len(self.reader.calls), 1)
 
-    async def test_read_bridge_cannot_admit_write_capable_selections(self):
+    async def test_write_capable_selection_requires_a_prepared_approval(self):
         self.prepared.github_nodes = (
             self.selection.model_copy(update={"operations": ("modify",)}),
         )
@@ -110,6 +110,67 @@ class ProviderGitHubRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connections.reads, 0)
         self.assertEqual(self.authority.pending, {})
         self.assertEqual(self.authority.runs, {})
+
+    async def test_exact_prepared_plan_binds_once_to_the_actual_job(self):
+        self.prepared.github_nodes = (
+            self.selection.model_copy(update={"operations": ("modify",)}),
+        )
+        reference, _ = await self.authority.prepare(
+            self.admission.scope,
+            self.prepared.job.flow_id,
+            self.prepared.job.graph,
+            self.prepared.github_nodes,
+        )
+        await self.bridge.open(reference)
+        self.assertNotIn(reference, self.authority.pending)
+        self.assertEqual(
+            self.authority.run_for_job(self.prepared.job.job_id).nodes[0].selection,
+            self.prepared.github_nodes[0],
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.bridge.open(reference)
+
+    async def test_foreign_approval_is_not_consumed_or_revoked_by_failure_cleanup(self):
+        self.prepared.github_nodes = (
+            self.selection.model_copy(update={"operations": ("modify",)}),
+        )
+        reference, _ = await self.authority.prepare(
+            self.connections.scope(lease="another-login"),
+            self.prepared.job.flow_id,
+            self.prepared.job.graph,
+            self.prepared.github_nodes,
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.bridge.open(reference)
+        self.bridge.close()
+        self.assertIn(reference, self.authority.pending)
+        self.assertEqual(self.authority.runs, {})
+
+    async def test_failed_approval_cannot_finish_another_active_job(self):
+        self.prepared.github_nodes = (
+            self.selection.model_copy(update={"operations": ("modify",)}),
+        )
+        reference, _ = await self.authority.prepare(
+            self.admission.scope,
+            self.prepared.job.flow_id,
+            self.prepared.job.graph,
+            self.prepared.github_nodes,
+        )
+        other_job = uuid4()
+        await self.authority.admit(
+            reference,
+            self.admission.scope,
+            flow_id=self.prepared.job.flow_id,
+            graph=self.prepared.job.graph,
+            selections=self.prepared.github_nodes,
+            job_id=other_job,
+            approved=True,
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.bridge.open(reference)
+        self.bridge.close()
+        self.assertIsNotNone(self.authority.run_for_job(other_job))
+        self.authority.finish(reference)
 
     async def test_real_job_deadline_cannot_be_extended_by_pipe_requests(self):
         self.prepared.plan.deadline = monotonic() - 1

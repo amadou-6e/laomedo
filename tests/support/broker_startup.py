@@ -187,6 +187,7 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
             "/api/v1/flows/{flow_id}",
             "/api/v1/folders/",
             "/api/v2/workflows",
+            "/api/v2/workflows/prepare",
             "/api/v2/workflows/stop",
             "/api/v1/laomedo/agent-executions/{flow}",
             "/api/v1/laomedo/agent-executions/{flow}/{node}/{run}",

@@ -19,8 +19,21 @@ capability with the real job deadline. `inspect` admits only the pipe's bound
 vertex and read filters; `inspect_dispatch` bridges its worker thread to the
 owning loop with a finite deadline. `close` revokes authority before cleanup.
 The worker receives vertex routes only, never a saved account ID or capability.
-This intermediate path is read-only: write-capable selections remain refused
-until the combined approval and mediated-effect path is installed.
+This intermediate path can bind an explicitly prepared write plan but still
+does not issue mediation grants or dispatch writes. The combined approval UI and
+mediated-effect path must be installed before activation.
+
+`ProviderCanvasRoutes.prepare` and `run` share `handle`: the same authenticated,
+CSRF-protected, bounded native request, owned snapshot, full catalog validation,
+input projection and registered-resource checks. Preparation returns an empty
+read-only description or calls `ProviderGraphExecutor.prepare_github` to verify
+one exact combined write plan online. It creates no job, Agent, MCP transport or
+write grant. Run carries that reference only in `PROVIDER_GITHUB_APPROVAL_HEADER`;
+`ProviderGitHubRun.open` consumes it for the exact freshly projected selections
+and actual job. An unowned reference is never retained or revoked by its caller.
+Read-only runs create no write plan and reject an extraneous approval header.
+Online plan preparation and actual-job admission use the existing finite
+authorization timeout; cancellation cannot leave an unowned run reference.
 
 `ProviderAppSettings` accepts explicit typed startup arguments only. Environment,
 dotenv and secret-file settings sources are disabled, preserving the deployment
@@ -82,8 +95,8 @@ effective graph and trusted host catalog, then separates profile-owned account
 bindings from the credential-free execution snapshot. Only supported native
 text/prompt plumbing, fresh saved-provider nodes and anonymous public Issue reads
 are admitted here. Saved GitHub Issue/PR reads additionally require the host's
-canonical GitHub selection and per-job authority; write-capable selections still
-refuse before dispatch in this intermediate implementation.
+canonical GitHub selection and per-job authority. Write-capable selections require
+the exact one-use plan; mediated writes themselves remain unavailable.
 Review sources come from exact Run Reference edges. Account
 IDs, local authoring bindings and account-choice metadata stay on the host.
 Unsupported resource/operation edges refuse instead of falling back to another
