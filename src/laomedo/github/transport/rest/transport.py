@@ -17,6 +17,7 @@ from laomedo.github.pull_requests.contract import pr_value
 from laomedo.github.pull_requests.contract import matches_state
 from laomedo.github.pull_requests.contract import validate_patch as pr_validate_patch
 from laomedo.host.mediation.errors import KnownRejected
+from laomedo.github.connections.errors import GitHubConnectionError
 
 from urllib import error
 from urllib import parse
@@ -561,7 +562,7 @@ class GitHubRestTransport:
                 if connection_id is None
                 else self.token_supplier(connection_id, connection_generation)
             )
-        except (TypeError, KeyError, ValueError):
+        except (TypeError, KeyError, ValueError, GitHubConnectionError):
             raise KnownRejected("provider_credential_unavailable") from None
         if not isinstance(token, str) or not token or "\n" in token or "\r" in token:
             raise KnownRejected("provider_credential_unavailable")

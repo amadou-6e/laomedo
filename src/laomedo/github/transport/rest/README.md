@@ -13,6 +13,10 @@ process-wide. An explicitly injected opener remains caller-owned.
 
 No transport method silently retries an uncertain write. Pagination, payload and
 deadline limits bound reads; response admission remains in the domain contracts.
+An explicit credential-owner refusal occurs before that HTTP request is sent and
+is a known rejection. An operation with an earlier dispatched write still keeps
+its uncertain outcome: in particular, a refused PR label write after a metadata
+PATCH cannot be reported as an entirely failed operation or replayed.
 
 `PublicGitHubIssueTransport` in `public.py` is a separate anonymous read-only
 delivery path for one explicitly configured public repository. It never supplies

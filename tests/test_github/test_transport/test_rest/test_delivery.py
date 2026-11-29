@@ -8,6 +8,7 @@ from urllib import error
 from urllib.request import HTTPSHandler
 
 from laomedo.host.http import NoRedirect
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 
 from laomedo.host.mediation.errors import KnownRejected
 from laomedo.github.transport.rest.transport import GitHubRestTransport
@@ -412,6 +413,15 @@ class GitHubRestTransportTests(unittest.TestCase):
                 connection_generation=1,
             )
         self.assertEqual(len(self.opener.calls), 1)
+
+    def test_credential_owner_refusal_is_known_before_any_http_request(self):
+        def revoked_token():
+            raise GitHubNodeAuthorizationError()
+
+        self.adapter.token_supplier = revoked_token
+        with self.assertRaisesRegex(KnownRejected, "provider_credential_unavailable"):
+            self.adapter("example/disposable", "actions_read", {"job_id": 1})
+        self.assertEqual(self.opener.calls, [])
 
 
 if __name__ == "__main__":

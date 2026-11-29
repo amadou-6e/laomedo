@@ -3,6 +3,8 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.host.mediation.errors import MediationError
 
@@ -66,6 +68,27 @@ class LiveGitHubIssueTests(unittest.TestCase):
         self.assertEqual(result["issue"]["title"], "Changed")
         self.assertEqual(result["issue"]["body"], "")
         self.assertEqual(result["issue"]["labels"], ["research"])
+
+    def test_credential_refusal_after_write_guard_is_failed_without_a_patch(self):
+        original = self.case.transport._call
+
+        def loses_access(method, *args, **kwargs):
+            if method == "PATCH":
+                self.case.transport.token_supplier = Mock(
+                    side_effect=GitHubNodeAuthorizationError()
+                )
+            return original(method, *args, **kwargs)
+
+        with patch.object(self.case.transport, "_call", side_effect=loses_access):
+            result = self.execute()
+            self.assertEqual(result["operation"]["status"], "failed")
+            self.assertEqual(
+                result["operation"]["error_category"],
+                "provider_credential_unavailable",
+            )
+            self.assertEqual(self.execute(), result)
+        self.assertEqual(self.case.provider.patch_count, 0)
+        self.assertEqual(self.case.store.effect("run", "effect")["state"], "rejected")
 
     def test_timeout_after_effect_stays_unknown_and_never_repeats(self):
         self.case.provider.timeout_after_write = True

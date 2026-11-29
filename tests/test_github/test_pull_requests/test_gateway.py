@@ -3,6 +3,8 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.pull_requests.gateway import GitHubPRGateway
 from laomedo.host.mediation.errors import MediationError
 
@@ -138,6 +140,47 @@ class LiveGitHubPRTests(unittest.TestCase):
         self.assertEqual(self.execute(), result)
         self.assertEqual(len(self.case.provider.writes), 1)
         self.assertNotIn("dummy-secret", json.dumps(result))
+
+    def test_credential_refusal_after_write_guard_is_failed_without_a_patch(self):
+        original = self.case.transport._call
+
+        def loses_access(method, *args, **kwargs):
+            if method == "PATCH":
+                self.case.transport.token_supplier = Mock(
+                    side_effect=GitHubNodeAuthorizationError()
+                )
+            return original(method, *args, **kwargs)
+
+        with patch.object(self.case.transport, "_call", side_effect=loses_access):
+            result = self.execute()
+            self.assertEqual(result["operation"]["status"], "failed")
+            self.assertEqual(
+                result["operation"]["error_category"],
+                "provider_credential_unavailable",
+            )
+            self.assertEqual(self.execute(), result)
+        self.assertEqual(self.case.provider.writes, [])
+        self.assertEqual(self.case.store.effect("run", "effect")["state"], "rejected")
+
+    def test_credential_refusal_before_labels_keeps_prior_metadata_write_unknown(self):
+        original = self.case.transport._call
+
+        def loses_access(method, *args, **kwargs):
+            if method == "PUT":
+                self.case.transport.token_supplier = Mock(
+                    side_effect=GitHubNodeAuthorizationError()
+                )
+            return original(method, *args, **kwargs)
+
+        with patch.object(self.case.transport, "_call", side_effect=loses_access):
+            result = self.execute(changes={"title": "Changed", "labels": []})
+            self.assertEqual(result["operation"]["status"], "unknown")
+            self.assertEqual(
+                self.execute(changes={"title": "Changed", "labels": []}), result
+            )
+        self.assertEqual(self.case.provider.prs[1]["title"], "Changed")
+        self.assertEqual([item[0] for item in self.case.provider.writes], ["PATCH"])
+        self.assertEqual(self.case.store.effect("run", "effect")["state"], "unknown")
 
     def test_partial_metadata_labels_operation_stays_unknown(self):
         self.case.provider.reject_labels = True
