@@ -13,8 +13,29 @@ from laomedo.github.connections.models import (
     GitHubPrincipal,
     GitHubRepositoryIdentity,
 )
-from laomedo.github.node_runs.models import GitHubNodeSelection
+from laomedo.github.node_runs.models import GitHubNodeSelection, GitHubRunApproval
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.github.node_runs.settings import GITHUB_NODE_PENDING_PER_OWNER_LIMIT
+
+
+class NodeConnectionPoolFixture:
+    """Delegate online checks to separately owned synthetic connections."""
+
+    def __init__(self, *connections):
+        self.owners = {connection.owner: connection for connection in connections}
+
+    async def authorize_read(self, scope, connection, repository):
+        if scope.owner_id not in self.owners:
+            raise GitHubNodeAuthorizationError()
+        return await self.owners[scope.owner_id].authorize_read(
+            scope, connection, repository
+        )
+
+    def run_generation_current(self, owner, connection, generation, repository):
+        selected = self.owners.get(owner)
+        return selected is not None and selected.run_generation_current(
+            owner, connection, generation, repository
+        )
 
 
 class NodeConnectionFixture:
@@ -236,6 +257,86 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(GitHubNodeAuthorizationError):
             await self.resolve(reference)
+
+    async def test_new_approval_replaces_only_the_same_owner_and_lease_pending_write(
+        self,
+    ):
+        other_lease, _ = await self.authority.prepare(
+            self.connections.scope(lease="other-login"),
+            self.flow,
+            self.graph,
+            [self.selection],
+        )
+        first, _ = await self.prepare()
+        latest, _ = await self.prepare()
+        self.assertNotIn(first, self.authority.pending)
+        self.assertEqual(set(self.authority.pending), {other_lease, latest})
+        await self.admit(latest)
+        self.assertIsNotNone(self.authority.run_for_job(self.job))
+        await self.prepare()
+        self.assertIsNotNone(self.authority.run_for_job(self.job))
+        self.assertIn(other_lease, self.authority.pending)
+
+    async def test_one_profiles_full_write_allowance_cannot_block_other_profiles_or_reads(
+        self,
+    ):
+        other = NodeConnectionFixture()
+        self.authority.connections = NodeConnectionPoolFixture(self.connections, other)
+        for index in range(GITHUB_NODE_PENDING_PER_OWNER_LIMIT):
+            await self.authority.prepare(
+                self.connections.scope(lease=f"login-{index}"),
+                self.flow,
+                self.graph,
+                [self.selection],
+            )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.prepare()
+        foreign = self.selection.model_copy(
+            update={
+                "connection_id": other.connection,
+                "repository": other.repository,
+            }
+        )
+        foreign_reference, _ = await self.authority.prepare(
+            other.scope(),
+            self.flow,
+            self.graph,
+            [foreign],
+        )
+        foreign_job = uuid4()
+        await self.authority.admit(
+            foreign_reference,
+            other.scope(),
+            flow_id=self.flow,
+            graph=self.graph,
+            selections=(foreign,),
+            job_id=foreign_job,
+            approved=True,
+        )
+        self.assertIsNotNone(self.authority.run_for_job(foreign_job))
+        readonly_reference, _ = await self.prepare(
+            self.selection.model_copy(update={"operations": ()})
+        )
+        await self.admit(readonly_reference, approved=False)
+        self.assertIsNotNone(self.authority.run_for_job(self.job))
+        self.assertIsNotNone(self.authority.run_for_job(foreign_job))
+
+    async def test_readonly_approval_response_cannot_carry_a_reference_or_targets(self):
+        _, readonly = await self.prepare(
+            self.selection.model_copy(update={"operations": ()})
+        )
+        for reference, nodes in (
+            ("x" * 43, readonly),
+            (None, readonly),
+            ("x" * 43, ()),
+        ):
+            with self.subTest(reference=reference is not None, nodes=bool(nodes)):
+                with self.assertRaises(ValidationError):
+                    GitHubRunApproval(reference=reference, nodes=nodes)
+        self.assertEqual(
+            GitHubRunApproval().model_dump(mode="json"),
+            {"reference": None, "nodes": []},
+        )
 
     async def test_worker_requires_separate_capability_not_plan_or_job_identity(self):
         reference, _ = await self.prepare()

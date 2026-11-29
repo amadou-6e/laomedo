@@ -152,7 +152,7 @@ class GitHubRunApproval(BaseModel):
     )
     nodes: tuple[GitHubNodeAdmission, ...] = Field(
         default=(),
-        description="Online-verified account, repository, target and operation bounds.",
+        description="Selected targets and operations with online-verified account/repository admissions.",
     )
 
     @model_validator(mode="after")

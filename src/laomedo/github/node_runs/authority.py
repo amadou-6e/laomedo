@@ -19,7 +19,7 @@ from laomedo.github.node_runs.models import (
 )
 from laomedo.github.node_runs.settings import (
     GITHUB_NODE_APPROVAL_SECONDS,
-    GITHUB_NODE_PENDING_LIMIT,
+    GITHUB_NODE_PENDING_PER_OWNER_LIMIT,
 )
 
 
@@ -96,8 +96,24 @@ class GitHubRunAuthority:
                 for key, value in self.pending.items()
                 if value[0] > self.clock()
             }
-            if len(self.pending) >= GITHUB_NODE_PENDING_LIMIT:
-                raise GitHubNodeAuthorizationError()
+            if any(node.selection.operations for node in plan.nodes):
+                # Browser preparation may be abandoned. Supersede only this
+                # lease's prior write plan; never evict another login or run.
+                self.pending = {
+                    key: value
+                    for key, value in self.pending.items()
+                    if not (
+                        self._same_scope(value[1].scope, scope)
+                        and any(node.selection.operations for node in value[1].nodes)
+                    )
+                }
+                owned = sum(
+                    value[1].scope.owner_id == scope.owner_id
+                    and any(node.selection.operations for node in value[1].nodes)
+                    for value in self.pending.values()
+                )
+                if owned >= GITHUB_NODE_PENDING_PER_OWNER_LIMIT:
+                    raise GitHubNodeAuthorizationError()
             reference = plan.reference.get_secret_value()
             self.pending[reference] = (
                 self.clock() + GITHUB_NODE_APPROVAL_SECONDS,

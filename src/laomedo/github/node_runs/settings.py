@@ -2,6 +2,7 @@
 
 # Lifetime of a prepared, unconfirmed approval plan in seconds.
 GITHUB_NODE_APPROVAL_SECONDS = 300
-# Unconfirmed approval plans retained per broker; equal to the existing
-# connection-attempt bound this authority previously shared.
-GITHUB_NODE_PENDING_LIMIT = 32
+# Unconfirmed write plans retained per owner, not a shared execution budget.
+# A new plan replaces only that owner's pending write plan on the same lease.
+# Trusted immediate read admission does not consume this browser allowance.
+GITHUB_NODE_PENDING_PER_OWNER_LIMIT = 32

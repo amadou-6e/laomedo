@@ -25,7 +25,7 @@ node_runs/
   models.py         GitHubNodeReadRequest, GitHubWorkerReadRequest, GitHubNodeReadResult,
                     GitHubNodeSelection, GitHubNodeAdmission, GitHubWorkerLease, GitHubNodeRun
   errors.py         GitHubNodeAuthorizationError
-  settings.py       GITHUB_NODE_APPROVAL_SECONDS, GITHUB_NODE_PENDING_LIMIT
+  settings.py       GITHUB_NODE_APPROVAL_SECONDS, GITHUB_NODE_PENDING_PER_OWNER_LIMIT
   authority.py      GitHubRunAuthority
   access.py         GitHubNodeAccess, GitHubNodeReadSession (browser reads)
   worker_access.py  GitHubWorkerAccess, GitHubWorkerReadSession (isolated-worker reads)
@@ -75,6 +75,12 @@ has neither a reference nor targets. A write plan includes at least one permitte
 operation. The reference is not a GitHub credential; it still requires the exact
 owner, initiating lease, executable graph and freshly derived selections.
 It is never stored in a graph definition, URL or browser storage.
+
+Pending write approval is bounded per owner. New preparation replaces only the
+same owner's unconsumed write plan on the same initiating lease; active runs and
+other leases or profiles are untouched. Read-only preparation is an immediate
+host admission path, independent of the browser write-plan allowance. A profile
+cannot fill a shared approval counter and prevent another profile from running.
 
 `run_for_job` returns the admitted run bound to a native job, and
 `worker_remaining` the seconds left on that job's worker lease; callers use these
