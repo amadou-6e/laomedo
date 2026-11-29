@@ -3,9 +3,53 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import unittest
+from uuid import uuid4
+from pydantic import ValidationError
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.operations import GitHubWriteAttempt
+from laomedo.github.node_runs.models import GitHubWorkerOperationRequest
+from laomedo.github.pull_requests.models import PRContextOperation
+
+
+class GitHubWorkerOperationRequestTests(unittest.TestCase):
+    """A private effect request cannot bring configured-host authority with it."""
+
+    def setUp(self):
+        self.fields = dict(
+            job_id=uuid4(),
+            vertex_id="selected",
+            labels=[],
+            state="all",
+            number=7,
+            operation={"action": "close", "request_id": "intent-1"},
+        )
+
+    def test_operation_has_an_exact_target_and_no_credential_or_grant(self):
+        request = GitHubWorkerOperationRequest(**self.fields)
+        self.assertEqual(request.number, 7)
+        self.assertEqual(
+            request.operation.model_dump(exclude_unset=True), self.fields["operation"]
+        )
+        for change in (
+            {"number": None},
+            {"number": True},
+            {"connection_id": str(uuid4())},
+            {"owner_id": str(uuid4())},
+            {"grant_ref": "host-ref"},
+            {"operation": {**self.fields["operation"], "grant_ref": "host-ref"}},
+            {"operation": {**self.fields["operation"], "request_id": "unbounded" * 20}},
+        ):
+            with self.subTest(fields=tuple(change)):
+                with self.assertRaises(ValidationError):
+                    GitHubWorkerOperationRequest(**{**self.fields, **change})
+
+    def test_host_grant_model_is_not_a_credential_free_operation_instance(self):
+        operation = PRContextOperation(
+            action="close", request_id="intent-1", grant_ref="host-ref"
+        )
+        with self.assertRaises(ValidationError):
+            GitHubWorkerOperationRequest(**{**self.fields, "operation": operation})
 
 
 class GitHubWriteAttemptTests(unittest.TestCase):

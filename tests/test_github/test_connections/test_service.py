@@ -670,7 +670,7 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             job_id=job, vertex_id="pr-1", labels=[], state="open"
         )
         worker_read = GitHubWorkerReadSession(authority, capability, worker_request)
-        worker_scope, _ = await worker_read.scope()
+        worker_scope = (await worker_read.authorize()).scope
         original, _ = await authority.resolve_worker(
             capability, job_id=job, vertex_id="pr-1"
         )

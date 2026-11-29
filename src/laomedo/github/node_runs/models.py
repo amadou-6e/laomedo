@@ -1,6 +1,7 @@
 """Saved-account graph-run contracts; none is a reusable credential or grant."""
 
 from typing import Literal
+import re
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -11,6 +12,7 @@ from laomedo.github.connections.models import (
     GitHubReadAuthorization,
     GitHubRepositoryIdentity,
 )
+from laomedo.github.models import GitHubNodeOperation
 
 
 class GitHubNodeReadRequest(BaseModel):
@@ -69,6 +71,35 @@ class GitHubWorkerReadRequest(BaseModel):
     )
 
 
+class GitHubWorkerOperationRequest(GitHubWorkerReadRequest):
+    """Bounded effect intent; the pipe, not its JSON, supplies job/vertex authority."""
+
+    number: int = Field(
+        strict=True,
+        gt=0,
+        le=2**53 - 1,
+        description="Exact target that must match the run's approved picker selection.",
+    )
+    operation: GitHubNodeOperation = Field(
+        description="Credential-free requested change; it cannot supply a grant or target.",
+    )
+    expected: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description="Optional prior PR snapshot digest; never a substitute for current verification.",
+    )
+
+    @model_validator(mode="after")
+    def bounded_intent(self):
+        """Keep one finite opaque intent identity within the existing gateway bounds."""
+        if (
+            type(self.operation) is not GitHubNodeOperation
+            or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.operation.request_id) is None
+        ):
+            raise ValueError("github_node_operation_invalid")
+        return self
+
+
 class GitHubNodeReadResult(BaseModel):
     """Buffered browser read and its exact host-only response release fence."""
 
@@ -121,6 +152,27 @@ class GitHubNodeSelection(BaseModel):
         ):
             raise ValueError("github_node_target_invalid")
         return self
+
+
+class GitHubWorkerAuthorization(BaseModel):
+    """Host-only read proof and bound selection, never a serialized write permission."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    authorization: GitHubReadAuthorization = Field(
+        exclude=True,
+        repr=False,
+        description="Current online provider read proof and finite credential deadline.",
+    )
+    selection: GitHubNodeSelection = Field(
+        exclude=True,
+        repr=False,
+        description="Host-derived vertex/account/repository/target; not a write grant.",
+    )
+    scope: GitHubConnectionScope = Field(
+        exclude=True,
+        repr=False,
+        description="Initiating lease projection that also rechecks this worker capability.",
+    )
 
 
 class GitHubNodeAdmission(BaseModel):

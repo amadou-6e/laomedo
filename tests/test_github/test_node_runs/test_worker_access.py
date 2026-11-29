@@ -10,9 +10,13 @@ from laomedo.github.node_runs.models import (
     GitHubNodeReadResult,
     GitHubNodeSelection,
     GitHubWorkerReadRequest,
+    GitHubWorkerAuthorization,
 )
 from laomedo.github.node_runs.authority import GitHubRunAuthority
-from laomedo.github.node_runs.worker_access import GitHubWorkerAccess
+from laomedo.github.node_runs.worker_access import (
+    GitHubWorkerAccess,
+    GitHubWorkerReadSession,
+)
 from test_github.test_node_runs.test_authority import NodeConnectionFixture
 
 
@@ -95,6 +99,21 @@ class GitHubWorkerAccessTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertNotIn(self.capability.get_secret_value(), str(result))
+
+    async def test_authorized_worker_context_cannot_serialize_or_outlive_its_capability(
+        self,
+    ):
+        session = GitHubWorkerReadSession(self.authority, self.capability, self.request)
+        context = await session.authorize()
+        self.assertEqual(context.selection.number, 7)
+        self.assertEqual(context.authorization.owner_id, self.connections.owner)
+        self.assertEqual(context.model_dump(), {})
+        self.assertNotIn(self.capability.get_secret_value(), repr(context))
+        with self.assertRaises(ValidationError):
+            GitHubWorkerAuthorization.model_validate(context.model_dump())
+        self.authority.revoke_worker(self.job)
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await context.scope.revalidate()
 
     def test_wire_input_cannot_replace_account_repository_or_operation(self):
         for name, value in (

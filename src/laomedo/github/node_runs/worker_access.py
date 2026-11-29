@@ -2,6 +2,7 @@
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.github.node_runs.models import GitHubWorkerAuthorization
 
 
 class GitHubWorkerReadSession:
@@ -29,19 +30,20 @@ class GitHubWorkerReadSession:
             vertex_id=self.request.vertex_id,
         )
 
-    async def scope(self):
-        """Project broker identity with a callback that also fences worker revocation."""
+    async def authorize(self):
+        """Group current read proof, selection and the worker's live scope on host only."""
         authorization, selection = await self.resolve()
         run = self.authority.run_for_job(self.request.job_id)
         if run is None:
             raise GitHubNodeAuthorizationError()
-        return (
-            GitHubConnectionScope(
+        return GitHubWorkerAuthorization(
+            authorization=authorization,
+            selection=selection,
+            scope=GitHubConnectionScope(
                 owner_id=authorization.owner_id,
                 lease_binding=run.scope.lease_binding,
                 check=self.revalidate,
             ),
-            selection,
         )
 
 
@@ -61,7 +63,8 @@ class GitHubWorkerAccess:
         Provider credentials remain inside the existing broker read gateway.
         """
         session = GitHubWorkerReadSession(self.authority, capability, request)
-        scope, selection = await session.scope()
+        access = await session.authorize()
+        scope, selection = access.scope, access.selection
         if (
             selection.number is not None
             and request.number is not None

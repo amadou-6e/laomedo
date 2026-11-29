@@ -133,6 +133,10 @@ them.
 
 `worker_access.py` owns `GitHubWorkerAccess.inspect`, the broker's read-only
 worker dispatcher, and `GitHubWorkerReadSession`, its per-call scope bridge.
+`GitHubWorkerReadSession.authorize` returns one host-only
+`GitHubWorkerAuthorization`: the current provider read authorization, canonical
+vertex selection and revalidating scope. These values cannot be serialized into
+worker authority. The group is still read admission, not a mediation write grant.
 `GitHubWorkerReadRequest` accepts only job/vertex selectors and existing read
 filters and an optional read reference. Owner, account, repository, grants and
 provider URLs are not worker-controlled fields. An admitted picker target must
@@ -152,3 +156,9 @@ could already be in flight. This is conservative dispatch evidence, not proof
 that GitHub received a request. An already-entered transport cannot be retracted.
 The guard alone dispatches nothing and grants no access. Full write activation
 still requires the scoped gateway, inner-thread tracking and cleanup drainage.
+
+`GitHubWorkerOperationRequest` extends the existing read selectors with an exact
+target, credential-free `GitHubNodeOperation`, bounded intent ID and optional
+content digest. It accepts no account, repository or grant. The host must derive
+job and vertex from its actual pipe and check the approved operation envelope
+before using this request. Its declaration alone exposes no write route.
