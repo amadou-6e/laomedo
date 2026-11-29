@@ -347,7 +347,10 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
         McpRegistry.install(app, mcp_settings)
         app.state.provider_connections.controllers.mcp_settings = mcp_settings
         executor = ProviderGraphExecutor(
-            self.settings.worker, catalog, app.state.provider_connections.controllers
+            self.settings.worker,
+            catalog,
+            app.state.provider_connections.controllers,
+            github_nodes=app.state.private_github_nodes,
         )
         self.executor = executor
         app.state.laomedo_provider = self

@@ -1,5 +1,13 @@
 # Laomedo Codex Agent for Langflow
 
+The GitHub Issue and PR components declare a hidden `github_connection` field
+for the saved-account controls. In the isolated provider worker their read
+methods use `ProviderWorkerChannel.inspect`; public Issue reads retain the
+separate anonymous route. A saved account refuses execution outside its worker,
+including when the legacy host service is available. This intermediate graph
+bridge grants no modify/close authority; combined run approval and mediated
+writes remain unfinished under #286.
+
 Locally installed custom component for pinned Langflow 1.12.3. This wraps the
 existing local Docker Codex runner; it does not replace Langflow's built-in Agent
 or implement its tool interface. The `LaomedoRunner` embedded in

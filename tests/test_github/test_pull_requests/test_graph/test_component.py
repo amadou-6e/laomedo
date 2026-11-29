@@ -12,6 +12,8 @@ import sys
 from unittest.mock import patch
 from lfx.schema import Data
 from lfx.schema import Message
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 ROOT = repository_root()
 from test_github.test_pull_requests.utils import create_case
@@ -75,6 +77,26 @@ class NativeGitHubPRTests(unittest.TestCase):
             result["operation"]["error_category"],
             "github_node_authorization_unavailable",
         )
+        self.mock.assert_not_called()
+
+    def test_private_provider_pipe_reads_without_host_service_fallback(self):
+        self.component.set(github_connection="private")
+        self.component._vertex = SimpleNamespace(
+            id="private",
+            incoming_edges=[],
+            outgoing_edges=[],
+            full_data={},
+            graph=None,
+        )
+        result = self.case.gateway.execute(self.case.url, [], "open", 1)
+        channel = Mock()
+        channel.inspect.return_value = result
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            output = asyncio.run(self.component.context_output()).data
+        self.assertEqual(output["pr"]["number"], 1)
+        channel.inspect.assert_called_once_with("private", [], "open", 1)
         self.mock.assert_not_called()
 
     def test_reference_conflict_never_dispatches(self):

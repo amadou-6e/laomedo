@@ -23,3 +23,35 @@ GITHUB_GRAPH_COMPONENT_TYPES = frozenset(
         "Prompt Template",
     }
 )
+
+# Only these maintained node parameters may enter a saved-account constructor.
+GITHUB_NODE_TEMPLATE_FIELDS = {
+    "LaomedoGitHubIssue": frozenset(
+        {
+            "_type",
+            "code",
+            "github_connection",
+            "repository_url",
+            "labels",
+            "state",
+            "issue_choice",
+            "issue_reference",
+            "operation",
+            "discovery_status",
+            "public_service_only",
+        }
+    ),
+    "LaomedoGitHubPR": frozenset(
+        {
+            "_type",
+            "code",
+            "github_connection",
+            "repository_url",
+            "labels",
+            "state",
+            "pr_choice",
+            "pr_context",
+            "discovery_status",
+        }
+    ),
+}

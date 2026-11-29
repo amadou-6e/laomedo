@@ -182,6 +182,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         app.state.provider_connections = SimpleNamespace(controllers=Mock())
 
     def configure_private(self, app):
+        app.state.private_github_nodes = Mock()
         app.add_middleware(NativeCookieConsumer, observed=self.observed)
 
     async def test_profile_cookie_translation_precedes_private_auth_consumers(self):

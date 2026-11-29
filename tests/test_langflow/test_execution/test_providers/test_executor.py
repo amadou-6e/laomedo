@@ -106,6 +106,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             ),
             job=Mock(),
             issues=(),
+            github_nodes=(),
             mcps=(),
         )
         self.executor.admission.prepare = Mock(return_value=self.prepared)

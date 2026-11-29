@@ -38,8 +38,22 @@ class ProviderChannelTests(unittest.TestCase):
         job = SimpleNamespace(
             providers=(ProviderNodeRoute(vertex_id="codex", port=10000),),
             public_issues=("issue",),
+            private_github=("private",),
         )
         return ProviderWorkerChannel(job, incoming, outgoing)
+
+    def test_private_read_contains_only_bound_vertex_and_filters(self):
+        channel = self.channel({"pr": {"number": 12}})
+        self.assertEqual(
+            channel.inspect("private", [], "all", 12), {"pr": {"number": 12}}
+        )
+        channel.outgoing.seek(0)
+        call = GraphWorkerChannel.read_message(channel.outgoing)
+        self.assertEqual(call["action"], "private_github")
+        self.assertEqual(call["body"], {"labels": [], "state": "all", "number": 12})
+        self.assertNotIn("capability", call)
+        with self.assertRaises(GraphWorkerError):
+            channel.inspect("unadmitted", [], "all", 12)
 
     def test_adapter_forwards_only_virtual_vertex_path_and_json_body(self):
         channel = self.channel()

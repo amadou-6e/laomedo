@@ -66,10 +66,10 @@ edges from the same effective graph that will execute. The template field names
 come from the GitHub contracts (`laomedo.github.contract`,
 `laomedo.github.issues.contract`, `laomedo.github.pull_requests.contract`), which
 the components also use to declare their inputs. The saved-account selector
-field (`GITHUB_CONNECTION_FIELD`) is not declared by the components yet: an
-Issue/PR node without it is refused rather than treated as host-authenticated.
-Before the selector is added, the components' fallback outside an isolated worker
-must also refuse any non-host connection (review note N2 on PR #287).
+field (`GITHUB_CONNECTION_FIELD`) is declared by both components. The projection
+refuses a missing selection rather than treating it as host authentication.
+A selected saved account also refuses execution outside its isolated worker;
+it never falls back to the configured host service.
 
 `prepare` passes canonical `GitHubNodeSelection` values to the run authority
 rather than accepting a browser-supplied target list. Edges use current native
@@ -77,3 +77,12 @@ rather than accepting a browser-supplied target list. Edges use current native
 Static requests are also write-capable; earlier PR operation outcomes never
 become requests. Saved-account Issue/PR components have no Agent tool interface,
 so Tool Mode is refused rather than bypassing graph approval.
+
+`selection` projects one already catalog-validated node using its authenticated
+owner and actual effective edges. Shared execution uses this same projection
+before removing saved account identifiers from its worker snapshot; it does not
+maintain a second target or operation parser. `prepare` validates the entire graph
+first and applies that projection to every node. A current picker value may be
+either `#123` or `#123 Title`; both identify the same exact target.
+The fixed `GITHUB_NODE_TEMPLATE_FIELDS` allowlist rejects unexpected parameters
+and database-loaded inputs before these saved-account constructors execute.

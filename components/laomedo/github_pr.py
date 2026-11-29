@@ -25,6 +25,9 @@ from laomedo.github.contract import REPOSITORY_URL_FIELD
 from laomedo.github.pull_requests.contract import PR_CHOICE_FIELD, PR_CONTEXT_FIELD
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.integrations.langflow.execution.worker.channel import GraphWorkerChannel
+from laomedo.integrations.langflow.execution.providers.channel import (
+    ProviderWorkerChannel,
+)
 
 
 class LaomedoGitHubPR(Component):
@@ -292,7 +295,16 @@ class LaomedoGitHubPR(Component):
             if number is None:
                 raise ValueError("selected_pr_required")
             channel = GraphWorkerChannel.for_graph(getattr(self, "graph", None))
-            if channel is not None:
+            provider_channel = ProviderWorkerChannel.for_graph(
+                getattr(self, "graph", None)
+            )
+            if provider_channel is not None:
+                if operation or feedback_edge(self) is not None:
+                    raise GitHubNodeAuthorizationError()
+                result = provider_channel.inspect(
+                    self._vertex.id, self.labels, self.state, number
+                )
+            elif channel is not None:
                 if operation or feedback_edge(self) is not None:
                     raise GitHubNodeAuthorizationError()
                 result = channel.inspect(

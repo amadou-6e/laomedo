@@ -9,6 +9,7 @@ from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import PrecheckEvidence, RunnerDiagnostics
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
+from laomedo.github.connections.errors import GitHubConnectionError
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerReply
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_STATUS_FIELDS,
@@ -30,6 +31,7 @@ class ProviderGraphDispatcher:
         activity=None,
         worker_graph_digest=None,
         mcp_resources=None,
+        private_github=None,
     ):
         self.controllers = controllers
         self.admission = admission
@@ -56,6 +58,7 @@ class ProviderGraphDispatcher:
         self.failures = {}
         self.intent_hashes = {}
         self.mcp_resources = mcp_resources
+        self.private_github = private_github
 
     def observe_node(self, vertex_id, record):
         """Retain terminal build evidence from native records, never worker claims."""
@@ -74,6 +77,10 @@ class ProviderGraphDispatcher:
                 status, payload = 200, self._review(call)
             elif call.action == "issue":
                 status, payload = 200, self._issue(call)
+            elif call.action == "private_github":
+                if self.private_github is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                status, payload = 200, self.private_github.inspect_dispatch(call)
             else:
                 status, payload = self._http(call)
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
@@ -83,6 +90,7 @@ class ProviderGraphDispatcher:
             )
         except (
             ProviderConnectionError,
+            GitHubConnectionError,
             RunnerError,
             ValueError,
             KeyError,

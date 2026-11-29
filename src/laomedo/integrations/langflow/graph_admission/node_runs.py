@@ -16,6 +16,9 @@ from laomedo.github.issues.contract import ISSUE_CHOICE_FIELD, ISSUE_OPERATION_F
 from laomedo.github.pull_requests.contract import PR_CHOICE_FIELD, PR_CONTEXT_FIELD
 from laomedo.github.pull_requests.context import context_value
 from laomedo.github.pull_requests.models import PRContextOperation
+from laomedo.integrations.langflow.graph_admission.settings import (
+    GITHUB_NODE_TEMPLATE_FIELDS,
+)
 
 
 class GitHubNodeRunAdmission:
@@ -74,81 +77,86 @@ class GitHubNodeRunAdmission:
     async def prepare(self, scope, flow_id, graph):
         """Derive approval bounds from host-admitted effective node parameters."""
         graph = self.effective_graph(graph)
-        selections = []
-        try:
-            nodes, edges = graph["nodes"], graph["edges"]
-            if not isinstance(nodes, list) or not isinstance(edges, list):
-                raise GitHubNodeAuthorizationError()
-            for node in nodes:
-                data = node.get("data", {})
-                kind = self.catalog.classification(data.get("type"))
-                if kind not in self.NODE_FIELDS:
-                    continue
-                resource, choice_field, operation_field = self.NODE_FIELDS[kind]
-                template = data["node"]["template"]
-                connection = template.get(GITHUB_CONNECTION_FIELD, {}).get("value", "")
-                if connection == HOST_CONNECTION:
-                    continue
-                if (
-                    data.get("tool_mode")
-                    or data.get("node", {}).get("tool_mode")
-                    or node.get("tool_mode")
-                ):
-                    raise GitHubNodeAuthorizationError()
-                connection_id = UUID(connection)
-                repository = repository_from_url(
-                    template[REPOSITORY_URL_FIELD]["value"]
-                )
-                selected = self.authority.connections.selected_repository(
-                    scope.owner_id, connection_id, repository
-                )
-                if selected is None:
-                    raise GitHubNodeAuthorizationError()
-                choice = template.get(choice_field, {}).get("value", "")
-                match = (
-                    re.match(r"^#([1-9][0-9]*) ", choice)
-                    if isinstance(choice, str)
-                    else None
-                )
-                operations = ()
-                static_operation = template.get(operation_field, {}).get("value")
-                if static_operation:
-                    if resource == "issue":
-                        action = (
-                            static_operation.get("action")
-                            if isinstance(static_operation, dict)
-                            else None
-                        )
-                        operations = (
-                            (action,)
-                            if action in {"modify", "close"}
-                            else ("modify", "close")
-                        )
-                    else:
-                        context = context_value(static_operation)
-                        if isinstance(context.operation, PRContextOperation):
-                            operations = (context.operation.action,)
-                for edge in edges:
-                    if edge.get("target") != node["id"]:
-                        continue
-                    handle = edge["data"]["targetHandle"]
-                    if (
-                        isinstance(handle, dict)
-                        and handle.get("fieldName") == operation_field
-                    ):
-                        operations = ("modify", "close")
-                selections.append(
-                    GitHubNodeSelection(
-                        vertex_id=node["id"],
-                        kind=resource,
-                        connection_id=connection_id,
-                        repository=selected,
-                        number=int(match[1]) if match else None,
-                        operations=operations,
-                    )
-                )
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise GitHubNodeAuthorizationError() from None
+        selections = [
+            selected
+            for node in graph["nodes"]
+            if (selected := self.selection(scope.owner_id, node, graph["edges"]))
+            is not None
+        ]
         if not selections:
             return None
         return await self.authority.prepare(scope, flow_id, graph, selections)
+
+    def selection(self, owner_id, node, edges):
+        """Project one pinned effective node; no connection or target comes from a plan."""
+        try:
+            data = node.get("data", {})
+            kind = self.catalog.classification(data.get("type"))
+            if kind not in self.NODE_FIELDS:
+                return None
+            resource, choice_field, operation_field = self.NODE_FIELDS[kind]
+            template = data["node"]["template"]
+            connection = template.get(GITHUB_CONNECTION_FIELD, {}).get("value", "")
+            if connection == HOST_CONNECTION:
+                return None
+            if (
+                set(template) - GITHUB_NODE_TEMPLATE_FIELDS[kind]
+                or any(
+                    isinstance(field, dict) and field.get("load_from_db")
+                    for field in template.values()
+                )
+                or data.get("tool_mode")
+                or data.get("node", {}).get("tool_mode")
+                or node.get("tool_mode")
+            ):
+                raise GitHubNodeAuthorizationError()
+            connection_id = UUID(connection)
+            repository = repository_from_url(template[REPOSITORY_URL_FIELD]["value"])
+            selected = self.authority.connections.selected_repository(
+                owner_id, connection_id, repository
+            )
+            if selected is None:
+                raise GitHubNodeAuthorizationError()
+            choice = template.get(choice_field, {}).get("value", "")
+            match = (
+                re.match(r"^#([1-9][0-9]*)(?: |$)", choice)
+                if isinstance(choice, str)
+                else None
+            )
+            operations = ()
+            static_operation = template.get(operation_field, {}).get("value")
+            if static_operation:
+                if resource == "issue":
+                    action = (
+                        static_operation.get("action")
+                        if isinstance(static_operation, dict)
+                        else None
+                    )
+                    operations = (
+                        (action,)
+                        if action in {"modify", "close"}
+                        else ("modify", "close")
+                    )
+                else:
+                    context = context_value(static_operation)
+                    if isinstance(context.operation, PRContextOperation):
+                        operations = (context.operation.action,)
+            for edge in edges:
+                if edge.get("target") != node["id"]:
+                    continue
+                handle = edge["data"]["targetHandle"]
+                if (
+                    isinstance(handle, dict)
+                    and handle.get("fieldName") == operation_field
+                ):
+                    operations = ("modify", "close")
+            return GitHubNodeSelection(
+                vertex_id=node["id"],
+                kind=resource,
+                connection_id=connection_id,
+                repository=selected,
+                number=int(match[1]) if match else None,
+                operations=operations,
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise GitHubNodeAuthorizationError() from None

@@ -50,6 +50,7 @@ class ProviderSupervisorTests(unittest.IsolatedAsyncioTestCase):
             graph=graph,
             providers=(SimpleNamespace(vertex_id="codex"),),
             public_issues=(),
+            private_github=(),
             private_payload=lambda: {},
         )
         dispatcher = SimpleNamespace(
@@ -61,6 +62,7 @@ class ProviderSupervisorTests(unittest.IsolatedAsyncioTestCase):
             graph_digest=plan.graph_digest,
             worker_graph_digest=digest,
             issues={},
+            private_github=None,
         )
         return DockerProviderGraphWorker(None, job, dispatcher), job
 

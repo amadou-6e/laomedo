@@ -68,6 +68,34 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(selection.number, 12)
         self.assertEqual(selection.operations, ())
 
+    async def test_compact_picker_identity_retains_the_exact_write_target(self):
+        template = self.graph["nodes"][0]["data"]["node"]["template"]
+        template["pr_choice"]["value"] = "#12"
+        template["pr_context"] = {
+            "value": {
+                "operation": {
+                    "action": "close",
+                    "request_id": "chosen",
+                    "grant_ref": "host",
+                },
+            }
+        }
+        _, nodes = await self.admission.prepare(self.scope, self.flow, self.graph)
+        self.assertEqual(nodes[0].selection.number, 12)
+        self.assertEqual(nodes[0].selection.operations, ("close",))
+
+    async def test_private_projection_refuses_extra_or_database_loaded_parameters(self):
+        for name, value in (
+            ("extra_python", {"value": "untrusted"}),
+            ("pr_choice", {"value": "#12", "load_from_db": True}),
+        ):
+            graph = deepcopy(self.graph)
+            graph["nodes"][0]["data"]["node"]["template"][name] = value
+            with self.subTest(parameter=name):
+                with self.assertRaises(GitHubNodeAuthorizationError):
+                    await self.admission.prepare(self.scope, self.flow, graph)
+        self.assertEqual(self.authority.pending, {})
+
     async def test_posted_name_cannot_hide_a_canonical_github_node(self):
         self.graph["nodes"][0]["data"]["node"]["name"] = "TextOutput"
         _, nodes = await self.admission.prepare(self.scope, self.flow, self.graph)
@@ -119,6 +147,7 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
         other = deepcopy(self.graph["nodes"][0])
         other["id"] = "issue-2"
         other["data"]["type"] = "LaomedoGitHubIssue"
+        other["data"]["node"]["template"].pop("pr_choice")
         other["data"]["node"]["template"]["issue_choice"] = {
             "value": "#8 Selected Issue"
         }
@@ -183,6 +212,7 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
     ):
         data = self.graph["nodes"][0]["data"]
         data["type"] = "LaomedoGitHubIssue"
+        data["node"]["template"].pop("pr_choice")
         data["node"]["template"]["issue_choice"] = {"value": "#8 Selected Issue"}
         data["node"]["template"]["operation"] = {
             "value": {"action": "modify", "changes": {"title": "Requested"}}

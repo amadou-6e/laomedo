@@ -1,0 +1,124 @@
+"""Host-only private GitHub reads on the shared isolated graph's bound job pipe."""
+
+import asyncio
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from time import monotonic
+
+from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.models import GitHubWorkerReadRequest
+from laomedo.github.node_runs.worker_access import GitHubWorkerAccess
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+)
+
+
+class ProviderGitHubRun:
+    """Reuse canonical GitHub authority without exposing it to native graph code."""
+
+    def __init__(self, authority, reader, prepared, admission):
+        self.authority, self.reader = authority, reader
+        self.prepared, self.admission = prepared, admission
+        self.loop = asyncio.get_running_loop()
+        self.capability = None
+        self.reference = None
+        self.closed = False
+        self.scope = GitHubConnectionScope(
+            owner_id=admission.scope.owner_id,
+            lease_binding=admission.scope.lease_binding,
+            check=self.check,
+        )
+
+    async def open(self):
+        """Admit the exact read-only graph before any Agent or GitHub dispatch."""
+        await self.check()
+        selected = self.prepared.github_nodes
+        job = self.prepared.job
+        if (
+            not selected
+            or any(node.operations for node in selected)
+            or {node.vertex_id for node in selected} != set(job.private_github)
+            or len(set(job.private_github)) != len(job.private_github)
+            or self.capability is not None
+        ):
+            raise GitHubNodeAuthorizationError()
+        reference, _ = await self.authority.prepare(
+            self.scope, job.flow_id, job.graph, selected
+        )
+        self.reference = reference
+        try:
+            await self.authority.admit(
+                reference,
+                self.scope,
+                flow_id=job.flow_id,
+                graph=job.graph,
+                job_id=job.job_id,
+                approved=False,
+            )
+            self.capability = self.authority.issue_worker(
+                job.job_id, deadline=self.prepared.plan.deadline
+            )
+        except BaseException:
+            self.authority.finish(reference)
+            raise
+
+    async def check(self):
+        """Retain both native provider and initiating private-browser authority."""
+        if self.closed:
+            raise GitHubNodeAuthorizationError()
+        await self.admission.check()
+        if self.closed:
+            raise GitHubNodeAuthorizationError()
+
+    async def inspect(self, call):
+        """Derive job/vertex from this private pipe, never from its JSON body."""
+        await self.check()
+        if (
+            self.capability is None
+            or call.action != "private_github"
+            or call.vertex_id not in self.prepared.job.private_github
+            or call.method != "POST"
+            or call.path
+            or not isinstance(call.body, dict)
+            or set(call.body) != {"labels", "state", "number"}
+        ):
+            raise GitHubNodeAuthorizationError()
+        request = GitHubWorkerReadRequest(
+            job_id=self.prepared.job.job_id, vertex_id=call.vertex_id, **call.body
+        )
+        result = await GitHubWorkerAccess(self.authority, self.reader).inspect(
+            self.capability, request
+        )
+        await self.check()
+        return result
+
+    def inspect_dispatch(self, call):
+        """Bound a dispatcher-thread call to this run's owning event loop."""
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        remaining = min(
+            PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
+            self.prepared.plan.deadline - monotonic(),
+        )
+        if (
+            running is self.loop
+            or self.loop.is_closed()
+            or self.closed
+            or remaining <= 0
+        ):
+            raise GitHubNodeAuthorizationError()
+        pending = asyncio.run_coroutine_threadsafe(self.inspect(call), self.loop)
+        try:
+            return pending.result(timeout=remaining)
+        except FutureTimeoutError:
+            pending.cancel()
+            raise GitHubNodeAuthorizationError() from None
+
+    def close(self):
+        """Revoke before draining; acquired profile history is not erased."""
+        self.closed = True
+        if self.reference is not None:
+            self.authority.finish(self.reference)
+            self.reference = None

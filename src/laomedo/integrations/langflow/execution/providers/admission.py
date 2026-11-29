@@ -16,7 +16,12 @@ from laomedo.agents.connections.models import (
     GraphRunNode,
     GraphRunPlan,
 )
-from laomedo.github.contract import repository_from_url, labels_value
+from laomedo.github.contract import (
+    GITHUB_CONNECTION_FIELD,
+    HOST_CONNECTION,
+    repository_from_url,
+    labels_value,
+)
 from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
 from laomedo.github.node_runs.authority import GitHubRunAuthority
@@ -117,10 +122,18 @@ class ProviderGraphAdmission:
         {"TextInput", "TextOutput", "Prompt", "Prompt Template", "CombineText"}
     )
 
-    def __init__(self, connections, catalog, *, skill_store: Path | None = None):
+    def __init__(
+        self,
+        connections,
+        catalog,
+        *,
+        skill_store: Path | None = None,
+        github_authority=None,
+    ):
         self.connections = connections
         self.catalog = catalog
         self.skill_store = skill_store
+        self.github_authority = github_authority
 
     def check_resources(self, graph):
         """Refuse output release from a deleted or corrupt pinned local revision."""
@@ -256,7 +269,31 @@ class ProviderGraphAdmission:
                 connected[target].setdefault(field, []).append(source)
             else:
                 connected[target][field] = source
-        selected, issues = [], []
+        selected, issues, github_nodes = [], [], []
+        # Selection is host-only and comes from the same canonical projection as
+        # approval. Do not carry account identifiers into the worker graph.
+        for key, node in nodes.items():
+            if kinds[key] not in GitHubNodeRunAdmission.NODE_FIELDS:
+                continue
+            template = node["data"]["node"]["template"]
+            account = self._value(template, GITHUB_CONNECTION_FIELD, "")
+            if not account or account == HOST_CONNECTION:
+                continue
+            if self.github_authority is None:
+                raise ProviderConnectionError("verified_review_unavailable")
+            selection = GitHubNodeRunAdmission(
+                self.github_authority, self.catalog
+            ).selection(owner, node, graph["edges"])
+            if selection is None:
+                raise ProviderConnectionError("verified_review_unavailable")
+            github_nodes.append(selection)
+            template[GITHUB_CONNECTION_FIELD]["value"] = "private"
+            for field in template.values():
+                if isinstance(field, dict):
+                    if "options" in field:
+                        field["options"] = []
+                    field.pop("options_metadata", None)
+        private_vertices = {item.vertex_id for item in github_nodes}
         with self.connections._lock:
             self.connections.check_lease(lease_hash)
         # Registry verification does not hold the credential lifecycle lock.
@@ -321,7 +358,7 @@ class ProviderGraphAdmission:
                             skills,
                         )
                     )
-                elif kind == "LaomedoGitHubIssue":
+                elif kind == "LaomedoGitHubIssue" and key not in private_vertices:
                     issues.append(self._issue(node, connected[key]))
                 elif kind == "LaomedoLocalSkill":
                     for field in node["data"]["node"]["template"].values():
@@ -331,7 +368,7 @@ class ProviderGraphAdmission:
                             field.pop("options_metadata", None)
                 elif kind == "MCPTools":
                     continue
-                elif kind not in self.PLUMBING:
+                elif kind not in self.PLUMBING and key not in private_vertices:
                     raise ProviderConnectionError("verified_review_unavailable")
                 node["data"].pop("laomedo_authoring_bindings", None)
             digest = GitHubRunAuthority.digest_graph(graph)
@@ -354,6 +391,7 @@ class ProviderGraphAdmission:
         return PreparedProviderGraph(
             plan=plan,
             issues=tuple(issues),
+            github_nodes=tuple(github_nodes),
             mcps=mcps,
             job=ProviderWorkerJob(
                 job_id=job_id,
@@ -373,6 +411,7 @@ class ProviderGraphAdmission:
                     for index, node in enumerate(selected)
                 ),
                 public_issues=tuple(issue.vertex_id for issue in issues),
+                private_github=tuple(item.vertex_id for item in github_nodes),
             ),
         )
 

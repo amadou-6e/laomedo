@@ -12,6 +12,8 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
+from unittest.mock import Mock
+from types import SimpleNamespace
 from lfx.schema import Data
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.host.mediation.store import MediationStore
@@ -85,6 +87,32 @@ class NativeGitHubIssueTests(unittest.TestCase):
         self.component._pre_run_setup()
         self.assertEqual(self.component.issue_output().data["body"], "Latest body")
         self.assertEqual(self.mock.call_count, 2)
+
+    def test_selected_account_never_falls_back_outside_its_worker(self):
+        self.component.set(github_connection="private")
+        result = self.component.result_output().data
+        self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(
+            result["operation"]["error_category"],
+            "github_node_authorization_unavailable",
+        )
+        self.mock.assert_not_called()
+
+    def test_private_provider_pipe_reads_without_host_service_fallback(self):
+        self.component.set(github_connection="private")
+        self.component._vertex = SimpleNamespace(id="private", full_data={}, graph=None)
+        channel = Mock()
+        channel.inspect.return_value = {
+            "issue": {"number": 1},
+            "operation": {"status": "not_requested"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            result = self.component.result_output().data
+        self.assertEqual(result["issue"]["number"], 1)
+        channel.inspect.assert_called_once_with("private", [], "open", 1)
+        self.mock.assert_not_called()
 
     def test_close_from_incoming_data_has_one_effect(self):
         self.component.set(

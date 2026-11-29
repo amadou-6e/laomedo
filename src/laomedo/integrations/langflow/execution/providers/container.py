@@ -80,6 +80,12 @@ class DockerProviderGraphWorker(DockerGraphWorker):
             or {route.vertex_id for route in job.providers}
             != {node.vertex_id for node in self.plan.nodes}
             or set(job.public_issues) != set(self.dispatcher.issues)
+            or set(job.private_github)
+            != (
+                set(self.dispatcher.private_github.prepared.job.private_github)
+                if self.dispatcher.private_github is not None
+                else set()
+            )
         ):
             raise GraphWorkerError()
 

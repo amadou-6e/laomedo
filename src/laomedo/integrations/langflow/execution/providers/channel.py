@@ -85,6 +85,19 @@ class ProviderWorkerChannel(GraphWorkerChannel):
             raise GraphWorkerError()
         return reply.payload
 
+    def inspect(self, vertex_id, labels, state, number=None):
+        """Read only a host-admitted private vertex through this job-bound pipe."""
+        if vertex_id not in self.job.private_github:
+            raise GraphWorkerError()
+        reply = self.call(
+            "private_github",
+            vertex_id,
+            body={"number": number, "labels": labels, "state": state},
+        )
+        if reply.status != 200:
+            raise GraphWorkerError()
+        return reply.payload
+
 
 class ProviderWorkerHttp:
     """Translate virtual addresses to pipe calls; never forward a URL or header."""

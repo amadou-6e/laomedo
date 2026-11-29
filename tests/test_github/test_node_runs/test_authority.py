@@ -150,6 +150,14 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         values.update(changes)
         return await self.authority._resolve(reference, **values)
 
+    async def test_finishing_a_prepared_reference_removes_its_authority(self):
+        reference, _ = await self.prepare()
+        self.authority.finish(reference)
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.admit(reference)
+        self.assertEqual(self.authority.pending, {})
+        self.assertEqual(self.authority.runs, {})
+
     async def test_prepare_does_not_admit_and_write_approval_is_one_use(self):
         reference, nodes = await self.prepare()
         self.assertEqual(nodes[0].selection.operations, ("modify", "close"))

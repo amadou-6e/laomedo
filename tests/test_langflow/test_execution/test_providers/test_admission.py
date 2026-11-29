@@ -10,6 +10,8 @@ from laomedo.agents.connections.models import ConnectionRecord
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.connections.service import ProviderConnections
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.authority import GitHubRunAuthority
+from test_github.test_node_runs.test_authority import NodeConnectionFixture
 from laomedo.integrations.langflow.graph_admission.catalog import GitHubGraphCatalog
 from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,
@@ -45,6 +47,7 @@ class ProviderAdmissionTests(unittest.TestCase):
             "LaomedoCodexAgent",
             "LaomedoClaudeAgent",
             "LaomedoGitHubIssue",
+            "LaomedoGitHubPR",
             "TextInput",
         )
         catalog = GitHubGraphCatalog.capture(
@@ -124,6 +127,47 @@ class ProviderAdmissionTests(unittest.TestCase):
             ],
             str(self.records[0].connection_id),
         )
+
+    def test_private_nodes_use_canonical_selection_and_strip_worker_accounts(self):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner
+        self.admission.github_authority = GitHubRunAuthority(connections)
+        for kind, choice in (
+            ("LaomedoGitHubPR", "pr_choice"),
+            ("LaomedoGitHubIssue", "issue_choice"),
+        ):
+            graph = deepcopy(self.graph)
+            node = self.node("private", kind, self.records[0])
+            node["data"]["node"]["template"] = {
+                name: {"value": value}
+                for name, value in {
+                    "code": self.source,
+                    "github_connection": str(connections.connection),
+                    "repository_url": "https://github.com/synthetic/private",
+                    choice: "#12",
+                }.items()
+            }
+            graph["nodes"].append(node)
+            graph["edges"].append(
+                self.edge(
+                    "private", "codex", "pr" if kind.endswith("PR") else "task", "task"
+                )
+            )
+            prepared = self.prepare(graph)
+            self.assertEqual(
+                prepared.github_nodes[0].connection_id, connections.connection
+            )
+            self.assertEqual(prepared.github_nodes[0].number, 12)
+            self.assertEqual(prepared.job.private_github, ("private",))
+            self.assertNotIn(
+                str(connections.connection), prepared.job.model_dump_json()
+            )
+            self.assertNotIn(
+                "laomedo_authoring_bindings", prepared.job.model_dump_json()
+            )
+            self.assertEqual(connections.reads, 0)
+            with self.assertRaises(GitHubNodeAuthorizationError):
+                self.prepare(graph, owner=uuid4())
 
     def test_text_only_graph_has_no_saved_account_or_native_start_authority(self):
         graph = {

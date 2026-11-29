@@ -283,6 +283,7 @@ class GitHubRunAuthority:
 
     def finish(self, reference):
         """Drop live account access, leaving native owner-profile history untouched."""
+        self.pending.pop(reference, None)
         run = self.runs.pop(reference, None)
         if run is not None:
             self.revoke_worker(run.job_id)

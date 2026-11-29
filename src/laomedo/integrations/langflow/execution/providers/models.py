@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from laomedo.agents.connections.models import GraphRunPlan
+from laomedo.github.node_runs.models import GitHubNodeSelection
 from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
 from laomedo.integrations.langflow.graph_admission.models import ResourceBinding
 from laomedo.integrations.langflow.execution.providers.settings import (
@@ -42,6 +43,10 @@ class ProviderWorkerJob(NativeGraphJob):
     public_issues: tuple[str, ...] = Field(
         default=(), description="Vertices admitted for anonymous public Issue reads."
     )
+    private_github: tuple[str, ...] = Field(
+        default=(),
+        description="Private GitHub vertex routes; no account or capability.",
+    )
 
 
 class ProviderWorkerCall(BaseModel):
@@ -54,7 +59,7 @@ class ProviderWorkerCall(BaseModel):
     request_id: int = Field(
         gt=0, description="Serial correlation ID within this one job pipe."
     )
-    action: Literal["http", "review", "issue", "event"] = Field(
+    action: Literal["http", "review", "issue", "private_github", "event"] = Field(
         description="Bounded host operation; never an arbitrary transport command."
     )
     vertex_id: str = Field(
@@ -200,6 +205,12 @@ class PreparedProviderGraph(BaseModel):
     )
     issues: tuple[PublicIssueSelection, ...] = Field(
         default=(), description="Host-selected anonymous Issue reads for this job."
+    )
+    github_nodes: tuple[GitHubNodeSelection, ...] = Field(
+        default=(),
+        exclude=True,
+        repr=False,
+        description="Host-derived private selections removed from the worker snapshot.",
     )
     mcps: tuple[GraphMcpSelection, ...] = Field(
         default=(),

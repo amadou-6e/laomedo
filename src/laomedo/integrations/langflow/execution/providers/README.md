@@ -12,6 +12,16 @@ Shared `NodeResourceBindings` live with `ResourceBinding` in
 `LaomedoLocalSkill`; saved historical node names do not create a compatibility
 requirement.
 
+`github.py` owns `ProviderGitHubRun`, a per-job adapter to the existing
+`GitHubRunAuthority` and `GitHubWorkerAccess`. `open` online-verifies the host's
+canonical selections against the exact worker graph and issues a host-only
+capability with the real job deadline. `inspect` admits only the pipe's bound
+vertex and read filters; `inspect_dispatch` bridges its worker thread to the
+owning loop with a finite deadline. `close` revokes authority before cleanup.
+The worker receives vertex routes only, never a saved account ID or capability.
+This intermediate path is read-only: write-capable selections remain refused
+until the combined approval and mediated-effect path is installed.
+
 `ProviderAppSettings` accepts explicit typed startup arguments only. Environment,
 dotenv and secret-file settings sources are disabled, preserving the deployment
 boundary instead of turning graph or process environment into configuration.
@@ -65,12 +75,15 @@ selection and the credential-free REST transport.
 effective graph and trusted host catalog, then separates profile-owned account
 bindings from the credential-free execution snapshot. Only supported native
 text/prompt plumbing, fresh saved-provider nodes and anonymous public Issue reads
-are admitted here. Review sources come from exact Run Reference edges. Account
+are admitted here. Saved GitHub Issue/PR reads additionally require the host's
+canonical GitHub selection and per-job authority; write-capable selections still
+refuse before dispatch in this intermediate implementation.
+Review sources come from exact Run Reference edges. Account
 IDs, local authoring bindings and account-choice metadata stay on the host.
 Unsupported resource/operation edges refuse instead of falling back to another
 execution path.
 
-The pinned local Skill path uses the existing `LaomedoSkill` reference output and
+The pinned local Skill path uses the existing `LaomedoLocalSkill` reference output and
 canonical `SkillReference` model. `ProviderGraphAdmission._skill` verifies the
 configured imported registry's immutable revision; `_node` derives Agent Skill
 bindings only from a direct `Skill.skill` -> `Agent.skill_reference` edge. Source

@@ -7,6 +7,7 @@ from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import RunnerDiagnostics
 from laomedo.github.contract import repository_from_url
+from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.host.mediation.store import MediationStore
@@ -22,17 +23,27 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpTools
+from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 
 
 class ProviderGraphExecutor:
     """Start only approved snapshots; retain unresolved cleanup without replaying work."""
 
-    def __init__(self, settings, catalog, controllers):
+    def __init__(self, settings, catalog, controllers, *, github_nodes=None):
         self.settings = settings
         self.catalog = catalog
         self.controllers = controllers
+        self.github_nodes = github_nodes
+        self.github_authority = (
+            GitHubRunAuthority(github_nodes.connections)
+            if github_nodes is not None
+            else None
+        )
         self.admission = ProviderGraphAdmission(
-            controllers.service, catalog.admission, skill_store=controllers.skill_store
+            controllers.service,
+            catalog.admission,
+            skill_store=controllers.skill_store,
+            github_authority=self.github_authority,
         )
         self.workers = {}
         self.uncertain = {}
@@ -116,7 +127,7 @@ class ProviderGraphExecutor:
         )
         jobs = get_job_service()
         self.workers[job_id] = None
-        worker = dispatcher = capability = activity = None
+        worker = dispatcher = capability = activity = private_github = None
         created = succeeded = False
         failure_code = None
         try:
@@ -130,6 +141,11 @@ class ProviderGraphExecutor:
             )
             created = True
             await jobs.update_job_status(job_id, JobStatus.IN_PROGRESS)
+            if prepared.github_nodes:
+                private_github = ProviderGitHubRun(
+                    self.github_authority, self.github_nodes, prepared, admission
+                )
+                await private_github.open()
             if prepared.mcps:
                 resources = RegisteredMcpTools(
                     self.controllers.service, prepared, admission=admission
@@ -161,6 +177,7 @@ class ProviderGraphExecutor:
                 activity=activity,
                 worker_graph_digest=job.graph_digest,
                 mcp_resources=self.mcp_resources.get(job_id),
+                private_github=private_github,
                 admission=admission,
             )
             worker = DockerProviderGraphWorker(self.settings, job, dispatcher)
@@ -188,6 +205,8 @@ class ProviderGraphExecutor:
             )
             raise
         finally:
+            if private_github is not None:
+                private_github.close()
             if activity is not None:
                 activity.close()
             self.workers.pop(job_id, None)
