@@ -1,0 +1,210 @@
+"""Credential-free worker routing and strict private-pipe envelopes."""
+
+import asyncio
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from laomedo.agents.connections.models import GraphRunPlan
+from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
+from laomedo.integrations.langflow.graph_admission.models import ResourceBinding
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_EVENT_BYTES,
+)
+
+
+class ProviderNodeRoute(BaseModel):
+    """A worker-local virtual address, carrying no host endpoint or account ID."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    vertex_id: str = Field(
+        min_length=1,
+        max_length=512,
+        description="Exact admitted Agent vertex in this job.",
+    )
+    port: int = Field(
+        ge=10000,
+        le=65535,
+        description="Worker-local virtual port; never a host network listener.",
+    )
+
+
+class ProviderWorkerJob(NativeGraphJob):
+    """One graph bootstrap; the host retains its actual admission capability."""
+
+    version: Literal[2] = Field(
+        default=2, description="Fixed private provider-pipe protocol version."
+    )
+    providers: tuple[ProviderNodeRoute, ...] = Field(
+        description="Exact virtual Agent routes authorized by the host."
+    )
+    public_issues: tuple[str, ...] = Field(
+        default=(), description="Vertices admitted for anonymous public Issue reads."
+    )
+
+
+class ProviderWorkerCall(BaseModel):
+    """One serial request on an already job-bound private pipe."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    version: Literal[2] = Field(
+        default=2, description="Fixed private provider-pipe protocol version."
+    )
+    request_id: int = Field(
+        gt=0, description="Serial correlation ID within this one job pipe."
+    )
+    action: Literal["http", "review", "issue", "event"] = Field(
+        description="Bounded host operation; never an arbitrary transport command."
+    )
+    vertex_id: str = Field(
+        min_length=1,
+        max_length=512,
+        description="Admitted vertex requesting this operation.",
+    )
+    method: Literal["GET", "POST"] = Field(
+        default="POST",
+        description="Supported native runner method within the virtual route.",
+    )
+    path: str = Field(
+        default="",
+        max_length=256,
+        description="Native route suffix validated by the host dispatcher.",
+    )
+    body: dict | None = Field(
+        default=None,
+        repr=False,
+        description="Operation payload; the host independently derives all authority.",
+    )
+
+
+class ProviderWorkerReply(BaseModel):
+    """Correlated application data, with no host credentials or grant transport."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    version: Literal[2] = Field(
+        default=2, description="Fixed private provider-pipe protocol version."
+    )
+    request_id: int = Field(
+        gt=0, description="Exact serial request receiving this reply."
+    )
+    status: int = Field(
+        ge=200, le=599, description="HTTP-compatible outcome of the bounded operation."
+    )
+    payload: dict = Field(
+        repr=False,
+        description="Application result after host release checks; contains no credentials.",
+    )
+
+
+class ProviderWorkerEvent(BaseModel):
+    """Observational native progress only, never a provider dispatch request."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    event: Literal["build_start", "end_vertex"] = Field(
+        description="Observed native vertex transition."
+    )
+    data: dict = Field(
+        repr=False,
+        description="Bounded worker-reported progress; not native dispatch authority.",
+    )
+
+    @model_validator(mode="after")
+    def bounded(self):
+        """Keep the host's progress queue bounded independently of worker honesty."""
+        if len(self.model_dump_json().encode()) > PROVIDER_EVENT_BYTES:
+            raise ValueError("worker_event_too_large")
+        return self
+
+
+class ProviderCanvasJob(BaseModel):
+    """Active HTTP execution receipt; never serialized or reconstructed after restart."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    owner_id: UUID = Field(
+        description="Authenticated owner of this live canvas invocation."
+    )
+    task: asyncio.Task = Field(
+        exclude=True,
+        repr=False,
+        description="Exact local execution task; never transported or replayed.",
+    )
+
+
+class PublicIssueSelection(BaseModel):
+    """Host-derived anonymous read selection; never a connection or write grant."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    vertex_id: str = Field(
+        min_length=1,
+        max_length=512,
+        description="Exact anonymous Issue vertex admitted by the host.",
+    )
+    repository_url: str = Field(
+        description="Canonical GitHub repository URL selected for this read."
+    )
+    number: int = Field(
+        gt=0, description="Exact Issue number; never a write target or grant."
+    )
+    labels: tuple[str, ...] = Field(
+        default=(), description="Existing all-label read filter."
+    )
+    state: Literal["open", "closed", "all"] = Field(
+        default="all", description="Existing Issue state filter for this read."
+    )
+
+
+class GraphMcpSelection(BaseModel):
+    """Host-only registered resource pin and exact connected Agent targets."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    vertex_id: str = Field(min_length=1, max_length=512, description="Selection node.")
+    name: str = Field(
+        min_length=1, max_length=256, description="Registered server name."
+    )
+    binding: ResourceBinding = Field(
+        description="Canonical owner-validated resource pin."
+    )
+    targets: tuple[str, ...] = Field(
+        default=(),
+        max_length=40,
+        description="Exact Agent vertices; empty only for saved drafts.",
+    )
+
+    @model_validator(mode="after")
+    def registered_server(self):
+        """Refuse another resource kind or noncanonical registered identity/version."""
+        if (
+            self.binding.kind != "mcp"
+            or str(UUID(self.binding.id)) != self.binding.id
+            or str(int(self.binding.version)) != self.binding.version
+            or int(self.binding.version) < 1
+            or self.name.casefold() == "laomedo"
+            or len(set(self.targets)) != len(self.targets)
+        ):
+            raise ValueError("mcp_registration_unavailable")
+        return self
+
+
+class PreparedProviderGraph(BaseModel):
+    """Host-only approved selections beside a separately credential-free bootstrap."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    plan: GraphRunPlan = Field(
+        exclude=True,
+        repr=False,
+        description="Host-only account, resource and job authority; never worker data.",
+    )
+    job: ProviderWorkerJob = Field(
+        description="Credential-free graph and virtual routing bootstrap."
+    )
+    issues: tuple[PublicIssueSelection, ...] = Field(
+        default=(), description="Host-selected anonymous Issue reads for this job."
+    )
+    mcps: tuple[GraphMcpSelection, ...] = Field(
+        default=(),
+        max_length=32,
+        exclude=True,
+        repr=False,
+        description="Registered MCP selections retained only by the host.",
+    )

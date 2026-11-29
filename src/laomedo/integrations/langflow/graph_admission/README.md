@@ -1,5 +1,10 @@
 # Saved-account graph admission
 
+`models.py` also owns `NodeResourceBindings`, the canonical nonsecret installed
+node selection shared by canvas execution and assistant configuration. It groups
+the optional saved-provider account/epoch with immutable Skill/MCP references;
+it carries no credential or execution grant.
+
 This package decides whether a native Langflow graph may run with saved GitHub
 accounts. It validates every component's source against a pinned host catalog
 and derives the approval bounds of each Issue/PR node from the effective graph

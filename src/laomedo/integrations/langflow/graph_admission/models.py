@@ -1,7 +1,9 @@
 """Pinned host component identities for saved-account graph admission."""
 
-from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ResourceBinding(BaseModel):
@@ -18,6 +20,23 @@ class ResourceBinding(BaseModel):
         min_length=1,
         max_length=200,
         description="Immutable Skill revision or MCP configuration epoch.",
+    )
+
+
+class NodeResourceBindings(BaseModel):
+    """Persisted nonsecret bindings revalidated at execution and result release."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    connection_id: UUID | None = Field(
+        default=None, description="Explicit saved provider account."
+    )
+    generation: int | None = Field(
+        default=None, ge=1, description="Exact account epoch, absent with no account."
+    )
+    resources: list[ResourceBinding] = Field(
+        default_factory=list,
+        max_length=40,
+        description="Pinned concern-owned resources.",
     )
 
 

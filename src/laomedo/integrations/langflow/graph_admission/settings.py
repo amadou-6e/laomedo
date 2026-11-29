@@ -10,7 +10,7 @@ GITHUB_GRAPH_COMPONENT_TYPES = frozenset(
         "LaomedoCodexAgent",
         "LaomedoClaudeAgent",
         "LaomedoOpenCodeAgent",
-        "LaomedoSkill",
+        "LaomedoLocalSkill",
         "LaomedoHandoff",
         "LaomedoOutputContract",
         "LaomedoBoundedController",

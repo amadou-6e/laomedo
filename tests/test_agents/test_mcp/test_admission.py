@@ -1,6 +1,8 @@
 """Current request identity and frozen external-grant admission contracts."""
 
 from pathlib import Path
+import asyncio
+from types import SimpleNamespace
 from importlib.util import find_spec
 import json
 import unittest
@@ -21,6 +23,43 @@ from laomedo.agents.errors import RunnerError
 from test_agents.test_runtime.models import RunnerCase
 from support.paths import repository_root
 from laomedo.agents.mcp.settings import MCP_ERROR_CODES
+from laomedo.agents.mcp.registry import McpRegistry
+
+
+class McpQueuedRegistrationTests(unittest.IsolatedAsyncioTestCase):
+    """Queued grants remain live without replacing claimed-run or revocation rules."""
+
+    async def test_only_live_unclaimed_grants_can_be_renewed(self):
+        registry = McpRegistry(McpSettings())
+        registry.loop = asyncio.get_running_loop()
+        identifier = str(uuid4())
+        lease = SimpleNamespace(expires=100, run_id=None, tasks={})
+        registry.leases[identifier] = lease
+        with (
+            patch.object(McpRegistry, "_active", registry),
+            patch(
+                "laomedo.agents.mcp.registry.time",
+                SimpleNamespace(monotonic=lambda: 90),
+            ),
+        ):
+            registry.renew_unclaimed(identifier)
+            self.assertEqual(lease.expires, 90 + registry.settings.lease_seconds)
+            lease.run_id = uuid4()
+            registry.renew_unclaimed(identifier)
+            self.assertEqual(lease.expires, 90 + registry.settings.lease_seconds)
+            registry.release(identifier)
+            registry.renew_unclaimed(identifier)
+            self.assertNotIn(identifier, registry.leases)
+            replacement = McpRegistry(McpSettings())
+            replacement.loop = asyncio.get_running_loop()
+            with patch.object(McpRegistry, "_active", replacement):
+                with self.assertRaisesRegex(RunnerError, "mcp_app_lifetime_required"):
+                    registry.renew_unclaimed(identifier)
+            lease.run_id = None
+            lease.expires = 89
+            registry.leases[identifier] = lease
+            registry.renew_unclaimed(identifier)
+            self.assertNotIn(identifier, registry.leases)
 
 
 class McpAdmissionTests(unittest.TestCase):
@@ -146,6 +185,19 @@ class McpAdmissionTests(unittest.TestCase):
         ).read_text()
         self.assertNotIn(access.token, retained)
         self.assertNotIn("mcp_registration", record)
+
+    def test_native_admission_uses_the_host_owned_rendezvous_settings(self):
+        case = RunnerCase.create()
+        self.addCleanup(case.close)
+        settings = McpSettings(directory=case.root.parent / (case.root.name + "-mcp"))
+        case.runner.mcp_settings = settings
+        request = {
+            "mcp_manifest": self.manifest.model_dump(mode="json"),
+            "mcp_registration": str(uuid4()),
+        }
+        with patch("laomedo.agents.agents.base.agent.McpAccess") as access:
+            case.runner._admit_mcp(request)
+        self.assertIs(access.call_args.kwargs["settings"], settings)
 
     def test_missing_registration_is_refused_before_preparation(self):
         """Unpaired tool metadata cannot produce an admitted workspace or run."""
