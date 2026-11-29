@@ -6,6 +6,11 @@ buffered node reads they authorize. Its specification is
 [specs PR427](https://github.com/amadou-6e/specs/pull/427). The bridge is not yet
 wired into the native canvas.
 
+`GitHubNodeAccess` is the single browser-read owner for Issue and PR discovery
+and inspection, including the PR account selector and viewer. Both use the
+existing domain gateways and the same bounded credential-custody and response
+fences; there is no separate saved-account PR reader.
+
 It depends on [`../connections/`](../connections/README.md) only through
 `GitHubConnectionService` public methods (`authorize_read`, `selected_repository`,
 `confirm_read`, `read_access_token`, `run_generation_current`). It never reads

@@ -28,6 +28,10 @@ temporary runtime, without a network listener, GitHub requests, Agent calls or
 reusable credentials. Child state and captured auth diagnostics are never
 published or included in test assertion output. This is not acceptance evidence
 for OS isolation, the browser proxy or saved-account graph execution.
+Failures expose only the fixture's fixed phase and exception class, never native
+output, response bodies, credentials or temporary runtime contents. Its route
+inventory includes the explicit saved-provider controls as well as private reads;
+native graph construction and code-editing APIs must remain absent.
 
 `assert_secrets_excluded(testcase, model, secrets)` in `model_assertions.py` checks ordinary repr, string, dump and JSON forms. Callers supply only test secrets; expected domain payloads remain independent in their owning tests.
 

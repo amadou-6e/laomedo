@@ -5,24 +5,7 @@ import { connectionCapability, connectionRequest } from "@/components/laomedoGit
 import type { ConnectionIndex } from "@/components/laomedoGitHubConnections/types";
 import { filterPRChoices } from "@/CustomNodes/GenericNode/components/RenderInputParameters/PRNodeControls";
 import { subscribePrivateInvalidation } from "@/modals/skillFilesModal/private/api";
-
-async function privateRequest(action: "discover" | "read", body: Record<string, unknown>, signal?: AbortSignal) {
-  const session = await fetch("/api/v1/laomedo/private-session", { headers: {}, credentials: "same-origin", cache: "no-store", signal }).then(response => response.json());
-  if (!session?.ready || typeof session.csrf_token !== "string") throw Error("Account session unavailable");
-  const response = await fetch(`/api/v1/laomedo/private-pull-requests/${action}`, { method: "POST", credentials: "same-origin", cache: "no-store", signal,
-    headers: { "Content-Type": "application/json", "X-Laomedo-CSRF": session.csrf_token }, body: JSON.stringify(body) });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    if (body.code === "github_repository_access_unconfirmed") throw Error("GitHub could not confirm repository access. Check the app pull request read permission.");
-    if (body.code === "private_session_required") throw Error("Sign in again to use this account.");
-    throw Error("Account or repository access unavailable");
-  }
-  return response.json();
-}
-
-export async function readPrivatePR(connectionId: string, repositoryId: number, prNumber: number, signal?: AbortSignal) {
-  return privateRequest("read", { connection_id: connectionId, repository_id: repositoryId, pr_number: prNumber }, signal);
-}
+import { privateNodeRequest } from "../interface/api";
 
 /** Bind account selection to current profile consent; private reads do not grant writes. */
 export default function PRAccountControls({ data, mode }: { data: any; mode: "account" | "selector" }) {
@@ -62,7 +45,10 @@ export default function PRAccountControls({ data, mode }: { data: any; mode: "ac
         const name = repository.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)\/?$/)?.[1]?.replace(/\.git$/i, "");
         const repo = selected?.connection.repositories.find(entry => entry.full_name.toLowerCase() === name?.toLowerCase());
         if (!repo) throw Error("Repository not available to this account");
-        const response = await privateRequest("discover", { connection_id: account, repository_id: repo.id }, controller.signal);
+        const response = await privateNodeRequest("discover", {
+          connection_id: account, repository_url: `https://github.com/${repo.full_name}`,
+          kind: "pr", labels: [], state: "all",
+        }, controller.signal);
         if (!Array.isArray(response.prs)) throw Error("Invalid PR response");
         if (active) {
           setIndex(result.index);

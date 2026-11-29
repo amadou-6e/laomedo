@@ -9,7 +9,7 @@ import type { NodeTemplate as Template } from "../models";
 import type { Snapshot } from "./models";
 import { prSelection, safeLink } from "./selection";
 import { connectionRequest } from "@/components/laomedoGitHubConnections/api";
-import { readPrivatePR } from "./PRAccountControls";
+import { privateNodeRequest } from "../interface/api";
 import { subscribePrivateInvalidation } from "@/modals/skillFilesModal/private/api";
 
 export default function PRViewerModal({ template, open, setOpen }: { template: Template; open: boolean; setOpen: (open:boolean)=>void }) {
@@ -28,7 +28,10 @@ export default function PRViewerModal({ template, open, setOpen }: { template: T
       const name = selection.repository_url.slice("https://github.com/".length).replace(/\/$/, "").replace(/\.git$/i, "");
       const repository = account?.connection.repositories.find(entry => entry.full_name.toLowerCase() === name.toLowerCase());
       if (!repository) throw Error("Account repository unavailable");
-      const result = await readPrivatePR(selection.account, repository.id, selection.pr_number, controller.signal);
+      const result = await privateNodeRequest("inspect", {
+        connection_id: selection.account, repository_url: `https://github.com/${repository.full_name}`,
+        kind: "pr", labels: [], state: "all", number: selection.pr_number,
+      }, controller.signal);
       return { schema_version: "laomedo.pr-inspection.v1", pr: result.pr, fetched_at: result.fetched_at } as Snapshot;
     };
     read().then((data)=>{

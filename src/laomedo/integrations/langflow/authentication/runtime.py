@@ -122,19 +122,10 @@ class PrivateBrowserRuntime:
         app.state.private_github_nodes = GitHubNodeAccess(
             connections, MediationStore(self.root / "node-effects.sqlite")
         )
-        from laomedo.github.connections.pull_requests.service import (
-            PrivatePullRequestAccess,
-        )
-        from laomedo.integrations.langflow.authentication.private_pull_requests import (
-            private_pull_request_router,
-        )
-
-        app.state.private_pull_request_access = PrivatePullRequestAccess(connections)
         app.include_router(router)
         app.include_router(connection_router)
         app.include_router(private_skill_router)
         app.include_router(private_node_router)
-        app.include_router(private_pull_request_router)
         app.add_middleware(PrivateSessionAdapter, store=store, policy=self.policy)
         app.add_middleware(
             PrivateResponseBoundary,

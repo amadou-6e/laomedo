@@ -76,4 +76,19 @@ class PrivateBrokerStartupTests(unittest.TestCase):
             )
             # Captured native output can contain auth diagnostics; never include
             # it in assertion output or upload the child runtime as evidence.
-            self.assertEqual(result.returncode, 0, "native broker startup check failed")
+            message = "native broker startup check failed"
+            if result.returncode:
+                try:
+                    summary = json.loads(result.stdout.strip().splitlines()[-1])
+                    phase = summary.get("broker_startup_phase", "")
+                    error_type = summary.get("error_type", "")
+                    if (
+                        phase.replace("_", "").isalpha()
+                        and len(phase) <= 64
+                        and error_type.isidentifier()
+                        and len(error_type) <= 64
+                    ):
+                        message += f" during {phase} ({error_type})"
+                except (ValueError, IndexError, AttributeError, TypeError):
+                    pass
+            self.assertEqual(result.returncode, 0, message)

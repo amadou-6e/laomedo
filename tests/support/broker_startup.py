@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 import os
+import json
 
 from httpx import ASGITransport, AsyncClient
 
@@ -13,6 +14,10 @@ from laomedo.integrations.langflow.local_profiles.runtime import LocalProfileRun
 
 class BrokerStartupCheck:
     """Check native auth/lease composition without a listener or provider calls."""
+
+    def __init__(self):
+        """Start with a fixed diagnostic phase that contains no runtime data."""
+        self.phase = "app_construction"
 
     @staticmethod
     def route_paths(app):
@@ -40,6 +45,7 @@ class BrokerStartupCheck:
                 public_roots=(root / "registry",),
             ),
         ).create_app()
+        self.phase = "route_inventory"
         assert self.route_paths(app) == {
             "/api/v1/login",
             "/api/v1/refresh",
@@ -48,6 +54,17 @@ class BrokerStartupCheck:
             "/api/v1/users/whoami",
             "/api/v1/laomedo/profile-mode",
             "/api/v1/laomedo/profiles",
+            "/api/v1/laomedo/provider-connections",
+            "/api/v1/laomedo/provider-connections/graphs/{flow_id}",
+            "/api/v1/laomedo/provider-connections/attempts",
+            "/api/v1/laomedo/provider-connections/opencode-go",
+            "/api/v1/laomedo/provider-connections/claude/attempts/{attempt_id}",
+            "/api/v1/laomedo/provider-connections/claude/attempts/{attempt_id}/code",
+            "/api/v1/laomedo/provider-connections/{connection_id}/disconnect",
+            "/api/v1/laomedo/provider-connections/{connection_id}/cleanup",
+            "/api/v1/laomedo/provider-connections/attempts/{attempt_id}",
+            "/api/v1/laomedo/provider-connections/attempts/{attempt_id}/cancel",
+            "/auth/callback",
             "/api/v1/laomedo/private-session",
             "/api/v1/laomedo/github-connections-capability",
             "/api/v1/laomedo/github-connections",
@@ -57,12 +74,14 @@ class BrokerStartupCheck:
             "/api/v1/laomedo/private-skills/{action}",
             "/api/v1/laomedo/private-github-nodes/{action}",
         }, "broker runtime installed an unexpected endpoint"
+        self.phase = "native_service_startup"
         async with app.router.lifespan_context(app):
             async with AsyncClient(
                 transport=ASGITransport(app=app),
                 base_url=origin,
                 headers={"origin": origin, "sec-fetch-site": "same-origin"},
             ) as client:
+                self.phase = "profile_creation"
                 response = await client.post(
                     "/api/v1/laomedo/profiles",
                     json={
@@ -72,21 +91,26 @@ class BrokerStartupCheck:
                     },
                 )
                 assert response.status_code == 201, "profile creation failed"
+                self.phase = "native_login"
                 response = await client.post(
                     "/api/v1/login",
                     data={"username": "Broker fixture", "password": "123456"},
                 )
                 assert response.status_code == 200, "native login failed"
+                self.phase = "private_lease"
                 response = await client.get("/api/v1/laomedo/private-session")
                 assert response.status_code == 200, "private lease unavailable"
                 assert response.json().get("ready") is True, "private lease not ready"
+                self.phase = "connection_inventory"
                 response = await client.get("/api/v1/laomedo/github-connections")
                 assert response.status_code == 200, "empty connection inventory failed"
+                self.phase = "native_endpoint_exclusion"
                 response = await client.get("/api/v1/auto_login")
                 assert response.status_code == 404, "native auto-login entered broker"
                 for path in ("/api/v2/workflows", "/api/v1/custom_component/update"):
                     response = await client.post(path, json={})
                     assert response.status_code == 404, "graph endpoint entered broker"
+                self.phase = "native_logout"
                 response = await client.post("/api/v1/logout")
                 assert response.status_code == 200, "native logout failed"
                 response = await client.get("/api/v1/laomedo/private-session")
@@ -94,4 +118,17 @@ class BrokerStartupCheck:
 
 
 if __name__ == "__main__":
-    asyncio.run(BrokerStartupCheck().run())
+    check = BrokerStartupCheck()
+    try:
+        asyncio.run(check.run())
+    except Exception as error:
+        # Emit only our fixed phase and exception class, never native diagnostics.
+        print(
+            json.dumps(
+                {
+                    "broker_startup_phase": check.phase,
+                    "error_type": type(error).__name__,
+                }
+            )
+        )
+        raise SystemExit(1) from None
