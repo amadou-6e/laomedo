@@ -65,6 +65,21 @@ class NativeGitHubPRTests(unittest.TestCase):
         self.assertEqual(self.mock.call_count, 1)
         self.assertEqual(len(self.case.provider.writes), 1)
 
+    def test_explicit_host_selection_reads_through_configured_service(self):
+        self.component.set(github_connection="host")
+        result = asyncio.run(self.component.context_output()).data
+        self.assertEqual(result["pr"]["number"], 1)
+        self.mock.assert_called_once()
+
+    def test_explicit_host_selection_refreshes_through_configured_service(self):
+        config = {item.name: item.to_dict() for item in self.component.inputs}
+        config["github_connection"]["value"] = "host"
+        config = asyncio.run(
+            self.component.update_build_config(config, self.case.url, "repository_url")
+        )
+        self.assertEqual(len(config["pr_choice"]["options"]), 3)
+        self.mock.assert_called_once()
+
     def test_selected_account_requires_isolated_worker_without_host_fallback(self):
         self.component.set(
             github_connection="selected-account",

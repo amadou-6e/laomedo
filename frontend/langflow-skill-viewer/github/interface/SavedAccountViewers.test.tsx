@@ -57,3 +57,12 @@ test.each(cases)("$kind private read failure never falls back to the host servic
   expect(await screen.findByRole("alert")).not.toHaveTextContent("private-provider-details");
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test.each(cases)("$kind explicit host selection uses only the host viewer", async ({ kind, Viewer, field, path }) => {
+  (api.post as jest.Mock).mockResolvedValue({ data: { schema_version: `laomedo.${kind === "pr" ? "pr" : "issue"}-inspection.v1`, [kind]: resource(path), fetched_at: "now" } });
+  const selected = { ...template(field), github_connection: { value: "host" } };
+  render(<Viewer template={selected} open setOpen={() => {}} />);
+  await screen.findByTestId(`${kind}-viewer-content`);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(read).not.toHaveBeenCalled();
+});

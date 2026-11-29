@@ -8,6 +8,7 @@ import { filterPRChoices } from "@/CustomNodes/GenericNode/components/RenderInpu
 import { subscribePrivateInvalidation } from "@/modals/skillFilesModal/private/api";
 import type { GitHubNodeKind, GitHubTargetChoice } from "../models";
 import { nodeConnectionCapabilities, privateNodeRequest } from "./api";
+import { savedGitHubAccount } from "../selection";
 
 /** Shared saved-account controls. These reads never authorize modifications. */
 export default function GitHubAccountControls({ data, kind, mode }: {
@@ -30,6 +31,7 @@ export default function GitHubAccountControls({ data, kind, mode }: {
   const template = data.node?.template;
   const field = kind === "pr" ? "pr_choice" : "issue_choice";
   const account = String(template?.github_connection?.value || "");
+  const privateAccount = savedGitHubAccount(account);
   const repository = String(template?.repository_url?.value || "");
   const choice = String(template?.[field]?.value || "");
   const labels = kind === "pr" ? "[]" : JSON.stringify(template?.labels?.value || []);
@@ -63,15 +65,15 @@ export default function GitHubAccountControls({ data, kind, mode }: {
 
   useEffect(() => subscribePrivateInvalidation(() => {
     clear();
-    if (account) {
-      update({ [field]: "" }, true);
+    if (privateAccount) {
+      update({}, true);
       setError("Account access changed. Refresh to check access.");
     }
-  }), [account, clear, field, update]);
+  }), [privateAccount, clear, update]);
 
   useEffect(() => {
     clear(); setError("");
-    if (!enabled || (mode === "selector" && (!account || !repository))) return;
+    if (!enabled || (mode === "selector" && (!privateAccount || !repository))) return;
     const current = epoch.current;
     const controller = new AbortController(); pending.current = controller;
     const active = () => epoch.current === current && !controller.signal.aborted;
@@ -88,7 +90,10 @@ export default function GitHubAccountControls({ data, kind, mode }: {
         const selected = result.index.connections.find(entry => entry.connection.id === account && entry.connection.state === "ready");
         const name = repository.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)\/?$/)?.[1]?.replace(/\.git$/i, "");
         const repo = selected?.connection.repositories.find(entry => entry.full_name.toLowerCase() === name?.toLowerCase());
-        if (!repo) throw Error("Repository not available to this account.");
+        if (!repo) {
+          update({ [field]: "" }, true);
+          throw Error("Repository not available to this account.");
+        }
         const response = await privateNodeRequest("discover", {
           connection_id: account, repository_url: `https://github.com/${repo.full_name}`,
           kind, labels: JSON.parse(labels), state: state as "open" | "closed" | "all",
@@ -101,7 +106,7 @@ export default function GitHubAccountControls({ data, kind, mode }: {
       } catch (failure) {
         if (!active()) return;
         setTargets([]);
-        if (mode === "selector") update({ [field]: "" }, true);
+        if (mode === "selector") update({}, true);
         const message = failure instanceof Error ? failure.message : "";
         const safe = ["Repository not available to this account.", "Account session unavailable", "Account or repository access unavailable", "GitHub could not confirm repository access. Review this account in Settings.", "Sign in again to use this account."];
         setError(safe.includes(message) ? message : mode === "account" ? "Unable to load connections. Refresh to try again." : `Unable to load ${noun}. Refresh to try again.`);
@@ -109,7 +114,7 @@ export default function GitHubAccountControls({ data, kind, mode }: {
     })();
     return () => { ++epoch.current; controller.abort(); };
     // A target choice is not a new discovery request; filters and identity are.
-  }, [enabled, account, repository, labels, state, mode, kind, profile, refresh, clear, field, noun, update]);
+  }, [enabled, account, privateAccount, repository, labels, state, mode, kind, profile, refresh, clear, field, noun, update]);
 
   if (!template?.github_connection || (!enabled && !account)) return null;
   const selected = index?.connections.find(entry => entry.connection.id === account);
@@ -122,20 +127,20 @@ export default function GitHubAccountControls({ data, kind, mode }: {
   return <section className="nodrag nopan grid gap-2 px-5 py-3 text-sm" aria-label={`${label} connection`}>
     {mode === "account" && <>
       <label htmlFor={`github-account-${data.id}`}>Connection</label>
-      <select id={`github-account-${data.id}`} value={account || (host ? "host" : "")} disabled={!enabled || busy}
+      <select id={`github-account-${data.id}`} value={account} disabled={!enabled || busy}
         className="w-full rounded border bg-background p-2 text-foreground" onChange={event => {
           clear(); setError("");
-          update({ github_connection: event.target.value === "host" ? "" : event.target.value, repository_url: "", [field]: "", labels: [], discovery_status: "" }, true);
+          update({ github_connection: event.target.value, repository_url: "", [field]: "", labels: [], discovery_status: "" }, true);
         }}>
-        {!host && <option value="" disabled>Choose a connection</option>}
+        <option value="" disabled>Choose a connection</option>
         <option value="host" disabled={!host}>Configured host connection{host ? "" : " — Not configured"}</option>
-        {account && !selected && <option value={account} disabled>Connection unavailable</option>}
+        {privateAccount && !selected && <option value={account} disabled>Connection unavailable</option>}
         {index?.connections.map(({ connection, availability }) => <option key={connection.id} value={connection.id} disabled={(availability || connection.state) !== "ready"}>
           @{connection.principal.login}{(availability || connection.state) === "ready" ? " — Connected" : " — Reconnect required"}
         </option>)}
       </select>
     </>}
-    {mode === "selector" && account && <>
+    {mode === "selector" && privateAccount && <>
       <label htmlFor={`github-search-${data.id}`}>{label}</label>
       <div onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setExpanded(false); setActiveOption(-1); } }}>
         <input id={`github-search-${data.id}`} role="combobox" aria-autocomplete="list" aria-expanded={expanded}
@@ -163,7 +168,7 @@ export default function GitHubAccountControls({ data, kind, mode }: {
     {busy && <p role="status" className="text-muted-foreground">{mode === "account" ? "Loading connections…" : `Loading ${noun}…`}</p>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
     <div className="flex items-center justify-between gap-2 text-xs">
-      {account && <a href="/settings/github" className="underline">Review GitHub access</a>}
+      {privateAccount && <a href="/settings/github" className="underline">Review GitHub access</a>}
       <button type="button" disabled={busy || !enabled} className="ml-auto flex items-center gap-1 rounded px-1 py-1 hover:bg-muted"
         onClick={() => setRefresh(value => value + 1)} aria-label={`Refresh ${mode === "account" ? "connections" : noun}`}><RefreshCw className="h-3 w-3" />Refresh</button>
     </div>

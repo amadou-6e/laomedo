@@ -55,7 +55,7 @@ test.each(["issue", "pr"] as const)("%s account changes clear dependent choices 
   expect(await screen.findByRole("option", { name: "@other — Reconnect required" })).toBeDisabled();
   fireEvent.change(account, { target: { value: "host" } });
   const template = mockNode.data.node.template;
-  expect(template.github_connection.value).toBe("");
+  expect(template.github_connection.value).toBe("host");
   expect(template.repository_url.value).toBe("");
   expect(template.labels.value).toEqual([]);
   expect(template.labels.options).toEqual([]);
@@ -90,6 +90,7 @@ test("invalidation blocks late private choices until an explicit refresh", async
   await act(async () => resolve({ prs: [{ choice: "#7 Late private title" }] }));
   expect(screen.queryByText(/Late private title/)).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent("Account access changed");
+  expect(mockNode.data.node.template.pr_choice.value).toBe("#7");
   expect(discover).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Refresh pull requests" }));
   await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
@@ -111,6 +112,7 @@ test("a repository outside the selected account never starts discovery", async (
   render(<GitHubAccountControls data={data()} kind="issue" mode="selector" />);
   await screen.findByText("Repository not available to this account.");
   expect(discover).not.toHaveBeenCalled();
+  expect(mockNode.data.node.template.issue_choice.value).toBe("");
 });
 
 test("refresh failures never render provider text", async () => {
@@ -118,4 +120,32 @@ test("refresh failures never render provider text", async () => {
   render(<GitHubAccountControls data={data()} kind="issue" mode="selector" />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load issues");
   expect(screen.queryByText(/private-token-detail/)).toBeNull();
+  expect(mockNode.data.node.template.issue_choice.value).toBe("#7");
+  expect(mockNode.data.node.template.issue_choice.options).toEqual([]);
+});
+
+test("a configured host does not implicitly select a blank connection", async () => {
+  mockNode.data.node.template.github_connection.value = "";
+  render(<GitHubAccountControls data={data()} kind="pr" mode="account" />);
+  await screen.findByRole("option", { name: "@owner — Connected" });
+  expect(screen.getByRole("combobox", { name: "Connection" })).toHaveValue("");
+  expect(screen.getByRole("option", { name: "Choose a connection" })).toBeDisabled();
+});
+
+test("an explicit host selection never performs saved-account discovery", async () => {
+  mockNode.data.node.template.github_connection.value = "host";
+  const { rerender } = render(<GitHubAccountControls data={data()} kind="pr" mode="account" />);
+  await screen.findByRole("option", { name: "@owner — Connected" });
+  expect(screen.getByRole("combobox", { name: "Connection" })).toHaveValue("host");
+  expect(screen.queryByRole("option", { name: "Connection unavailable" })).toBeNull();
+  rerender(<GitHubAccountControls data={data()} kind="pr" mode="selector" />);
+  expect(discover).not.toHaveBeenCalled();
+  expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+test("successful discovery clears a target which is no longer available", async () => {
+  discover.mockResolvedValue({ issues: [{ choice: "#8 Other issue" }] });
+  render(<GitHubAccountControls data={data()} kind="issue" mode="selector" />);
+  await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mockNode.data.node.template.issue_choice.value).toBe(""));
 });

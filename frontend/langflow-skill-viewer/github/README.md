@@ -11,3 +11,9 @@ component state rather than graph definitions. Refresh explicitly revalidates
 access. Invalidation aborts requests and rejects late responses before they can
 restore account names or private choices. `models.ts` owns discovery wire types;
 the existing node-specific selection adapters keep inspection identities exact.
+
+`selection.ts` distinguishes the explicit `host` choice from saved-account IDs.
+An empty choice stays unselected even when the host service is configured. Access
+invalidation and transient refresh failures purge fetched private data while
+retaining the configured numeric target. Successful discovery clears a target
+only when it is absent, or when the selected account cannot access its repository.

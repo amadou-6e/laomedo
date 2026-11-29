@@ -12,6 +12,7 @@ from lfx.schema import Data
 from lfx.schema import Message
 from laomedo.github.interface.pull_requests.client import pr_request
 from laomedo.github.contract import repository_from_url
+from laomedo.github.contract import HOST_CONNECTION
 from laomedo.github.pull_requests.contract import ERROR_CODES
 from laomedo.github.pull_requests.contract import PRE_DISPATCH_ERRORS
 from laomedo.integrations.langflow.feedback.pr import feedback_edge
@@ -127,7 +128,8 @@ class LaomedoGitHubPR(Component):
             elif field_name in {"labels", "state"}:
                 build_config["pr_choice"].update(value="", options=[])
         repository = build_config["repository_url"].get("value", "")
-        if build_config.get("github_connection", {}).get("value"):
+        account = build_config.get("github_connection", {}).get("value")
+        if account and account != HOST_CONNECTION:
             # Account-backed choices are loaded by the authenticated browser.
             # A template refresh must not replace those choices with host data.
             return build_config
@@ -310,7 +312,7 @@ class LaomedoGitHubPR(Component):
                 result = channel.inspect(
                     self._vertex.id, self.labels, self.state, number
                 )
-            elif account:
+            elif account and account != HOST_CONNECTION:
                 raise GitHubNodeAuthorizationError()
             else:
                 result = pr_request(

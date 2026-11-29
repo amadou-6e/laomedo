@@ -17,6 +17,7 @@ import { isPRNode, isIssueNode, isGitHubControlHidden, isVisiblePRState, prField
 import NodeErrorNotice from "@/components/laomedoErrors/NodeErrorNotice";
 import PrivateSkillControls, { SkillSourceSuggestions } from "@/modals/skillFilesModal/private/PrivateSkillControls";
 import GitHubAccountControls from "@/modals/github/interface/GitHubAccountControls";
+import { savedGitHubAccount } from "@/modals/github/selection";
 
 const RenderInputParameters = ({
   data,
@@ -134,7 +135,7 @@ const RenderInputParameters = ({
       return (
         <Fragment key={memoizedKey}>
         {showNode && githubKind && templateField === "repository_url" && <GitHubAccountControls data={data} kind={githubKind} mode="account" />}
-        {showNode && githubKind && templateField === (githubKind === "pr" ? "pr_choice" : "issue_choice") && data.node?.template?.github_connection?.value ? <GitHubAccountControls data={data} kind={githubKind} mode="selector" /> : showNode && ((isSkillNode(data) && templateField === "source") || (githubKind && templateField === "repository_url")) && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} fieldName={templateField} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
+        {showNode && githubKind && templateField === (githubKind === "pr" ? "pr_choice" : "issue_choice") && savedGitHubAccount(data.node?.template?.github_connection?.value) ? <GitHubAccountControls data={data} kind={githubKind} mode="selector" /> : showNode && ((isSkillNode(data) && templateField === "source") || (githubKind && templateField === "repository_url")) && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} fieldName={templateField} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
           lastInput={
             !(shownOutputs.length > 0 || showHiddenOutputs || (!advanced && advancedFields.length > 0)) &&
             idx === fields.length - 1
