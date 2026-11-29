@@ -124,6 +124,14 @@ test("refresh failures never render provider text", async () => {
   expect(mockNode.data.node.template.issue_choice.options).toEqual([]);
 });
 
+test("a connection awaiting reconnection preserves its configured numeric target", async () => {
+  mockNode.data.node.template.github_connection.value = "account-2";
+  render(<GitHubAccountControls data={data()} kind="pr" mode="selector" />);
+  await screen.findByText("Sign in again to use this account.");
+  expect(discover).not.toHaveBeenCalled();
+  expect(mockNode.data.node.template.pr_choice.value).toBe("#7");
+});
+
 test("a configured host does not implicitly select a blank connection", async () => {
   mockNode.data.node.template.github_connection.value = "";
   render(<GitHubAccountControls data={data()} kind="pr" mode="account" />);
@@ -148,4 +156,41 @@ test("successful discovery clears a target which is no longer available", async 
   render(<GitHubAccountControls data={data()} kind="issue" mode="selector" />);
   await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(mockNode.data.node.template.issue_choice.value).toBe(""));
+});
+
+test("private Issue labels come from the selected repository without persisting available options", async () => {
+  discover.mockResolvedValue({ labels: ["bug", "Private available label"], issues: [] });
+  const { rerender } = render(<GitHubAccountControls data={data()} kind="issue" mode="labels" />);
+  await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+  const trigger = screen.getByRole("button", { name: "Labels" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(discover.mock.calls[0][1]).toMatchObject({ connection_id: "account-1", labels: [], state: "all" });
+  expect(mockNode.data.node.template.labels.options).toEqual([]);
+  fireEvent.click(trigger);
+  const label = await screen.findByRole("checkbox", { name: "Private available label" });
+  expect(screen.queryByText("Private old label")).toBeNull();
+  expect(JSON.stringify(mockNode.data.node.template)).not.toContain("Private available label");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search labels" }), { target: { value: "private" } });
+  expect(screen.queryByRole("checkbox", { name: "bug" })).toBeNull();
+  fireEvent.click(label);
+  expect(mockNode.data.node.template.labels.value).toEqual(["bug", "Private available label"]);
+  expect(mockNode.data.node.template.issue_choice.value).toBe("");
+  rerender(<GitHubAccountControls data={data()} kind="issue" mode="labels" />);
+  expect(discover).toHaveBeenCalledTimes(1);
+  act(() => mockInvalidate());
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByRole("button", { name: "Labels" })).toBeDisabled();
+});
+
+test("label invalidation withholds late private options and preserves filters", async () => {
+  let resolve: (value: unknown) => void = () => {};
+  discover.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  render(<GitHubAccountControls data={data()} kind="issue" mode="labels" />);
+  await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+  act(() => mockInvalidate());
+  await act(async () => resolve({ labels: ["Late private label"], issues: [] }));
+  expect(screen.queryByText("Late private label")).toBeNull();
+  expect(mockNode.data.node.template.labels.value).toEqual(["bug"]);
+  expect(mockNode.data.node.template.labels.options).toEqual([]);
+  expect(mockNode.data.node.template.issue_choice.value).toBe("#7 Old title");
 });
