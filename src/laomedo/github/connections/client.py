@@ -13,6 +13,7 @@ from laomedo.github.connections.errors import (
     GitHubRepositoryAccessError,
     GitHubRepositoryIdentityChanged,
     GitHubCredentialRejected,
+    GitHubAppPermissionsRequired,
 )
 from laomedo.github.connections.models import (
     GitHubPrincipal,
@@ -236,3 +237,52 @@ class GitHubRepositoryAccess:
         if not isinstance(branches, list) or len(branches) > 1:
             raise GitHubRepositoryAccessError()
         return selected
+
+    async def require_write_permission(self, repository, *, app_slug, kind):
+        """Confirm this App installation's upper bound, never the user's rights.
+
+        Return None only for exact current repository membership and the needed
+        write permission. Missing/ambiguous metadata refuses without persisting
+        a permission claim. GitHub still authorizes the user's actual mutation.
+        """
+        if kind not in {"issue", "pr"} or not isinstance(app_slug, str) or not app_slug:
+            raise GitHubRepositoryAccessError()
+        permission = "issues" if kind == "issue" else "pull_requests"
+        installations = await self._pages("/user/installations", "installations")
+        matched = None
+        seen = set()
+        total = 0
+        for installation in installations:
+            if (
+                not isinstance(installation, dict)
+                or type(installation.get("id")) is not int
+                or installation["id"] <= 0
+                or installation["id"] in seen
+                or installation.get("app_slug") != app_slug
+                or installation.get("suspended_at") is not None
+            ):
+                raise GitHubRepositoryAccessError()
+            seen.add(installation["id"])
+            repositories = await self._pages(
+                f"/user/installations/{installation['id']}/repositories", "repositories"
+            )
+            total += len(repositories)
+            if total > GITHUB_REPOSITORY_LIMIT:
+                raise GitHubRepositoryAccessError()
+            for data in repositories:
+                candidate = self._repository(data)
+                if candidate.id != repository.id:
+                    continue
+                if candidate != repository or matched is not None:
+                    raise GitHubRepositoryIdentityChanged()
+                permissions = installation.get("permissions")
+                if not isinstance(permissions, dict):
+                    raise GitHubRepositoryAccessError()
+                level = permissions.get(permission)
+                if level not in (None, "read", "write"):
+                    raise GitHubRepositoryAccessError()
+                matched = level == "write"
+        if matched is None:
+            raise GitHubRepositoryAccessError()
+        if not matched:
+            raise GitHubAppPermissionsRequired()

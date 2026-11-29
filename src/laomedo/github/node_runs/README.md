@@ -12,7 +12,7 @@ existing domain gateways and the same bounded credential-custody and response
 fences; there is no separate saved-account PR reader.
 
 It depends on [`../connections/`](../connections/README.md) only through
-`GitHubConnectionService` public methods (`authorize_read`, `selected_repository`,
+`GitHubConnectionService` public methods (`authorize_read`, `authorize_operation`, `selected_repository`,
 `confirm_read`, `read_access_token`, `run_generation_current`). It never reads
 the connection journal, commit lock or credential helpers directly; the
 structural guard in `tests/test_github/test_connections/test_boundaries.py`
@@ -199,5 +199,13 @@ using the canonical credential reader with that current proof. Proven renewal
 therefore does not pass an old generation into a current-proof token lookup.
 `execute` runs on a retained host thread, stamps the host reference/effect identity
 and uses the existing journal and final transport guard. It issues no grant and
-adds no worker route. App permission checks, lease issuance/renewal, masked outcome
-delivery and normal launch activation remain unfinished integration work.
+adds no worker route. Lease issuance/renewal, masked outcome delivery and normal
+launch activation remain unfinished integration work.
+
+Before every write-session credential lookup, `current_read_session` calls the
+connection owner's `authorize_operation` for the selected Issue/PR capability.
+Its App permission proof is current and remains host-only; ordinary browser reads
+do not require write permission. `GitHubRunAuthority.monotonic_time` provides the
+same monotonic deadline clock through an owner method instead of exposing the
+authority's internal clock implementation to callers. Lease issuance/renewal,
+masked result delivery and normal launch activation remain unfinished.

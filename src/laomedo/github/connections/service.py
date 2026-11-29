@@ -722,6 +722,46 @@ class GitHubConnectionService:
                     raise GitHubConnectionChanged()
             return authorization
 
+    async def authorize_operation(self, scope, connection_id, repository_id, *, kind):
+        """Fence current custody and the App's online operation permission.
+
+        Fine-grained tokens retain unverified write permissions until GitHub
+        accepts or rejects the mutation. This method creates no write grant.
+        """
+        if kind not in {"issue", "pr"}:
+            raise GitHubRepositoryAccessError()
+        authorization = await self.authorize_read(scope, connection_id, repository_id)
+        async with self.lock:
+            await scope.revalidate()
+            if not self.current(authorization):
+                raise GitHubConnectionChanged()
+            record = self.journal.get(scope.owner_id, connection_id)
+            if record.mode == "token":
+                return authorization
+            app = self.journal.app(scope.owner_id, record.app_id)
+            if app is None:
+                raise GitHubReauthorizationRequired()
+            reader = self.read_client(self._credential(record))
+            reader.deadline = min(reader.deadline, authorization.deadline)
+            reader.read_bytes = authorization.consumed_bytes
+            try:
+                await GitHubRepositoryAccess(reader).require_write_permission(
+                    authorization.repository, app_slug=app.slug, kind=kind
+                )
+                current = authorization.model_copy(
+                    update={
+                        "deadline": reader.deadline,
+                        "consumed_bytes": reader.read_bytes,
+                    }
+                )
+            finally:
+                await reader.close()
+            async with self.commit_lock:
+                await scope.revalidate()
+                if reader.clock() >= current.deadline or not self.current(current):
+                    raise GitHubConnectionChanged()
+            return current
+
     def run_generation_current(self, owner_id, connection_id, generation, repository):
         """Allow only proven renewal continuity; consent/reconnect fences stay final.
 

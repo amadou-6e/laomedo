@@ -2361,6 +2361,11 @@
     "description": "The app could not verify the current account and repository read access online. This does not establish whether the repository exists or is private.",
     "recovery": "Check the selected connection and its repository access in the connection manager. Reconnect or update repository consent if needed; private files stay locked until verification succeeds."
   },
+  "github_app_permissions_required": {
+    "title": "Allow changes on GitHub",
+    "description": "This connection can read the repository but its GitHub App cannot make this change yet.",
+    "recovery": "Ask the account or organization owner to approve the App's updated permissions on GitHub, then try again."
+  },
   "github_reauthorization_required": {
     "title": "Reconnect this GitHub account",
     "description": "The selected connection's credential is missing, expired or could not be renewed safely.",

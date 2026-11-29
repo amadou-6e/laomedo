@@ -67,6 +67,17 @@ class GitHubRepositoryAccessError(GitHubConnectionError):
     code = "github_repository_access_unconfirmed"
 
 
+class GitHubAppPermissionsRequired(GitHubConnectionError):
+    """The selected repository's active App installation lacks write permission.
+
+    No write or grant is authorized. Reads retain their existing independent
+    contract. Recovery requires the installation owner's permission approval;
+    another account or installation cannot substitute for the selected one.
+    """
+
+    code = "github_app_permissions_required"
+
+
 class GitHubReauthorizationRequired(GitHubConnectionError):
     """Credential absence, expiry or uncertain renewal prevents new private reads.
 

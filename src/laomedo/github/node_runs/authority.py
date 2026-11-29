@@ -292,6 +292,10 @@ class GitHubRunAuthority:
         lease = self.workers.get(job_id)
         return None if lease is None else lease.expires_at - self.clock()
 
+    def monotonic_time(self):
+        """Return the authority's deadline clock without exposing its implementation."""
+        return self.clock()
+
     def validate_job_graph(self, job_id, graph):
         """Refuse a changed effective worker graph before its first vertex executes."""
         run = self.run_for_job(job_id)

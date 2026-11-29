@@ -27,6 +27,7 @@ from laomedo.github.connections.errors import (
     GitHubRepositoryAccessError,
     GitHubVerificationPending,
     GitHubTokenUnsupported,
+    GitHubAppPermissionsRequired,
 )
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.connections.journal import GitHubConnectionJournal
@@ -83,6 +84,8 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         self.branch_hook = None
         self.provider_status = None
         self.repository_status = None
+        self.installation_permissions = None
+        self.installation_hook = None
         self.service = self.new_service()
 
     async def admit(self):
@@ -108,7 +111,12 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             "/user/installations": {
                 "total_count": 1,
                 "installations": [
-                    {"id": 12, "app_slug": "synthetic-app", "suspended_at": None}
+                    {
+                        "id": 12,
+                        "app_slug": "synthetic-app",
+                        "suspended_at": None,
+                        "permissions": self.installation_permissions,
+                    }
                 ],
             },
             "/user/installations/12/repositories": {
@@ -120,6 +128,8 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         }
         if request.url.path.endswith("/branches") and self.branch_hook:
             self.branch_hook()
+        if request.url.path == "/user/installations" and self.installation_hook:
+            self.installation_hook()
         return Response(200, json=data[request.url.path])
 
     def reader(self, credential):
@@ -1092,3 +1102,66 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service.begin_token(self.scope, SecretStr("ghp_classic"))
         self.assertEqual(self.requests, [])
         self.assertEqual(self.vault.values, {})
+
+    async def test_app_operation_checks_current_installation_without_changing_consent(
+        self,
+    ):
+        connection = await self.ready("browser")
+        original = self.journal.get(self.owner, connection)
+        self.installation_permissions = {"issues": "write", "pull_requests": "write"}
+        for kind in ("issue", "pr"):
+            proof = await self.service.authorize_operation(
+                self.scope, connection, 456, kind=kind
+            )
+            self.assertEqual(proof.generation, original.generation)
+            self.assertEqual(proof.repository, original.repositories[0])
+            self.assertNotIn("permissions", proof.model_dump())
+            self.assertNotIn("synthetic-access", proof.model_dump_json())
+        self.assertEqual(self.journal.get(self.owner, connection), original)
+        self.installation_permissions["issues"] = "read"
+        with self.assertRaises(GitHubAppPermissionsRequired):
+            await self.service.authorize_operation(
+                self.scope, connection, 456, kind="issue"
+            )
+        # Removing write authority cannot silently remove or widen read consent.
+        await self.service.authorize_read(self.scope, connection, 456)
+        self.assertEqual(self.journal.get(self.owner, connection), original)
+
+    async def test_token_operation_does_not_invent_a_permission_probe(self):
+        connection = await self.ready()
+        self.requests.clear()
+        proof = await self.service.authorize_operation(
+            self.scope, connection, 456, kind="pr"
+        )
+        self.assertEqual(proof.connection_id, connection)
+        self.assertNotIn("/user/installations", self.requests)
+        self.assertNotIn("permissions", proof.model_dump())
+
+    async def test_lost_profile_during_permission_read_cannot_return_custody_proof(
+        self,
+    ):
+        connection = await self.ready("browser")
+        self.installation_permissions = {"issues": "write"}
+
+        def revoke():
+            self.active = False
+
+        self.installation_hook = revoke
+        with self.assertRaises(PermissionError):
+            await self.service.authorize_operation(
+                self.scope, connection, 456, kind="issue"
+            )
+
+    async def test_disconnect_during_permission_read_cannot_return_custody_proof(self):
+        connection = await self.ready("browser")
+        original = self.journal.get(self.owner, connection)
+        self.installation_permissions = {"issues": "write"}
+
+        def disconnect():
+            self.journal.disconnect(self.owner, connection, original.generation)
+
+        self.installation_hook = disconnect
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.service.authorize_operation(
+                self.scope, connection, 456, kind="issue"
+            )

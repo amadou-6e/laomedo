@@ -63,7 +63,7 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         super().__init__(authority, capability, request)
         self.reader = reader
         self.loop = asyncio.get_running_loop()
-        self.clock = authority.clock
+        self.clock = authority.monotonic_time
         self.deadline = deadline
         self.attempt = GitHubWriteAttempt(deadline=deadline, clock=self.clock)
         self.admission = None
@@ -93,11 +93,18 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         access = await self.authorize()
         if self.admission is None or access.selection != self.admission.selection:
             raise GitHubNodeAuthorizationError()
+        authorization = await self.reader.connections.authorize_operation(
+            access.scope,
+            access.selection.connection_id,
+            access.selection.repository.id,
+            kind=access.selection.kind,
+        )
+        await self.revalidate()
         self.attempt.check_active()
         return GitHubNodeReadSession(
             self.reader.connections,
             access.scope,
-            access.authorization,
+            authorization,
             loop=self.loop,
             clock=self.clock,
         )

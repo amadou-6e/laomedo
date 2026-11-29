@@ -23,6 +23,23 @@ unchanged. The authenticated `inventory` action accepts only its request ID.
 `_pending_status` projects the installation slug from that attempt's exact owned
 App journal version, independently of newer deployment configuration.
 It never imports host Git, gh, environment or credential-helper authentication.
+
+`GitHubRepositoryAccess.require_write_permission` checks the current selected
+App's installation permissions and exact repository membership using bounded
+fixed-origin GETs. Issue and PR operations require their respective write
+permission; absence, suspension, malformed metadata and identity changes refuse
+the operation. Unrelated installations cannot lend their permissions to the
+selected repository. This proves only the installation's current upper bound;
+GitHub still enforces the authenticated user's intersecting rights on each write.
+It does not persist permissions as durable consent or change read-only inventory.
+
+`GitHubConnectionService.authorize_operation` reuses canonical current read
+admission, checks the saved App version's current installation permission, and
+fences generation, session and deadline before returning the existing host-only
+read proof for credential custody. Fine-grained token permissions remain
+unverified until GitHub accepts or rejects the exact operation. No grant or
+mutation is created by either method. Existing App permission upgrades still
+require their installation owner's explicit acceptance on GitHub.
 When Add verifies an account already connected to this profile, `_stage` binds
 the attempt to the existing connection and its current generation. Consent can
 replace that connection only after Save; Cancel preserves it. `commit_connection`

@@ -161,6 +161,10 @@ class GitHubWriteAttemptTests(unittest.TestCase):
 class RenewingNodeConnectionFixture(NodeConnectionFixture):
     """Simulate recorded refresh continuity without changing the original grant."""
 
+    async def authorize_operation(self, scope, connection, repository, *, kind):
+        """Synthetic custody only; production permission checks have separate tests."""
+        return await self.authorize_read(scope, connection, repository)
+
     def run_generation_current(self, owner, connection, generation, repository):
         return (
             self.get(owner, connection) is not None
