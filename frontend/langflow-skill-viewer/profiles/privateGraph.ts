@@ -21,6 +21,15 @@ export function isGraphMutation(url: string, method: string): boolean {
   );
 }
 
+/** Concurrent graph actions need independent fresh admission reads, not deduping. */
+export function isGraphAdmissionRead(url: string, method: string): boolean {
+  const parsed = new URL(url, window.location.origin);
+  return parsed.origin === window.location.origin && method.toUpperCase() === "GET" && (
+    parsed.pathname === "/api/v1/laomedo/github-connections-capability" ||
+    parsed.pathname === "/api/v1/laomedo/private-session"
+  );
+}
+
 type MetadataReader = (path: string) => Promise<unknown>;
 type RequestFailure = { name?: string; code?: string; response?: { status?: number } };
 

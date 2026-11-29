@@ -168,7 +168,7 @@ def prepare_private_graph(checkout: Path):
         (
             'import * as fetchIntercept from "fetch-intercept";',
             'import * as fetchIntercept from "fetch-intercept";\n'
-            'import { privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";',
+            'import { isGraphAdmissionRead, privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";',
         ),
         (
             "      request: (url, config) => {",
@@ -188,6 +188,10 @@ def prepare_private_graph(checkout: Path):
         (
             "        if (!isExternalURL(url)) {",
             "        if (!isExternalURL(requestUrl) && new URL(requestUrl, window.location.origin).origin === window.location.origin) {",
+        ),
+        (
+            "          checkDuplicateRequestAndStoreRequest(config);",
+            "          if (!isGraphAdmissionRead(api.getUri(config), config.method ?? 'GET')) checkDuplicateRequestAndStoreRequest(config);",
         ),
         (
             "        const currentOrigin = window.location.origin;",

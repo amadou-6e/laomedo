@@ -2,7 +2,9 @@ import "whatwg-fetch";
 import { cleanup, render } from "@testing-library/react";
 import { AxiosError } from "axios";
 import * as fetchIntercept from "fetch-intercept";
+import { firstValueFrom } from "rxjs";
 import { ApiInterceptor, api } from "@/controllers/API/api";
+import { createWorkflowAgent } from "@/controllers/API/agui/run-agent";
 import { withTransientErrorRetry } from "@/controllers/API/services/request-processor";
 import useAuthStore from "@/stores/authStore";
 
@@ -52,6 +54,37 @@ describe("native graph transports", () => {
     expect(mutations).toBe(1);
   });
 
+  it("admits simultaneous saves without cancelling their session metadata as duplicates", async () => {
+    await Promise.all([
+      api.patch("/api/v1/flows/flow-a", { name: "A" }),
+      api.patch("/api/v1/flows/flow-b", { name: "B" }),
+    ]);
+    expect(mutations).toBe(2);
+  });
+
+  it("preserves a Request body through the actual fetch-intercept dependency", async () => {
+    const request = (fetchIntercept.register as jest.Mock).mock.calls[0][0].request;
+    const originalFetch = global.fetch;
+    const send = jest.fn(async () => ({} as Response));
+    global.fetch = send;
+    const actual = jest.requireActual("fetch-intercept");
+    const unregister = actual.register({ request });
+    try {
+      await global.fetch(new Request(window.location.origin + "/api/v2/workflows", {
+        method: "POST", body: JSON.stringify({ flow_id: "flow-a" }),
+        headers: { "Content-Type": "application/json" },
+      }));
+      expect(send).toHaveBeenCalledTimes(1);
+      const received = send.mock.calls[0][0] as Request;
+      expect(received.headers.get("x-laomedo-csrf")).toBe(proof);
+      expect(received.headers.get("Content-Type")).toBe("application/json");
+      expect(await received.text()).toBe(JSON.stringify({ flow_id: "flow-a" }));
+    } finally {
+      unregister();
+      global.fetch = originalFetch;
+    }
+  });
+
   it("adds a fresh proof to the installed fetch workflow interceptor with mutable headers", async () => {
     const request = (fetchIntercept.register as jest.Mock).mock.calls[0][0].request;
     const [, config] = await request("/api/v2/workflows", {
@@ -83,6 +116,28 @@ describe("native graph transports", () => {
       await expect(withTransientErrorRetry(() => api.patch("/api/v1/flows/flow-a", {}))())
         .rejects.toBeInstanceOf(AxiosError);
       expect(calls).toBe(1);
+    }
+  });
+
+  it("does not resubmit a workflow through the actual native AG-UI agent after failure", async () => {
+    const originalFetch = global.fetch;
+    try {
+      for (const status of [401, 500, undefined]) {
+        const send = jest.fn(async () => {
+          if (status === undefined) throw new Error("Unknown network outcome");
+          return new Response("Run refused", { status });
+        });
+        global.fetch = send;
+        const agent = createWorkflowAgent({ body: {
+          flow_id: "flow-a", input_value: "", mode: "stream", stream_protocol: "agui",
+        } });
+        await expect(firstValueFrom(agent.run({
+          threadId: "", runId: "", state: {}, messages: [], tools: [], context: [], forwardedProps: {},
+        }))).rejects.toBeInstanceOf(Error);
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      global.fetch = originalFetch;
     }
   });
 });

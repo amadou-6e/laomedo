@@ -6,6 +6,9 @@ call it before dispatch; GETs, other services and ordinary backends retain their
 existing behavior. A profile change, missing lease or uncertain capability
 refuses dispatch without replaying a mutation. Proofs remain request-local;
 neither native cookies nor provider credentials are read by this helper.
+`isGraphAdmissionRead` exempts only the two same-origin metadata GETs from the
+native duplicate-request guard, so simultaneous save and run actions each obtain
+fresh admission. It neither suppresses nor deduplicates graph mutations.
 
 `ProfileEntryGate` selects the profile UI only when the backend explicitly enables
 it. The existing login/signup remain available unchanged in ordinary previews.
