@@ -13,6 +13,7 @@ export default function ConnectionAccounts({
   back,
   edit,
   reconnect,
+  verify,
   disconnect,
   token,
   refresh,
@@ -24,6 +25,7 @@ export default function ConnectionAccounts({
   back: () => void;
   edit: (id: string) => void;
   reconnect: (id: string) => void;
+  verify: (entry: Entry) => void;
   disconnect: (entry: Entry) => void;
   token: (id: string) => void;
   refresh?: () => void;
@@ -32,6 +34,7 @@ export default function ConnectionAccounts({
   if (entry) {
     const { connection, availability } = entry;
     const ready = availability === "ready";
+    const pending = availability === "verification_pending";
     return (
       <div className="gc-screen gc-detail">
         <section className="gc-panel gc-detail-card">
@@ -43,26 +46,24 @@ export default function ConnectionAccounts({
             <span
               className={`gc-status ${ready ? "gc-ready" : "gc-attention"}`}
             >
-              {ready ? "Connected" : "Sign-in required"}
+              {ready ? "Connected" : pending ? "Check access" : "Sign-in required"}
             </span>
           </div>
           <p className="gc-muted">
             {ready
               ? "Access is maintained automatically when supported."
-              : "Sign in again to restore access for this account."}
+              : pending
+                ? "GitHub access could not be verified. Your previous selections are retained."
+                : "Sign in again to restore access for this account."}
           </p>
-          {!ready && (
-            <Button
-              ignoreTitleCase
-              disabled={busy}
-              onClick={() => reconnect(connection.id)}
-            >
-              Sign in again
+          {pending && (
+            <Button ignoreTitleCase disabled={busy} onClick={() => verify(entry)}>
+              Check access again
             </Button>
           )}
           <div className="gc-section">
             <div className="gc-section-heading">
-              <h3>Repository access</h3>
+              <h3>{pending ? "Repository access is paused" : "Repository access"}</h3>
               {ready && (
                 <Button
                   ignoreTitleCase
@@ -77,11 +78,15 @@ export default function ConnectionAccounts({
                 </Button>
               )}
             </div>
-            <ul className="gc-repositories">
-              {connection.repositories.map((repo) => (
-                <li key={repo.id}>{repo.full_name}</li>
-              ))}
-            </ul>
+            {pending ? (
+              <p className="gc-muted">Try the check again when GitHub is available. Your previous selections are retained.</p>
+            ) : (
+              <ul className="gc-repositories">
+                {connection.repositories.map((repo) => (
+                  <li key={repo.id}>{repo.full_name}</li>
+                ))}
+              </ul>
+            )}
           </div>
           {connection.mode === "token" && (
             <details className="gc-advanced">
@@ -99,6 +104,15 @@ export default function ConnectionAccounts({
             <p className="gc-muted">
               Removing this connection stops Laomedo access.
             </p>
+            {!ready && (
+              <Button
+                ignoreTitleCase
+                disabled={busy}
+                onClick={() => reconnect(connection.id)}
+              >
+                Sign in again
+              </Button>
+            )}
             <Button
               ignoreTitleCase
               variant="outline"
@@ -152,7 +166,7 @@ export default function ConnectionAccounts({
                 <span
                   className={`gc-status ${ready ? "gc-ready" : "gc-attention"}`}
                 >
-                  {ready ? "Connected" : "Sign-in required"}
+                  {ready ? "Connected" : availability === "verification_pending" ? "Check access" : "Sign-in required"}
                 </span>
                 <Button
                   ignoreTitleCase

@@ -4,12 +4,18 @@ import type { PrivateSelection } from "./models";
 
 async function read(path: string, options: RequestInit, signal?: AbortSignal) {
   let response: Response;
+  let body: any;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, 120000);
   try {
     response = await fetch(`/api/v1/laomedo/${path}`, { ...options, credentials: "same-origin", cache: "no-store",
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000) });
+      signal: controller.signal });
+    body = await response.json();
   } catch { throw new ConnectionFailure("github_connection_unavailable"); }
-  let body: any;
-  try { body = await response.json(); } catch { throw new ConnectionFailure("github_connection_unavailable"); }
+  finally { clearTimeout(timeout); signal?.removeEventListener("abort", cancel); }
   if (!response.ok) throw new ConnectionFailure(typeof body?.code === "string" && Object.hasOwn(catalogue, body.code)
     ? body.code : "github_connection_unavailable");
   return body;

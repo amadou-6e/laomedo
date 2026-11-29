@@ -4,6 +4,7 @@
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import ConnectionManager from "./ConnectionManager";
 import {
@@ -111,6 +112,72 @@ beforeEach(() => {
   });
   (connectionCapability as jest.Mock).mockResolvedValue(true);
   (connectionRequest as jest.Mock).mockResolvedValue({ index: initial });
+});
+
+it("opens the existing account after duplicate app registration", async () => {
+  window.history.replaceState(null, "", "/settings/github?registration=duplicate&connection=saved&app=extra-app");
+  (connectionRequest as jest.Mock).mockResolvedValue({ index: reconnectIndex });
+  render(<ConnectionManager />);
+  expect(await screen.findByText(/This GitHub account is already connected/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  expect(window.location.search).toBe("");
+});
+
+it("places sign-in beside disconnect in the connection footer", async () => {
+  (connectionRequest as jest.Mock).mockResolvedValue({ index: reconnectIndex });
+  render(<ConnectionManager />);
+  fireEvent.click(await screen.findByRole("button", { name: "View connection" }));
+  const footer = screen.getByRole("button", { name: "Disconnect" }).closest(".gc-footer");
+  expect(footer).not.toBeNull();
+  expect(within(footer as HTMLElement).getByRole("button", { name: "Sign in again" })).toBeTruthy();
+});
+
+it("keeps a rotated connection fenced and offers verification retry", async () => {
+  const pending = {
+    ...reconnectIndex,
+    connections: [{
+      ...reconnectIndex.connections[0],
+      connection: { ...reconnectIndex.connections[0].connection, state: "verification_pending", generation: 3 },
+      availability: "verification_pending",
+    }],
+  };
+  (connectionRequest as jest.Mock).mockImplementation(async (action) => {
+    if (action === "verify") throw new ConnectionFailure("github_verification_pending");
+    return { index: pending };
+  });
+  render(<ConnectionManager />);
+  fireEvent.click(await screen.findByRole("button", { name: "View connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check access again" }));
+  await waitFor(() => expect(connectionRequest).toHaveBeenCalledWith("verify", { connection_id: "saved", generation: 3 }));
+  expect(await screen.findByText("GitHub access is still unavailable. Try again when GitHub is available.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check access again" })).toBeTruthy();
+  expect(screen.getByText("Repository access is paused")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+});
+
+it("shows sign-in when a pending credential can no longer be verified", async () => {
+  const pending = {
+    ...reconnectIndex,
+    connections: [{
+      ...reconnectIndex.connections[0],
+      connection: { ...reconnectIndex.connections[0].connection, state: "verification_pending", generation: 3 },
+      availability: "verification_pending",
+    }],
+  };
+  let attempted = false;
+  (connectionRequest as jest.Mock).mockImplementation(async (action) => {
+    if (action === "verify") {
+      attempted = true;
+      throw new ConnectionFailure("github_reauthorization_required");
+    }
+    return { index: attempted ? reconnectIndex : pending };
+  });
+  render(<ConnectionManager />);
+  fireEvent.click(await screen.findByRole("button", { name: "View connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check access again" }));
+  expect(await screen.findByRole("button", { name: "Sign in again" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Check access again" })).toBeNull());
 });
 
 it("keeps its initiating mutation busy and displays the response despite same-document broadcasts", async () => {

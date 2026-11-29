@@ -78,6 +78,7 @@ async def connection_action(
         "confirm",
         "cancel",
         "refresh",
+        "verify",
         "disconnect",
         "cleanup",
     ],
@@ -119,6 +120,9 @@ async def connection_action(
         elif action == "refresh":
             data = parse_private_payload(GitHubConnectionRequest, payload)
             outcome = await service.refresh(scope, data.connection_id)
+        elif action == "verify":
+            data = parse_private_payload(GitHubDisconnectRequest, payload)
+            outcome = await service.verify(scope, data.connection_id, data.generation)
         elif action == "disconnect":
             data = parse_private_payload(GitHubDisconnectRequest, payload)
             outcome = await service.disconnect(

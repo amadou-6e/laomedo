@@ -16,6 +16,7 @@ from laomedo.github.connections.errors import (
     GitHubOAuthError,
     GitHubReauthorizationRequired,
     GitHubRepositoryAccessError,
+    GitHubVerificationPending,
     GitHubTokenUnsupported,
 )
 from laomedo.github.connections.settings import CONNECTION_BODY_BYTES
@@ -61,6 +62,7 @@ def private_failure_response(error):
             GitHubNodeAuthorizationError,
             GitHubReauthorizationRequired,
             GitHubRepositoryAccessError,
+            GitHubVerificationPending,
             PrivateSessionRequired,
             PrivateRequestRefused,
         ),

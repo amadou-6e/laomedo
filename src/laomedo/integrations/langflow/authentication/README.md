@@ -51,11 +51,16 @@ payload to its exact authorized connection generation before response release.
 the admitted private root. This route cannot start a graph or authorize a write.
 The native workflow admission and graph writes remain unfinished in #286.
 
+The opt-in GitHub connections runtime requires Python 3.11 or later and the
+`private-sources` dependencies. Python 3.10 is refused before private state is opened;
+the rest of the application retains its existing Python support.
+
 This package supplements upstream authentication with the revocable private
 browser lease required by SC01 of the GitHub account-connection contract. It
 does not authenticate passwords or validate upstream JWTs. The opt-in native
 runtime installs the upstream login, refresh and logout adapter. GitHub connection
-and private content integration remain unfinished.
+and private content integration are implemented for the opt-in local pilot;
+live private Skill acceptance remains pending.
 
 `models.py` defines `PrivateSession` (owner and lifetime) and
 `IssuedPrivateSession` (the session plus a masked, nonserializable cookie).
@@ -154,8 +159,10 @@ this module, never from one another.
 
 `connections.py` owns the authenticated connection HTTP adapter. `connection_index`
 returns only the current profile/lease's broker metadata; `connection_action`
-dispatches the fixed setup/begin/token/confirm/cancel/refresh/disconnect/cleanup
-actions after browser admission and CSRF verification.
+dispatches the fixed setup/provision/begin/edit/inventory/token/confirm/cancel/
+refresh/verify/disconnect/cleanup actions after browser admission and CSRF
+verification. The shared private-request helpers bound JSON and validate models
+manually so errors never echo token or app-secret inputs.
 `connection_callback` admits the fixed top-level OAuth return, consumes its bound
 attempt, and redirects to the fixed manager without code/state query parameters.
 `connection_capability` exposes only whether this explicit private runtime exists.
@@ -167,3 +174,10 @@ validation before invoking `PrivateSkillAccess`; the upstream authenticated user
 supplies the owner. Successful replies are fully buffered JSON and carry the
 exact read authorization into the existing release fence. No public dispatcher,
 private editing, materialization or streaming path is added.
+
+`graph_bindings.py` owns `PrivateGraphBoundary`, which binds an authenticated
+browser lease to the request context, and `PrivateGraphBindings.read_pr()`, which
+checks the executing profile and consented repository before requesting a fresh
+account-scoped PR read. Graph-supplied account and repository fields do not create
+authority. The resulting PR may be retained in normal graph output and history;
+this read binding never authorizes a PR write.

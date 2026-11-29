@@ -10,6 +10,11 @@ ordinary Add remains an explicit Continue action. Verified account identity must
 match the App owner when known. No App is made public or deleted automatically.
 
 This capability owns deliberate GitHub authorization and repository read consent.
+If registration returns an owner already connected to the profile, the provisioner
+returns to that connection without storing the newly created App's credentials or
+replacing the existing binding. GitHub may already have created an extra App; the
+user is told they can remove it there. Staging and journal commits also refuse a
+silent change of authentication mode or App for an existing connection.
 `GitHubConnectionService.inspect_inventory` rechecks a browser consent attempt's
 available repositories after installation. It preserves its exact owner, lease,
 deadline, App version, principal, custody and connection generation; it neither
@@ -26,6 +31,20 @@ uses verified numeric account identity, never a login name or another profile.
 After Save, `confirm` removes retired credentials for that connection through
 the existing cleanup fence. Active and live pending custody are excluded; a
 deletion failure leaves the saved connection ready and cleanup retryable.
+
+`_refresh` fences the old generation before exchanging its token, then stores a
+successful rotation in the vault as `verification_pending`. `verify` retries
+online account and repository checks on that exact owner and generation; access
+remains locked until `_verify_pending` commits the verified replacement. The
+journal's `stage_refresh` and `complete_verification` own those transitions.
+`reject_pending` fences a confirmed identity change, rejected token, or missing
+credential and retires the pending secret before offering sign-in again. A
+permanent redirect for a consented repository requires renewed consent; a
+temporary redirect remains retryable and redirects are never followed.
+An ambiguous failure before the new credential is durably staged still requires
+reauthorization. An older application version cannot read a pending record.
+An explicit GitHub 401 or confirmed identity mismatch requires sign-in again;
+ambiguous 403/404 and transport failures remain fenced and retryable.
 
 `provisioning.py` owns private App manifest registration for each GitHub account.
 `GitHubAppProvisioner.begin` creates a bounded profile/lease-bound registration;
@@ -47,7 +66,8 @@ GitHub or browser authority. The namespace is private owner/connection/repositor
 no public service or Agent dispatcher constructs it. See its README for methods
 and response-release guarantees.
 The authenticated browser integration supplies the verified local profile and
-private lease; browser JSON cannot choose an owner. This feature is in progress.
+private lease; browser JSON cannot choose an owner. The local pilot remains subject
+to the live acceptance work recorded in the PR.
 
 `settings.py` defines init-only `GitHubAppSettings`: an explicitly configured app
 identity, masked client secret and exact fixed native callback. Its
@@ -144,10 +164,10 @@ Pending attempts remain in memory and expire; restart invalidates them while the
 durable journal retains any provisional vault cleanup responsibility.
 
 `repository.py` defines `GitHubRepositoryReader`, a nonexecuting snapshot reader
-constructed only after `authorize_read`. `refs` admits at most32 complete heads
+constructed only after `authorize_read`. `refs` admits at most 32 complete heads
 and tags from the documented complete matching-refs arrays; any advertised
 unfinished pagination is refused rather than silently hiding choices. It peels
-tags with a16-object visited bound. `entries` binds exact commit/tree SHA identities,
+tags with a 16-object visited bound. `entries` binds exact commit/tree SHA identities,
 refuses recursive-tree truncation and admits only portable regular file entries.
 `read_blob` checks mode, size, base64 and Git blob identity. `discover` reuses
 canonical Skill name/choice validation; `revisions` collects complete validated
@@ -176,9 +196,10 @@ Current verification also requires the stored repository location to match its
 verified numeric identity. A rename or transfer fails closed and needs deliberate
 reconnection and fresh repository consent. The owner explicitly selected this
 policy on 2026-11-11; consent binds both numeric identity and confirmed location.
-Renewal requires reauthorization of the connection if any consented repository
-cannot be verified at that location. No automatic redirect or consent migration
-is permitted. Reviewer finding T1 awaits a focused contract recheck.
+Renewal requires reauthorization when GitHub confirms a changed identity or
+location. Temporary and ambiguous verification failures stay fenced and can be
+retried without another sign-in. No automatic redirect or consent migration is
+permitted.
 
 ## Saved accounts in graph nodes (#286)
 
@@ -187,3 +208,9 @@ Saved-account graph-run authority and node reads live in
 `GitHubConnectionService` public methods: `authorize_read`, `selected_repository`,
 `confirm_read`, `read_access_token` and `run_generation_current`. This package
 never imports node-run modules.
+
+Parent integration checkpoint: graph-node access remains disabled until the
+isolated native/runtime wiring, approval UI and live acceptance are complete.
+Verified routine refresh may retain an admitted job only after online verification
+commits successfully; verification uncertainty and explicit reconnect or consent
+changes break continuity and cannot resurrect old job authority.

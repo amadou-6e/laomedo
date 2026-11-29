@@ -11,7 +11,10 @@ from laomedo.integrations.langflow.authentication.adapter import PrivateSessionA
 from laomedo.integrations.langflow.authentication.boundary import (
     PrivateResponseBoundary,
 )
-from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
+from laomedo.integrations.langflow.authentication.errors import (
+    PrivateRuntimeUnsupported,
+    PrivateSessionError,
+)
 from laomedo.integrations.langflow.authentication.models import PrivateRuntimeMarker
 from laomedo.integrations.langflow.authentication.policy import (
     PrivateAccessPolicy,
@@ -70,6 +73,8 @@ class PrivateBrowserRuntime:
 
     def configure(self, app):
         """Install after explicit profile setup; default public previews stay unchanged."""
+        if sys.version_info < (3, 11):
+            raise PrivateRuntimeUnsupported()
         if (
             self._upstream_lifespan is not None
             or not getattr(app.state, "local_profiles_enabled", False)
@@ -117,10 +122,28 @@ class PrivateBrowserRuntime:
         app.state.private_github_nodes = GitHubNodeAccess(
             connections, MediationStore(self.root / "node-effects.sqlite")
         )
+        from laomedo.github.connections.pull_requests.service import (
+            PrivatePullRequestAccess,
+        )
+        from laomedo.integrations.langflow.authentication.private_pull_requests import (
+            private_pull_request_router,
+        )
+
+        app.state.private_pull_request_access = PrivatePullRequestAccess(connections)
         app.include_router(router)
         app.include_router(connection_router)
         app.include_router(private_skill_router)
         app.include_router(private_node_router)
+        app.include_router(private_pull_request_router)
+        from laomedo.integrations.langflow.authentication.graph_bindings import (
+            PrivateGraphBoundary,
+        )
+
+        app.add_middleware(
+            PrivateGraphBoundary,
+            policy=self.policy,
+            access=app.state.private_pull_request_access,
+        )
         app.add_middleware(PrivateSessionAdapter, store=store, policy=self.policy)
         app.add_middleware(
             PrivateResponseBoundary,

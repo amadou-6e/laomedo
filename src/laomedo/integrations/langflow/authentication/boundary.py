@@ -30,6 +30,7 @@ class PrivateResponseBoundary:
                 "/api/v1/laomedo/github-connections",
                 "/api/v1/laomedo/private-skills",
                 "/api/v1/laomedo/private-github-nodes",
+                "/api/v1/laomedo/private-pull-requests",
             )
         )
 

@@ -5,8 +5,23 @@ installer binds them to upstream entry points. Discover the owned packages here:
 
 - [Skills](skills/README.md)
 - [GitHub viewers](github/README.md)
+- [Agent activity](agents/activity/README.md)
+- [Agent controls](agents/controls/README.md)
 - [Upstream integration patches](integration/README.md)
 
+Shared error cards use `PopupFrame` for a viewport-bound stack and keep actions
+separate from explanatory text. A real modal owns its own cards and hides the
+background stack; a nonmodal Popper tooltip does not hide recovery controls.
+Confirmed backend reconnection turns its connection bar green without rerunning
+the graph or confirming the previous task. A model-list error stays red until
+model discovery actually succeeds.
+
+`nodeErrors.ts` admits runner diagnostics field by field: diagnostic UUID, HTTP
+status, fixed stage/failure kind, bounded OS errno and safe original code. These
+appear in the existing Technical details and Copy diagnostics controls. Both
+structured submissions and bounded exception envelopes use the same admission.
+Only recognized OS error numbers get a specific explanation; a 5xx result stays
+uncertain. No response body, URL, path or exception text is copied.
 
 ## Skill workspace controls
 
@@ -76,6 +91,7 @@ buffers; crash restoration is unsupported. Failure cards use the shared
 descriptive catalogue. Unit controls support, but do not replace, real browser
 save/publication and failure/recovery acceptance on the tested artifact.
 
+
 ## Agent activity appearance and node names
 
 The graph selector lists captured executions of the current graph. Labelled
@@ -118,7 +134,7 @@ Markdown and dialog packages. Monaco and workers are bundled locally, without
 a CDN. Retain [Monaco's MIT license](skills/assets/MONACO-LICENSE.txt) with distributed builds;
 the upstream Langflow license also applies to its patched files.
 
-The selected LaomedoSkill node exposes Skill files instead of primary Code.
+The selected Local Skill or GitHub Skill node exposes Skill files instead of primary Code.
 The Monaco workspace includes nested folder navigation, open-file tabs,
 source search, Markdown preview and binary metadata. The panel snapshots the
 selected ID/revision, clears old data while loading, and handles fixed errors
@@ -243,7 +259,7 @@ The original Codex agent node offers Activity in place of Code. It opens the gra
 
 The overlay applicator installs AgentActivityNavigation.ts at src/frontend/src/stores/agentActivityStore.ts. The node entry point uses an explicit transient target scoped to the graph, clears it when leaving Activity, and does not change canvas selection or save graph data. Opening Agents directly from the sidebar does not infer a target from selected canvas nodes.
 
-OpenCode agent nodes use the same Activity entry point. Provider-qualified message snapshots, capture limits and usage semantics are documented in [the OpenCode node guide](../../examples/opencode-node/README.md).
+OpenCode agent nodes use the same Activity entry point. Provider-qualified message snapshots, capture limits and usage semantics are documented in [the OpenCode activity guide](../../docs/features/agents/providers/opencode/activity.md).
 
 ## Skill workspace lifetime
 
@@ -268,3 +284,7 @@ the canvas while the first admitted history read still gates a new flow.
 ## Runner catalogue recovery
 
 `RunnerRecovery` owns startup readiness and cancellation. After an explicit catalogue-recovery start succeeds, it invokes `onReady` once. `RecoveryPopup` uses that callback to request the existing node-scoped model catalogue refresh; success dismisses the notice, failure leaves manual Refresh models available. Cancellation, confirmed failed startup, unrelated run errors and initial ready-state checks never trigger automatic discovery. Unconfirmed start responses and transient poll failures preserve only read-only readiness reconciliation for up to two minutes; they never send a second start request. No graph or Agent task is dispatched.
+
+The profile installer in `tools/apply_langflow_local_profiles.py` validates every
+required upstream anchor before copying profile assets or writing frontend files.
+A missing profile anchor makes no changes during that installation stage.

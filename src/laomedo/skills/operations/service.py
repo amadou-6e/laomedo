@@ -32,7 +32,8 @@ from laomedo.skills.operations.models.history import SkillCommitReceipt
 from laomedo.skills.operations.models.history import SkillComparison
 from laomedo.skills.operations.models.history import SkillFileChange
 from laomedo.skills.operations.models.history import SkillOperationResult
-from laomedo.skills.registry.models import SkillPolicyReference, SkillReference
+from laomedo.skills.registry.models import SkillPolicyReference
+from laomedo.skills.registry.models import SkillReference
 from laomedo.skills.registry.errors import ConflictError
 from laomedo.skills.registry.errors import SkillStoreError
 from laomedo.skills.registry.store import SkillStore
@@ -141,7 +142,7 @@ class SkillOperations:
             head_id = self._import_head(db, skill_id)
             base = self._read(db, skill_id, head_id)
             if base["revision_id"] != revision_id or (
-                commit_id != head_id if commit_id else base["parent_commit"] is not None
+                commit_id and commit_id != head_id
             ):
                 raise ConflictError("skill_base_changed")
             ticket = secrets.token_hex(32)

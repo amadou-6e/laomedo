@@ -10,7 +10,8 @@ import tempfile
 import threading
 import time
 
-from laomedo.skills.registry.settings import MAX_FILES, MAX_BUNDLE_BYTES
+from laomedo.skills.registry.settings import MAX_FILES
+from laomedo.skills.registry.settings import MAX_BUNDLE_BYTES
 from laomedo.skills.registry.utils.inspection import inspect_skill
 from laomedo.skills.registry.errors import SkillStoreError
 from laomedo.skills.registry.utils.files import is_link
@@ -18,14 +19,13 @@ from laomedo.skills.registry.utils.hashing import tree_hash
 from laomedo.skills.registry.models import SkillReference
 from laomedo.skills.registry.utils.paths import validate_relative_path
 from laomedo.skills.registry.store import SkillStore
-from laomedo.skills.sources.bundle import validate_bundle, validate_bundle_path
+from laomedo.skills.sources.bundle import validate_bundle
+from laomedo.skills.sources.bundle import validate_bundle_path
 from laomedo.skills.sources.errors import SourceError
 from laomedo.skills.sources.local import LocalSkillSource
-from laomedo.skills.sources.models import (
-    AdmittedSkillSource,
-    SkillSourceChoice,
-    PendingSkillImport,
-)
+from laomedo.skills.sources.models import AdmittedSkillSource
+from laomedo.skills.sources.models import SkillSourceChoice
+from laomedo.skills.sources.models import PendingSkillImport
 from laomedo.skills.sources.repository import GitSkillSource
 from laomedo.skills.sources.utils import skill_name
 
@@ -207,6 +207,7 @@ class SkillSources:
                     raise SourceError("source_bundle_unsafe") from None
             options = dict(cached.get("revisions", {}).get(choice, {}))
             pending = []
+            current_revision = None
 
             def offer(files, label, origin):
                 """Validate collected bytes and queue their exact revision/provenance before publication."""
@@ -255,6 +256,7 @@ class SkillSources:
                     }
                 if skill_name(files["SKILL.md"], folder.name) == skill["name"]:
                     revision = tree_hash(validate_bundle(files))
+                    current_revision = revision
                     if not any(
                         value["revision_id"] == revision for value in options.values()
                     ):
@@ -325,12 +327,22 @@ class SkillSources:
                 self._register(skill["name"], candidate.files, candidate.origin)
             cached.setdefault("revisions", {})[choice] = options
             self._save()
-            return {
+            result = {
                 "revisions": [
                     {"choice": key, **value}
                     for key, value in sorted(options.items(), reverse=True)
                 ]
             }
+            if admitted.kind == "local":
+                result["current"] = next(
+                    (
+                        entry
+                        for entry in result["revisions"]
+                        if entry["revision_id"] == current_revision
+                    ),
+                    None,
+                )
+            return result
 
     def resolve(self, source, choice, revision):
         """Verify and return a previously offered immutable source reference."""

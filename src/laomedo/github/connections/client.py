@@ -9,7 +9,11 @@ from time import monotonic
 from httpx2 import AsyncClient, AsyncHTTPTransport
 from truststore import SSLContext
 
-from laomedo.github.connections.errors import GitHubRepositoryAccessError
+from laomedo.github.connections.errors import (
+    GitHubRepositoryAccessError,
+    GitHubRepositoryIdentityChanged,
+    GitHubCredentialRejected,
+)
 from laomedo.github.connections.models import (
     GitHubPrincipal,
     GitHubRepositoryIdentity,
@@ -63,7 +67,7 @@ class GitHubReadClient:
             or not re.fullmatch(
                 r"/(?:user(?:/repos|/installations(?:/[1-9][0-9]*/repositories)?)?"
                 r"|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
-                r"(?:/branches|/git/(?:matching-refs/(?:heads|tags)/|"
+                r"(?:/branches|/pulls(?:/[1-9][0-9]*)?|/git/(?:matching-refs/(?:heads|tags)/|"
                 r"(?:commits|trees|blobs|tags)/[0-9a-f]{40}))?)",
                 path,
             )
@@ -82,6 +86,12 @@ class GitHubReadClient:
                 async with self.client.stream(
                     "GET", GITHUB_API_ORIGIN + path, params=params
                 ) as response:
+                    if response.status_code == 401:
+                        raise GitHubCredentialRejected()
+                    if response.status_code == 301 and re.fullmatch(
+                        r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path
+                    ):
+                        raise GitHubRepositoryIdentityChanged()
                     if response.status_code != 200:
                         raise GitHubRepositoryAccessError()
                     body = bytearray()
@@ -99,6 +109,8 @@ class GitHubReadClient:
                     return GitHubReadPage(
                         payload=value, next_page="next" in response.links
                     )
+        except (GitHubCredentialRejected, GitHubRepositoryIdentityChanged):
+            raise
         except Exception:
             raise GitHubRepositoryAccessError() from None
 
@@ -123,6 +135,8 @@ class GitHubRepositoryAccess:
         try:
             data = await self.client.get("/user")
             return GitHubPrincipal(id=data["id"], login=data["login"])
+        except GitHubCredentialRejected:
+            raise
         except Exception:
             raise GitHubRepositoryAccessError() from None
 
@@ -207,14 +221,14 @@ class GitHubRepositoryAccess:
         """Recheck account, immutable repo identity and actual Contents-read access."""
         current = await self.principal()
         if current.id != principal.id:
-            raise GitHubRepositoryAccessError()
+            raise GitHubRepositoryIdentityChanged()
         data = await self.client.get("/repos/" + repository.full_name)
         selected = self._repository(data)
         if (
             selected.id != repository.id
             or selected.full_name.lower() != repository.full_name.lower()
         ):
-            raise GitHubRepositoryAccessError()
+            raise GitHubRepositoryIdentityChanged()
         # Branch listing requires Contents read; metadata alone proves less.
         branches = await self.client.get(
             "/repos/" + selected.full_name + "/branches", params={"per_page": 1}

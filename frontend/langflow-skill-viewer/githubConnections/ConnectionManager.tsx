@@ -110,6 +110,20 @@ function ConnectionWorkspace() {
             failure instanceof ConnectionFailure
               ? failure.code
               : "github_connection_unavailable";
+          if (action === "verify" && ["github_verification_pending", "github_reauthorization_required"].includes(code)) {
+            try {
+              const status = await connectionRequest();
+              if (epoch.current !== current) return;
+              setIndex(status.index);
+            } catch {
+              if (epoch.current === current) setError("github_connection_unavailable");
+              return;
+            }
+            setNotice(code === "github_verification_pending"
+              ? "GitHub access is still unavailable. Try again when GitHub is available."
+              : "Sign in again to restore access for this account.");
+            return;
+          }
           setError(code);
           if (
             action &&
@@ -144,6 +158,18 @@ function ConnectionWorkspace() {
         setEnabled(value);
         if (value) {
           const loaded = await run();
+          if (active && query.get("registration") === "duplicate") {
+            const connection = loaded?.index.connections.find(
+              (item) => item.connection.id === query.get("connection") && item.connection.state !== "revoked",
+            );
+            if (connection) {
+              const slug = query.get("app") ?? "";
+              const appName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 100 ? ` (${slug})` : "";
+              setTarget(connection.connection.id);
+              setView("detail");
+              setNotice(`This GitHub account is already connected. Its existing setup and repository access were kept. GitHub created an extra App${appName}; you can delete it in GitHub settings.`);
+            }
+          }
           const installationReturn = query.get("state");
           const registeredAttempt = loaded?.index.pending.find(
             (item) =>
@@ -201,7 +227,7 @@ function ConnectionWorkspace() {
       );
       window.dispatchEvent(new Event("laomedo-private-data-invalidated"));
     };
-    if (query.has("outcome") || query.has("setup_action")) {
+    if (query.has("outcome") || query.has("setup_action") || query.get("registration") === "duplicate") {
       window.history.replaceState(null, "", window.location.pathname);
     }
     return () => {
@@ -533,6 +559,13 @@ function ConnectionWorkspace() {
                   setView("list");
                 }}
                 reconnect={(id) => void begin(id)}
+                verify={async ({ connection }) => {
+                  const result = await run("verify", {
+                    connection_id: connection.id,
+                    generation: connection.generation,
+                  });
+                  if (result) setNotice("GitHub access verified.");
+                }}
                 token={(id) => {
                   setTarget(id);
                   setView("token");

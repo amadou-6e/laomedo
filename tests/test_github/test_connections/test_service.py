@@ -4,8 +4,10 @@ import asyncio
 from importlib.util import find_spec
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 import unittest
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 if find_spec("httpx2") is None or find_spec("authlib") is None:
@@ -23,6 +25,7 @@ from laomedo.github.connections.errors import (
     GitHubOAuthError,
     GitHubReauthorizationRequired,
     GitHubRepositoryAccessError,
+    GitHubVerificationPending,
     GitHubTokenUnsupported,
 )
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
@@ -46,7 +49,11 @@ from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.store import MediationStore
 from test_github.response import JsonResponse
 from laomedo.github.connections.service import GitHubConnectionService
-from laomedo.github.connections.settings import GITHUB_CALLBACK_PATH
+from laomedo.github.connections.provisioning import GitHubAppProvisioner
+from laomedo.github.connections.settings import (
+    GITHUB_CALLBACK_PATH,
+    GITHUB_PROVISION_CALLBACK_PATH,
+)
 from laomedo.host.credentials.github.errors import GitHubVaultError
 from test_github.test_connections.fixtures import (
     ConnectionOAuthFactory,
@@ -74,6 +81,8 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         self.repo = {"id": 456, "full_name": "synthetic/private", "private": True}
         self.requests = []
         self.branch_hook = None
+        self.provider_status = None
+        self.repository_status = None
         self.service = self.new_service()
 
     async def admit(self):
@@ -83,6 +92,16 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def provider(self, request):
         self.requests.append(request.url.path)
+        if self.provider_status is not None:
+            return Response(self.provider_status)
+        if (
+            self.repository_status is not None
+            and request.url.path == "/repos/synthetic/private"
+        ):
+            return Response(
+                self.repository_status,
+                headers={"location": "https://elsewhere.invalid/repository"},
+            )
         data = {
             "/user": self.user,
             "/user/repos": [self.repo],
@@ -146,6 +165,68 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             self.scope, UUID(attempt["request_id"]), (456,)
         )
         return UUID(record["id"])
+
+    async def test_duplicate_browser_account_cannot_replace_existing_app(self):
+        connection_id = await self.ready("browser")
+        original = self.journal.get(self.owner, connection_id)
+        app = await self.service.configure_app(
+            self.scope,
+            client_id="Iv1.other",
+            slug="synthetic-app",
+            secret=SecretStr("other-secret"),
+        )
+        attempt = await self.service.begin(self.scope, app_id=UUID(app["id"]))
+        state = parse_qs(urlsplit(attempt["authorization_url"]).query)["state"][0]
+        callback = SecretStr(
+            self.service.callback_uri
+            + "?"
+            + urlencode({"code": "synthetic", "state": state})
+        )
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.service.complete(self.scope, callback)
+        self.assertEqual(self.journal.get(self.owner, connection_id), original)
+
+    async def test_duplicate_token_cannot_change_browser_connection_mode(self):
+        connection_id = await self.ready("browser")
+        original = self.journal.get(self.owner, connection_id)
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.token_attempt()
+        self.assertEqual(self.journal.get(self.owner, connection_id), original)
+
+    async def test_registration_for_existing_account_keeps_original_app_and_custody(
+        self,
+    ):
+        connection_id = await self.ready("browser")
+        original = self.journal.get(self.owner, connection_id)
+        custody = dict(self.vault.values)
+        client = SimpleNamespace(
+            convert=AsyncMock(
+                return_value={
+                    "client_id": "Iv1.other",
+                    "client_secret": "other-secret",
+                    "slug": "other-app",
+                    "owner": GitHubPrincipal(id=123, login="synthetic"),
+                }
+            )
+        )
+        provisioner = GitHubAppProvisioner(
+            self.service, client_factory=lambda: client, clock=lambda: self.now
+        )
+        manifest = await provisioner.begin(self.scope)
+        state = parse_qs(urlsplit(manifest["action"]).query)["state"][0]
+        callback = SecretStr(
+            "http://127.0.0.1:17867"
+            + GITHUB_PROVISION_CALLBACK_PATH
+            + "?"
+            + urlencode({"code": "synthetic", "state": state})
+        )
+        destination = await provisioner.complete(self.scope, callback)
+        self.assertEqual(
+            parse_qs(urlsplit(destination).query)["connection"], [str(connection_id)]
+        )
+        self.assertEqual(self.journal.get(self.owner, connection_id), original)
+        self.assertEqual(self.vault.values, custody)
+        self.assertEqual(len(self.journal.apps(self.owner)), 1)
 
     async def test_inventory_reinspection_updates_candidates_without_consent_or_custody(
         self,
@@ -555,7 +636,7 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             self.scope, connection_id, 456
         )
         record = await self.service.refresh(self.scope, connection_id)
-        self.assertEqual(record["generation"], 3)
+        self.assertGreater(record["generation"], authorization.generation)
         self.assertEqual(record["repositories"][0]["id"], 456)
         self.assertFalse(self.service.current(authorization))
 
@@ -627,6 +708,41 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
                 job_id=job,
                 vertex_id="pr-1",
             )
+
+    async def test_recovered_verification_cannot_restore_admitted_job_continuity(self):
+        connection_id = await self.ready("browser")
+        record = self.journal.get(self.owner, connection_id)
+        authority = GitHubRunAuthority(self.service)
+        graph = {"nodes": [{"id": "pr-1"}], "edges": []}
+        selection = GitHubNodeSelection(
+            vertex_id="pr-1",
+            kind="pr",
+            connection_id=connection_id,
+            repository=record.repositories[0],
+            number=12,
+        )
+        flow, job = uuid4(), uuid4()
+        reference, _ = await authority.prepare(self.scope, flow, graph, [selection])
+        await authority.admit(
+            reference, self.scope, flow_id=flow, graph=graph, job_id=job, approved=True
+        )
+        capability = authority.issue_worker(job, deadline=authority.clock() + 60)
+        self.provider_status = 503
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        pending = self.journal.get(self.owner, connection_id)
+        self.provider_status = None
+        result = await self.service.verify(
+            self.scope, connection_id, pending.generation
+        )
+        self.assertEqual(result["state"], "ready")
+        self.assertFalse(
+            self.service.run_generation_current(
+                self.owner, connection_id, record.generation, record.repositories[0]
+            )
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await authority.resolve_worker(capability, job_id=job, vertex_id="pr-1")
 
     async def test_same_account_same_repository_reconsent_breaks_refresh_continuity(
         self,
@@ -766,6 +882,181 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(
                 session.token, "different-connection", authorization.generation
             )
+
+    async def test_rotated_credential_survives_unavailable_verification_and_restart(
+        self,
+    ):
+        connection_id = await self.ready("browser")
+        previous = self.journal.get(self.owner, connection_id)
+        authorization = await self.service.authorize_read(
+            self.scope, connection_id, 456
+        )
+
+        def unavailable():
+            raise OSError("synthetic outage")
+
+        self.branch_hook = unavailable
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        pending = self.journal.get(self.owner, connection_id)
+        self.assertEqual(pending.state, "verification_pending")
+        self.assertNotEqual(pending.secret_reference, previous.secret_reference)
+        self.assertIsNotNone(self.vault.load(pending.secret_reference))
+        await self.service.cleanup(self.scope)
+        self.assertIsNotNone(self.vault.load(pending.secret_reference))
+        self.assertFalse(self.service.current(authorization))
+        self.assertEqual(self.oauth.refreshes, 1)
+        restored = self.new_service()
+        with self.assertRaises(GitHubVerificationPending):
+            await restored.authorize_read(self.scope, connection_id, 456)
+        with self.assertRaises(GitHubVerificationPending):
+            await restored.verify(self.scope, connection_id, pending.generation)
+        self.assertEqual(self.oauth.refreshes, 1)
+        self.branch_hook = None
+        result = await restored.verify(self.scope, connection_id, pending.generation)
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(self.oauth.refreshes, 1)
+        await restored.authorize_read(self.scope, connection_id, 456)
+
+    async def test_pending_verification_remains_owner_and_generation_bound_and_disconnects(
+        self,
+    ):
+        connection_id = await self.ready("browser")
+        self.branch_hook = lambda: (_ for _ in ()).throw(OSError("synthetic outage"))
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        pending = self.journal.get(self.owner, connection_id)
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.service.verify(self.scope, connection_id, pending.generation - 1)
+        other = GitHubConnectionScope(
+            owner_id=uuid4(), lease_binding=SecretStr("other"), check=self.admit
+        )
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.service.verify(other, connection_id, pending.generation)
+        await self.service.disconnect(self.scope, connection_id, pending.generation)
+        self.assertIsNone(self.vault.load(pending.secret_reference))
+        with self.assertRaises(GitHubConnectionChanged):
+            await self.service.verify(self.scope, connection_id, pending.generation)
+
+    async def test_pending_expired_refresh_requires_sign_in_without_an_exchange(self):
+        connection_id = await self.ready("browser")
+        self.branch_hook = lambda: (_ for _ in ()).throw(OSError("synthetic outage"))
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        pending = self.journal.get(self.owner, connection_id)
+        self.now = pending.refresh_expires_at + 1
+        with self.assertRaises(GitHubReauthorizationRequired):
+            await self.service.verify(self.scope, connection_id, pending.generation)
+        self.assertEqual(self.oauth.refreshes, 1)
+        self.assertEqual(
+            self.journal.get(self.owner, connection_id).state,
+            "reauthorization_required",
+        )
+
+    async def test_pending_expired_access_refreshes_new_token_once(self):
+        connection_id = await self.ready("browser")
+        self.branch_hook = lambda: (_ for _ in ()).throw(OSError("synthetic outage"))
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        pending = self.journal.get(self.owner, connection_id)
+        rotated = GitHubConnectionCredential.from_vault_value(
+            self.vault.load(pending.secret_reference)
+        )
+        self.now = pending.access_expires_at + 1
+        self.oauth.now = self.now
+        self.branch_hook = None
+        result = await self.service.verify(
+            self.scope, connection_id, pending.generation
+        )
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(self.oauth.refreshes, 2)
+        self.assertEqual(
+            self.oauth.refresh_tokens[1], rotated.refresh_token.get_secret_value()
+        )
+        self.assertNotEqual(self.oauth.refresh_tokens[0], self.oauth.refresh_tokens[1])
+
+    async def test_confirmed_account_change_after_rotation_requires_reauthorization(
+        self,
+    ):
+        connection_id = await self.ready("browser")
+        self.user = {"id": 999, "login": "other"}
+        with self.assertRaises(GitHubReauthorizationRequired):
+            await self.service.refresh(self.scope, connection_id)
+        self.assertEqual(
+            self.journal.get(self.owner, connection_id).state,
+            "reauthorization_required",
+        )
+
+    async def test_moved_repository_retires_rotated_credential_without_following_redirect(
+        self,
+    ):
+        connection_id = await self.ready("browser")
+        self.repository_status = 301
+        with self.assertRaises(GitHubReauthorizationRequired):
+            await self.service.refresh(self.scope, connection_id)
+        record = self.journal.get(self.owner, connection_id)
+        self.assertEqual(record.state, "reauthorization_required")
+        self.assertIsNone(self.vault.load(record.secret_reference))
+        self.assertNotIn("/repository", self.requests)
+
+    async def test_temporary_repository_redirect_remains_retryable(self):
+        connection_id = await self.ready("browser")
+        self.repository_status = 307
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        record = self.journal.get(self.owner, connection_id)
+        self.assertEqual(record.state, "verification_pending")
+        self.assertIsNotNone(self.vault.load(record.secret_reference))
+
+    async def test_missing_pending_credential_requires_sign_in(self):
+        connection_id = await self.ready("browser")
+        self.provider_status = 503
+        with self.assertRaises(GitHubVerificationPending):
+            await self.service.refresh(self.scope, connection_id)
+        record = self.journal.get(self.owner, connection_id)
+        self.vault.remove(record.secret_reference)
+        with self.assertRaises(GitHubReauthorizationRequired):
+            await self.service.verify(self.scope, connection_id, record.generation)
+        self.assertEqual(
+            self.journal.get(self.owner, connection_id).state,
+            "reauthorization_required",
+        )
+
+    async def test_unauthenticated_rotation_requires_sign_in_but_forbidden_stays_retryable(
+        self,
+    ):
+        for status, error, state in (
+            (401, GitHubReauthorizationRequired, "reauthorization_required"),
+            (403, GitHubVerificationPending, "verification_pending"),
+            (404, GitHubVerificationPending, "verification_pending"),
+        ):
+            with self.subTest(status=status):
+                self.provider_status = None
+                connection_id = await self.ready("browser")
+                self.provider_status = status
+                with self.assertRaises(error):
+                    await self.service.refresh(self.scope, connection_id)
+                self.assertEqual(
+                    self.journal.get(self.owner, connection_id).state, state
+                )
+                self.provider_status = None
+                record = self.journal.get(self.owner, connection_id)
+                await self.service.disconnect(
+                    self.scope, connection_id, record.generation
+                )
+
+    async def test_vault_failure_after_exchange_is_fenced_and_not_replayed(self):
+        connection_id = await self.ready("browser")
+        self.vault.fail_store = True
+        with self.assertRaises(GitHubVaultError):
+            await self.service.refresh(self.scope, connection_id)
+        self.assertEqual(
+            self.journal.get(self.owner, connection_id).state,
+            "reauthorization_required",
+        )
+        with self.assertRaises(GitHubReauthorizationRequired):
+            await self.new_service().refresh(self.scope, connection_id)
+        self.assertEqual(self.oauth.refreshes, 1)
 
     async def test_missing_ready_custody_is_not_reported_available_or_replaced(self):
         connection_id = await self.ready()
