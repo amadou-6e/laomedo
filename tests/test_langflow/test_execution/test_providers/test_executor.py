@@ -40,7 +40,9 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.stack.close)
         self.owner, self.flow, self.job_id = uuid4(), uuid4(), uuid4()
         self.scope = GitHubConnectionScope(
-            owner_id=self.owner, lease_binding=SecretStr("lease"), check=AsyncMock()
+            owner_id=self.owner,
+            lease_binding=SecretStr("independent-private-lease"),
+            check=AsyncMock(),
         )
         self.controllers = SimpleNamespace(
             service=Mock(),

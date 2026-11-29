@@ -1,6 +1,7 @@
 """Derive saved-provider execution bounds from a trusted effective graph snapshot."""
 
 import asyncio
+from concurrent.futures import TimeoutError as FutureTimeoutError
 import re
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.connections.models import (
+    BrowserProviderSession,
     GraphNodePolicy,
     GraphRunNode,
     GraphRunPlan,
@@ -44,11 +46,19 @@ from laomedo.integrations.langflow.execution.providers.settings import (
 class ProviderRunAdmission:
     """Host-only live browser authority for one exact isolated run plan."""
 
-    def __init__(self, scope: GitHubConnectionScope, plan: GraphRunPlan):
+    def __init__(
+        self,
+        scope: GitHubConnectionScope,
+        plan: GraphRunPlan,
+        *,
+        browser: BrowserProviderSession,
+    ):
         if (
             not isinstance(scope, GitHubConnectionScope)
             or scope.owner_id != plan.profile_id
-            or scope.lease_binding.get_secret_value() != plan.lease_hash
+            or not isinstance(browser, BrowserProviderSession)
+            or browser.profile_id != plan.profile_id
+            or browser.lease_hash != plan.lease_hash
         ):
             raise ProviderConnectionError("provider_session_required")
         self.scope, self.deadline = scope, plan.deadline
@@ -57,7 +67,7 @@ class ProviderRunAdmission:
     async def check(self):
         """Repeat durable lease/activity proof without the initiating access JWT."""
         remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
+        if asyncio.get_running_loop() is not self.loop or remaining <= 0:
             raise ProviderConnectionError("provider_session_required")
         try:
             await asyncio.wait_for(
@@ -83,6 +93,9 @@ class ProviderRunAdmission:
             future.result(
                 timeout=min(PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS, remaining)
             )
+        except FutureTimeoutError:
+            future.cancel()
+            raise ProviderConnectionError("provider_session_required") from None
         except BaseException:
             future.cancel()
             raise

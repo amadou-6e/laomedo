@@ -24,7 +24,8 @@ inside the account broker. The isolated worker has no network, host mounts,
 Docker socket, account stores, runner tokens or review grants.
 
 `ProviderRunAdmission` in `admission.py` binds the authenticated browser adapter's
-host-only `GitHubConnectionScope` to the exact plan owner and lease. Its `check`
+host-only `GitHubConnectionScope` to the exact plan owner. The native provider cookie is separately bound to the plan
+lease; its digest is never compared to the independent private-session cookie. Its `check`
 revalidates the durable private lease and active ordinary profile; it does not
 retain the initiating JWT. `check_dispatch` bridges worker threads back to the
 host loop with the plan deadline, refusing calls from that loop instead of

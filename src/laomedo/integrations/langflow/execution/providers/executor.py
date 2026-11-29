@@ -70,12 +70,15 @@ class ProviderGraphExecutor:
 
     async def check_registered(self, prepared, *, scope):
         """Dry-check registered ownership/version without discovery or native grants."""
-        admission = ProviderRunAdmission(scope, prepared.plan)
+        admission = ProviderRunAdmission(
+            scope, prepared.plan, browser=self.browser(prepared.plan.profile_id)
+        )
         await admission.check()
         if prepared.mcps:
             await RegisteredMcpTools(
                 self.controllers.service, prepared, admission=admission
             ).check()
+        return admission
 
     async def execute(self, snapshot, request, actor, run_id, *, scope, on_event=None):
         """Project the actual isolated result into the existing assistant evidence owner."""
@@ -100,7 +103,7 @@ class ProviderGraphExecutor:
         prepared = self.admission.prepare(
             owner, browser.lease_hash, UUID(str(snapshot.id)), job_id, graph
         )
-        admission = ProviderRunAdmission(scope, prepared.plan)
+        admission = ProviderRunAdmission(scope, prepared.plan, browser=browser)
         await admission.check()
         if request.output_component in {item.vertex_id for item in prepared.mcps}:
             raise ProviderConnectionError("mcp_tool_not_selected")

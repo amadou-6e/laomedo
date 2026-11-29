@@ -31,6 +31,11 @@ from laomedo.integrations.langflow.execution.providers.models import (
 )
 from lfx.workflow.adapters import StreamAdapterContext, get_stream_adapter
 from laomedo.agents.errors import RunnerError
+from laomedo.agents.connections.errors import ProviderConnectionError
+from laomedo.agents.connections.models import BrowserProviderSession
+from laomedo.integrations.langflow.execution.providers.admission import (
+    ProviderRunAdmission,
+)
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_PROGRESS_QUEUE_SIZE,
 )
@@ -39,7 +44,7 @@ from laomedo.integrations.langflow.execution.providers.settings import (
 class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
     """Ownership, run policy and native AG-UI framing survive the isolated adapter."""
 
-    def setUp(self):
+    async def asyncSetUp(self):
         self.owner = SimpleNamespace(id=uuid4())
         self.executor = SimpleNamespace(
             browser=Mock(), execute=AsyncMock(side_effect=self.execute)
@@ -59,6 +64,22 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
         self.scope = GitHubConnectionScope(
             owner_id=self.owner.id, lease_binding=SecretStr("lease"), check=AsyncMock()
         )
+        self.plan = SimpleNamespace(
+            profile_id=self.owner.id,
+            lease_hash="native-lease",
+            deadline=time.monotonic() + 60,
+        )
+        self.admission = ProviderRunAdmission(
+            self.scope,
+            self.plan,
+            browser=BrowserProviderSession(
+                profile_id=self.owner.id, lease_hash="native-lease"
+            ),
+        )
+        self.executor.validate_graph = Mock(
+            return_value=SimpleNamespace(plan=self.plan)
+        )
+        self.executor.check_registered = AsyncMock(return_value=self.admission)
         self.routes = ProviderCanvasRoutes(
             "http://127.0.0.1:17885", self.executor, self.policy
         )
@@ -169,13 +190,13 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             self.owner,
             identifier,
             adapter,
-            scope=self.scope,
+            admission=self.admission,
         )
         await anext(events)
         await anext(events)
         await asyncio.wait_for(expired.wait(), 2)
         self.scope.check.side_effect = PrivateSessionRequired()
-        with self.assertRaises(PrivateSessionRequired):
+        with self.assertRaises(ProviderConnectionError):
             await anext(events)
         self.assertTrue(cleaned.is_set())
         self.assertEqual(self.routes.jobs, {})
@@ -258,7 +279,12 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
         )
         snapshot = self.routes.snapshot.return_value
         events = self.routes.events(
-            snapshot, object(), self.owner, identifier, adapter, scope=self.scope
+            snapshot,
+            object(),
+            self.owner,
+            identifier,
+            adapter,
+            admission=self.admission,
         )
         await anext(events)
         await entered.wait()
@@ -287,7 +313,7 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             self.owner,
             identifier,
             adapter,
-            scope=self.scope,
+            admission=self.admission,
         )
         await anext(events)
         task = self.routes.jobs[identifier].task
