@@ -184,6 +184,7 @@ class ProviderGraphExecutor:
         worker = dispatcher = capability = activity = private_github = None
         created = succeeded = False
         failure_code = None
+        original_error = None
         try:
             # Native job UUID uniqueness is the durable replay barrier. This
             # API-only app has no native queue consumer or graph recovery loop.
@@ -259,37 +260,35 @@ class ProviderGraphExecutor:
                 outputs=[RunOutputs.model_validate(value) for value in result.outputs],
                 session_id=str(job_id),
             )
-        except Exception as error:
-            failure_code = (
-                RunnerDiagnostics.safe_code(getattr(error, "code", None))
-                or "provider_runner_unavailable"
-            )
+        except BaseException as error:
+            original_error = error
+            if isinstance(error, Exception):
+                failure_code = (
+                    RunnerDiagnostics.safe_code(getattr(error, "code", None))
+                    or "provider_runner_unavailable"
+                )
             raise
         finally:
             try:
-                if created:
-                    self.final_evidence[job_id] = ProviderFinalEvidence(
-                        nodes=(
-                            list(dispatcher.node_outcomes.values())
-                            if dispatcher is not None
-                            else []
-                        ),
-                        failures=(
-                            list(dispatcher.failures.values())
-                            if dispatcher is not None
-                            else (
-                                [{"operation": "preparation", "code": failure_code}]
-                                if failure_code
-                                else []
-                            )
-                        ),
-                        completed=succeeded,
+                # Capture the host's original evidence, but validate it only after
+                # cleanup so malformed diagnostics cannot keep authority alive.
+                nodes = (
+                    list(dispatcher.node_outcomes.values())
+                    if dispatcher is not None
+                    else []
+                )
+                failures = (
+                    list(dispatcher.failures.values())
+                    if dispatcher is not None
+                    else (
+                        [{"operation": "preparation", "code": failure_code}]
+                        if failure_code
+                        else []
                     )
+                )
                 if private_github is not None:
                     self.github_resources[job_id] = private_github
                     await self._close_github(job_id)
-                if activity is not None:
-                    activity.close()
                 await self._close_mcp(job_id)
                 if worker is None and capability is not None:
                     await self._close_native(job_id, capability)
@@ -299,7 +298,18 @@ class ProviderGraphExecutor:
                 ):
                     self.uncertain[job_id] = worker
                 if created:
+                    self.final_evidence[job_id] = ProviderFinalEvidence(
+                        nodes=nodes,
+                        failures=failures,
+                        completed=succeeded,
+                    )
+                if activity is not None:
+                    activity.close()
+                if created:
                     await self._record_final(job_id)
+            except Exception:
+                if original_error is None:
+                    raise
             finally:
                 # Reconciliation must not race this job's final evidence writes.
                 self.workers.pop(job_id, None)

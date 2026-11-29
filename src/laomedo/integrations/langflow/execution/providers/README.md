@@ -41,6 +41,9 @@ MCP gates; reconciliation retries evidence persistence after those gates settle.
 `_drain_task` owns the shared shield-until-finished behavior for cleanup and
 evidence writes, so cancelling finalization cannot leave an older metadata write
 racing reconciliation. Resource-specific methods retain their distinct receipts.
+Final evidence is validated only after resource cleanup, so malformed diagnostics
+cannot bypass revocation. A final storage failure retains valid evidence for retry
+and preserves an already-propagating run failure or cancellation.
 The worker receives vertex routes only, never a saved account ID or capability.
 This intermediate path can bind an explicitly prepared write plan but still
 does not issue mediation grants or dispatch writes. The combined approval UI and

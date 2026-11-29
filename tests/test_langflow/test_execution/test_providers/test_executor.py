@@ -9,7 +9,7 @@ import threading
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 import time
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
@@ -529,6 +529,51 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
         self.assertEqual(self.executor.github_resources, {})
+
+    async def test_invalid_final_evidence_cannot_skip_private_run_revocation(self):
+        _, authority = self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        self.dispatcher.failures = {"malformed": {"operation": "fixture", "code": 123}}
+        with self.assertRaises(ValidationError):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+                github_approval=approval.reference,
+            )
+        self.assertIsNone(authority.run_for_job(self.job_id))
+        self.assertEqual(self.executor.github_resources, {})
+        self.assertEqual(self.executor.workers, {})
+        self.jobs.update_job_metadata.assert_not_awaited()
+
+    async def test_failed_final_storage_preserves_original_native_error(self):
+        from laomedo.agents.errors import RunnerError
+
+        self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        self.controllers.prepare_graph.side_effect = RunnerError(
+            "runner_model_catalog_unavailable"
+        )
+        self.jobs.update_job_metadata.side_effect = OSError(
+            "fixture storage unavailable"
+        )
+        with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+                github_approval=approval.reference,
+            )
+        self.assertFalse(self.executor.final_evidence[self.job_id].completed)
+        self.jobs.update_job_metadata.side_effect = None
+        await self.executor.reconcile()
+        self.assertEqual(self.executor.final_evidence, {})
+        self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
+        self.worker_factory.assert_not_called()
 
     async def test_failed_native_finish_blocks_cleanup_until_explicit_reconciliation(
         self,
