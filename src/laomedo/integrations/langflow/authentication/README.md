@@ -12,11 +12,16 @@ PATCH is admitted only by this explicit Flow caller, not private controls by
 default. Bounded duplicate-free JSON uses the shared private request reader.
 `validation_failure` suppresses native validation inputs so rejected values
 cannot reflect credential-shaped text in an error response.
+`ProviderGraphInputBoundary` bounds Flow/canvas input before FastAPI buffering
+and model parsing, checking both declared length and streamed bytes. It rejects
+foreign origins without reading the body, then replays only a bounded body to
+the native handler; authentication and CSRF remain mandatory before effects.
 `ProviderBrokerRuntime.admit_source` checks the explicit clean source export for
 links, repository metadata and environment files. `create_app` installs the
 shared MCP registry, host executor and curated browser routes; `configure_app`
 is the trusted composition hook for a dependent feature's additional routes.
-No assistant compiler or runtime is imported here. `lifespan` owns readiness,
+No assistant compiler or runtime is imported here. `graph_lifespan` wraps the
+completed application lifespan, including its MCP registry. It owns readiness,
 cancels/drains its canvas tasks and closes/reconciles revoked worker resources
 before native service teardown. An inactive launcher cannot select this app
 implicitly; normal custom-code deployments remain separate.
@@ -24,8 +29,14 @@ implicitly; normal custom-code deployments remain separate.
 disjoint from profile and private state. The compiled frontend must contain its
 index and no repository metadata, environment files, links or reparse points.
 This prevents a mistaken static-root selection from publishing private state.
+The worker lease service's explicitly selected state and the native service's
+effective config/key directory are also excluded from public roots. The existing
+profile settings verification pins its database under the admitted profile root.
 
 `broker.py` owns `PrivateBrokerRuntime`, the trusted process application factory.
+It installs one port-specific cookie translator after its profile/private
+consumers; derived applications move that existing translator outside later
+middleware instead of relying on a viewer to have installed it.
 `create_app` builds a separate FastAPI application with only explicit native login/session
 routes, the current-profile projection, owned profile registration and private
 GitHub/Skill controls. It never calls `langflow.main.create_app`, mounts graph

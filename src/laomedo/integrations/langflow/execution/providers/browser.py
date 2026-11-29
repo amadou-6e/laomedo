@@ -13,7 +13,7 @@ from lfx.schema.workflow import (
     WorkflowStopResponse,
 )
 from lfx.workflow.adapters import StreamAdapterContext, get_stream_adapter
-from starlette.responses import StreamingResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from anyio import CancelScope
 
 from langflow.api.v1.schemas import SimplifiedAPIRequest
@@ -30,6 +30,90 @@ from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_PROGRESS_QUEUE_SIZE,
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
+
+
+class ProviderGraphBody:
+    """Replay one bounded body, then preserve the original disconnect receiver."""
+
+    def __init__(self, receive, body):
+        self.receive, self.body = receive, body
+
+    async def __call__(self):
+        if self.body is None:
+            return await self.receive()
+        body, self.body = self.body, None
+        return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+
+class ProviderGraphInputBoundary:
+    """Bound graph input before FastAPI's native body model reads or parses it."""
+
+    def __init__(self, app, *, policy):
+        self.app, self.policy = app, policy
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        graph_path = (
+            path == "/api/v1/flows"
+            or path.startswith("/api/v1/flows/")
+            or path in {"/api/v2/workflows", "/api/v2/workflows/stop"}
+        )
+        if (
+            scope["type"] != "http"
+            or scope.get("method") not in {"POST", "PATCH"}
+            or not graph_path
+        ):
+            return await self.app(scope, receive, send)
+        if not self.policy.same_origin(Request(scope)):
+            return await self.response(403, "private_request_refused")(
+                scope, receive, send
+            )
+        lengths = [
+            value for key, value in scope["headers"] if key.lower() == b"content-length"
+        ]
+        if (
+            len(lengths) > 1
+            or lengths
+            and (len(lengths[0]) > 20 or not lengths[0].isdigit())
+        ):
+            return await self.response(400, "isolated_graph_unsupported")(
+                scope, receive, send
+            )
+        declared = int(lengths[0]) if lengths else None
+        if declared is not None and declared > PROVIDER_GRAPH_BODY_BYTES:
+            return await self.response(413, "graph_input_too_large")(
+                scope, receive, send
+            )
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > PROVIDER_GRAPH_BODY_BYTES:
+                return await self.response(413, "graph_input_too_large")(
+                    scope, receive, send
+                )
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+        if declared is not None and declared != len(body):
+            return await self.response(400, "isolated_graph_unsupported")(
+                scope, receive, send
+            )
+        await self.app(scope, ProviderGraphBody(receive, body), send)
+
+    def response(self, status, code):
+        """Refuse with fixed public JSON and close unread oversized requests."""
+        return JSONResponse(
+            {"detail": {"code": code}},
+            status_code=status,
+            headers={
+                "Cache-Control": "no-store",
+                "Connection": "close",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
 
 class ProviderCanvasRoutes:

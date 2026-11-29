@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 import os
 import json
+import sys
 
 from httpx import ASGITransport, AsyncClient
 
@@ -33,11 +34,9 @@ class BrokerStartupCheck:
                 paths.add(route.path)
         return paths
 
-    async def run(self):
-        """Create one synthetic profile, sign in, read custody status and sign out."""
-        root = Path(os.environ["LAOMEDO_LOCAL_PROFILE_RUNTIME"])
-        origin = "http://127.0.0.1:27889"
-        app = PrivateBrokerRuntime(
+    def create_app(self, root, origin):
+        """Construct the credential-only factory from explicit disposable settings."""
+        return PrivateBrokerRuntime(
             LocalProfileRuntime(root),
             PrivateBrowserSettings(
                 origin=origin,
@@ -45,8 +44,10 @@ class BrokerStartupCheck:
                 public_roots=(root / "registry",),
             ),
         ).create_app()
-        self.phase = "route_inventory"
-        assert self.route_paths(app) == {
+
+    def expected_paths(self):
+        """Pin the credential broker's supported API inventory."""
+        return {
             "/api/v1/login",
             "/api/v1/refresh",
             "/api/v1/logout",
@@ -73,7 +74,30 @@ class BrokerStartupCheck:
             "/api/v1/laomedo/github-connections/app-registration/callback",
             "/api/v1/laomedo/private-skills/{action}",
             "/api/v1/laomedo/private-github-nodes/{action}",
-        }, "broker runtime installed an unexpected endpoint"
+        }
+
+    def verify_routes(self, app):
+        """No unapproved native API may enter the credential-only application."""
+        assert (
+            self.route_paths(app) == self.expected_paths()
+        ), "broker runtime installed an unexpected endpoint"
+
+    async def verify_browser(self, client, csrf):
+        """Native graph and auto-login routes stay absent in credential-only mode."""
+        self.phase = "native_endpoint_exclusion"
+        response = await client.get("/api/v1/auto_login")
+        assert response.status_code == 404, "native auto-login entered broker"
+        for path in ("/api/v2/workflows", "/api/v1/custom_component/update"):
+            response = await client.post(path, json={})
+            assert response.status_code == 404, "graph endpoint entered broker"
+
+    async def run(self):
+        """Create one synthetic profile, sign in, read custody status and sign out."""
+        root = Path(os.environ["LAOMEDO_LOCAL_PROFILE_RUNTIME"])
+        origin = "http://127.0.0.1:27889"
+        app = self.create_app(root, origin)
+        self.phase = "route_inventory"
+        self.verify_routes(app)
         self.phase = "native_service_startup"
         async with app.router.lifespan_context(app):
             async with AsyncClient(
@@ -101,15 +125,11 @@ class BrokerStartupCheck:
                 response = await client.get("/api/v1/laomedo/private-session")
                 assert response.status_code == 200, "private lease unavailable"
                 assert response.json().get("ready") is True, "private lease not ready"
+                csrf = response.json()["csrf_token"]
                 self.phase = "connection_inventory"
                 response = await client.get("/api/v1/laomedo/github-connections")
                 assert response.status_code == 200, "empty connection inventory failed"
-                self.phase = "native_endpoint_exclusion"
-                response = await client.get("/api/v1/auto_login")
-                assert response.status_code == 404, "native auto-login entered broker"
-                for path in ("/api/v2/workflows", "/api/v1/custom_component/update"):
-                    response = await client.post(path, json={})
-                    assert response.status_code == 404, "graph endpoint entered broker"
+                await self.verify_browser(client, csrf)
                 self.phase = "native_logout"
                 response = await client.post("/api/v1/logout")
                 assert response.status_code == 200, "native logout failed"
@@ -117,8 +137,155 @@ class BrokerStartupCheck:
                 assert response.status_code != 200, "logout retained private admission"
 
 
+class ProviderBrokerStartupCheck(BrokerStartupCheck):
+    """Real native identity and data-only canvas APIs, without worker/model calls."""
+
+    def create_app(self, root, origin):
+        from laomedo.integrations.langflow.authentication.provider import (
+            ProviderBrokerRuntime,
+        )
+        from laomedo.integrations.langflow.execution.providers.settings import (
+            ProviderAppSettings,
+        )
+        from laomedo.integrations.langflow.execution.worker.settings import (
+            GraphWorkerSettings,
+        )
+
+        frontend = root.parent / "frontend"
+        frontend.mkdir()
+        (frontend / "assets").mkdir()
+        (frontend / "index.html").write_text(
+            "<html>Broker fixture</html>", encoding="utf-8"
+        )
+        components = Path(__file__).resolve().parents[2] / "components"
+        return ProviderBrokerRuntime(
+            LocalProfileRuntime(root),
+            PrivateBrowserSettings(
+                origin=origin,
+                runtime_root=root / "private-github",
+                public_roots=(root / "registry", frontend),
+            ),
+            ProviderAppSettings(
+                components=components,
+                frontend=frontend,
+                worker=GraphWorkerSettings(
+                    image_id="sha256:" + "a" * 64, lease_state=root / "worker-lease"
+                ),
+            ),
+        ).create_app()
+
+    def expected_paths(self):
+        return super().expected_paths() | {
+            "/api/v1/all",
+            "/api/v1/config",
+            "/api/v1/custom_component/update",
+            "/api/v1/version",
+            "/api/v1/auto_login",
+            "/api/v1/flows/basic_examples/",
+            "/api/v1/flows",
+            "/api/v1/flows/",
+            "/api/v1/flows/{flow_id}",
+            "/api/v1/folders/",
+            "/api/v2/workflows",
+            "/api/v2/workflows/stop",
+            "/api/v1/laomedo/agent-executions/{flow}",
+            "/api/v1/laomedo/agent-executions/{flow}/{node}/{run}",
+            "/api/v1/laomedo/agent-activity/{flow}/{node}",
+            "/api/v1/laomedo/agent-activity/{flow}/{node}/{run}",
+            "/api/{unknown:path}",
+            "/api/{_path:path}",
+        }
+
+    def verify_routes(self, app):
+        paths = self.route_paths(app)
+        actual = {
+            path
+            for path in paths
+            if path.startswith("/api/") or path == "/auth/callback"
+        }
+        assert (
+            actual == self.expected_paths()
+        ), "curated broker installed an unexpected API"
+        assert "/health" in paths, "curated readiness is absent"
+
+    async def verify_browser(self, client, csrf):
+        self.phase = "curated_endpoint_exclusion"
+        assert (await client.get("/api/v1/auto_login")).status_code == 403
+        for path in (
+            "/api/v1/build/flow/flow",
+            "/api/v1/validate/code",
+            "/api/v1/run/flow",
+        ):
+            assert (
+                await client.post(path, json={})
+            ).status_code == 404, "native execution entered broker"
+        assert (
+            await client.post("/api/v1/custom_component/update", json={})
+        ).status_code == 403
+        self.phase = "curated_metadata"
+        response = await client.get("/api/v1/all")
+        assert response.status_code == 200 and isinstance(
+            response.json(), dict
+        ), "curated metadata unavailable"
+        self.phase = "flow_csrf_refusal"
+        response = await client.post("/api/v1/flows/", json={"name": "Native fixture"})
+        assert response.status_code == 403, "flow write lacked private CSRF"
+        self.phase = "native_flow_creation"
+        proof = {"X-Laomedo-CSRF": csrf}
+        response = await client.post(
+            "/api/v1/flows/",
+            headers=proof,
+            json={"name": "Native fixture", "data": None},
+        )
+        if response.status_code != 201:
+            self.phase = {
+                403: "native_flow_forbidden",
+                404: "native_flow_destination_missing",
+                422: "native_flow_invalid_input",
+                500: "native_flow_backend_failure",
+            }.get(response.status_code, "native_flow_unexpected_status")
+            detail = response.json().get("detail")
+            if (
+                isinstance(detail, dict)
+                and detail.get("code") == "assistant_input_invalid"
+            ):
+                self.phase = "native_flow_admission_refused"
+            raise AssertionError("native flow creation failed")
+        identifier = response.json()["id"]
+        self.phase = "native_flow_read_update"
+        assert (await client.get("/api/v1/flows/" + identifier)).status_code == 200
+        response = await client.patch(
+            "/api/v1/flows/" + identifier,
+            headers=proof,
+            json={"name": "Updated native fixture"},
+        )
+        assert (
+            response.status_code == 200
+            and response.json()["name"] == "Updated native fixture"
+        ), "native flow update failed"
+        self.phase = "foreign_profile_isolation"
+        response = await client.post(
+            "/api/v1/laomedo/profiles",
+            json={"name": "Other fixture", "pin": "123456", "confirmation": "123456"},
+        )
+        assert response.status_code == 201
+        assert (
+            await client.post(
+                "/api/v1/login",
+                data={"username": "Other fixture", "password": "123456"},
+            )
+        ).status_code == 200
+        assert (
+            await client.get("/api/v1/flows/" + identifier)
+        ).status_code == 404, "foreign profile read another owner's flow"
+
+
 if __name__ == "__main__":
-    check = BrokerStartupCheck()
+    check = (
+        ProviderBrokerStartupCheck()
+        if sys.argv[1:] == ["providers"]
+        else BrokerStartupCheck()
+    )
     try:
         asyncio.run(check.run())
     except Exception as error:

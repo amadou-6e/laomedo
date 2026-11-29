@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from uuid import UUID
 from copy import deepcopy
+from pathlib import Path
 import stat
 
 from fastapi import Depends, HTTPException, Request
@@ -11,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 from laomedo.agents.agents.base.utils import _git_tree
 from langflow.services.auth.utils import get_current_active_user, get_optional_user
+from langflow.services.deps import get_settings_service
 
 from laomedo.integrations.langflow.authentication.broker import PrivateBrokerRuntime
 from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
@@ -188,6 +190,7 @@ class ProviderBrowserRoutes:
                 path,
                 create_flow,
                 methods=["POST"],
+                status_code=201,
                 dependencies=[Depends(self.admit_flow_write)],
             )
         app.add_api_route("/api/v1/flows/{flow_id}", read_flow, methods=["GET"])
@@ -230,6 +233,7 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
         self.settings = settings
         self.ready = False
         self.executor = self.canvas = None
+        self.upstream = None
 
     @staticmethod
     def admit_source(source):
@@ -265,12 +269,15 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
                 "Provider source must be a clean, unlinked Git subdirectory."
             ) from None
 
-    def admit_public_roots(self):
+    def admit_public_roots(self, *, config_root=None):
         """Keep static assets and installed code disjoint from all private state."""
         private = (
             self.profile_runtime.admission.root.resolve(),
             self.private_runtime.settings.runtime_root.resolve(),
+            self.settings.worker.lease_state.resolve(),
         )
+        if config_root is not None:
+            private += (config_root.resolve(),)
         try:
             for root in (self.settings.components, self.settings.frontend):
                 if not root.is_absolute() or not root.is_dir():
@@ -325,6 +332,12 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
             self.admit_source(self.profile_runtime.provider_source)
         catalog = ProviderComponentCatalog(self.settings.components)
         app = super().create_app()
+        config_root = get_settings_service().settings.config_dir
+        if config_root is None:
+            raise ValueError(
+                "Provider app requires an explicit native configuration directory."
+            )
+        self.admit_public_roots(config_root=Path(config_root))
         from laomedo.agents.mcp.registry import McpRegistry
         from laomedo.agents.mcp.settings import McpSettings
 
@@ -339,6 +352,13 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
         self.executor = executor
         app.state.laomedo_provider = self
         self.configure_app(app, catalog, executor)
+        from laomedo.integrations.langflow.execution.providers.browser import (
+            ProviderGraphInputBoundary,
+        )
+
+        app.add_middleware(
+            ProviderGraphInputBoundary, policy=self.private_runtime.policy
+        )
         from laomedo.integrations.langflow.local_profiles.cookies import (
             ProfileCookieBoundary,
         )
@@ -351,6 +371,8 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
 
         add_type("text/javascript", ".js")
         setup_static_files(app, self.settings.frontend)
+        self.upstream = app.router.lifespan_context
+        app.router.lifespan_context = self.graph_lifespan
         return app
 
     def configure_app(self, app, catalog, executor):
@@ -368,9 +390,9 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
         install_activity_routes(app, get_current_active_user)
 
     @asynccontextmanager
-    async def lifespan(self, app):
+    async def graph_lifespan(self, app):
         """Drain this app's work before account controllers and native services close."""
-        async with super().lifespan(app) as state:
+        async with self.upstream(app) as state:
             self.ready = True
             try:
                 yield state

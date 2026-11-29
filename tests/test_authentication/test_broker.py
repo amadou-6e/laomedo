@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from types import SimpleNamespace
 
 if find_spec("langflow") is None:
     raise unittest.SkipTest("Optional Langflow runtime is not installed")
@@ -21,6 +22,7 @@ class PrivateBrokerRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.profile = Mock(spec=LocalProfileRuntime)
+        self.profile.admission = SimpleNamespace(marker=SimpleNamespace(port=17867))
         private = patch(
             "laomedo.integrations.langflow.authentication.broker.PrivateBrowserRuntime",
             autospec=True,

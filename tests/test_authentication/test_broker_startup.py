@@ -18,9 +18,16 @@ class PrivateBrokerStartupTests(unittest.TestCase):
     """Native login still works when the graph application is absent."""
 
     def test_native_identity_and_private_lease_without_graph_application(self):
+        self.check_startup()
+
+    def test_curated_app_native_identity_and_data_only_flow_controls(self):
+        self.check_startup("providers")
+
+    def check_startup(self, mode=None):
         workspace = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory(prefix="laomedo-broker-test-") as directory:
-            root = Path(directory).resolve()
+            root = Path(directory).resolve() / "profiles"
+            root.mkdir()
             (root / "local-profiles.json").write_text(
                 json.dumps(
                     {
@@ -68,7 +75,12 @@ class PrivateBrokerStartupTests(unittest.TestCase):
                 }
             )
             result = subprocess.run(
-                [sys.executable, "-m", "support.broker_startup"],
+                [
+                    sys.executable,
+                    "-m",
+                    "support.broker_startup",
+                    *([mode] if mode else []),
+                ],
                 cwd=root,
                 env=environment,
                 capture_output=True,

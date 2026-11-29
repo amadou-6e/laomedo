@@ -39,6 +39,11 @@ revocation; revocation cannot restore authority for another effect.
 
 ## Layout and responsibilities
 
+`ProviderGraphInputBoundary` in `browser.py` bounds graph mutations before native
+request parsing, including chunked requests. `ProviderGraphBody` replays the
+bounded bytes once and retains normal disconnect delivery. These classes do not
+grant profile or run authority; the routes still require explicit admission.
+
 `models.py` owns the credential-free `ProviderWorkerJob`, per-vertex virtual
 routes and private request/reply envelopes. The parent binds the job's pipe to
 `ProviderGraphRuns`; its actual capability never crosses into the worker.

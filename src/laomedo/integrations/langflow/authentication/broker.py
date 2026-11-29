@@ -21,6 +21,7 @@ from laomedo.integrations.langflow.authentication.runtime import PrivateBrowserR
 from laomedo.integrations.langflow.authentication.settings import PrivateBrowserSettings
 from laomedo.integrations.langflow.local_profiles.routes import profile_mode
 from laomedo.integrations.langflow.local_profiles.runtime import LocalProfileRuntime
+from laomedo.integrations.langflow.local_profiles.cookies import ProfileCookieBoundary
 
 
 class PrivateBrokerRuntime:
@@ -70,6 +71,9 @@ class PrivateBrokerRuntime:
         app.add_api_route("/api/v1/laomedo/profile-mode", profile_mode, methods=["GET"])
         self.profile_runtime.configure(app)
         self.private_runtime.configure(app)
+        app.add_middleware(
+            ProfileCookieBoundary, port=self.profile_runtime.admission.marker.port
+        )
         return app
 
     @asynccontextmanager

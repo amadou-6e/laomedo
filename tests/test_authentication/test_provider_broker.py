@@ -67,11 +67,14 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         profile = Mock()
         profile.provider_source = None
         profile.admission.root = root / "profile-state"
+        profile.admission.marker.port = 17885
         profile.configure.side_effect = self.configure_profile
         self.catalog = Mock()
         self.catalog.for_owner = AsyncMock(return_value={})
         self.policy = SimpleNamespace(
-            authorize=AsyncMock(side_effect=PrivateRequestRefused()), mutation=Mock()
+            authorize=AsyncMock(side_effect=PrivateRequestRefused()),
+            mutation=Mock(),
+            same_origin=Mock(return_value=True),
         )
         self.stack = []
         for target in (
@@ -79,6 +82,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
             "laomedo.integrations.langflow.authentication.broker.get_rate_limiter",
             "laomedo.integrations.langflow.authentication.provider.ProviderComponentCatalog",
             "laomedo.integrations.langflow.authentication.provider.ProviderGraphExecutor",
+            "laomedo.integrations.langflow.authentication.provider.get_settings_service",
         ):
             current = patch(target)
             self.stack.append(current.start())
@@ -91,6 +95,9 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.observed = Mock()
         self.stack[0].return_value.configure.side_effect = self.configure_private
         self.stack[2].return_value = self.catalog
+        self.stack[4].return_value.settings.config_dir = str(
+            root / "profile-state" / "langflow"
+        )
         self.runtime = ProviderBrokerRuntime(
             profile,
             private,
@@ -98,7 +105,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
                 components=self.components,
                 frontend=self.frontend,
                 worker=GraphWorkerSettings(
-                    image_id="sha256:" + "a" * 64, lease_state=root
+                    image_id="sha256:" + "a" * 64, lease_state=root / "worker-lease"
                 ),
             ),
         )
@@ -140,12 +147,17 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.cleaned.set()
 
+    async def registry_still_active(self):
+        from laomedo.agents.mcp.registry import McpRegistry
+
+        self.assertIs(McpRegistry.current(), self.app.state.laomedo_mcp)
+
     async def test_readiness_and_shutdown_drain_only_this_app_execution(self):
         self.entered, self.cleaned = asyncio.Event(), asyncio.Event()
         task = asyncio.create_task(self.pending_execution())
         await self.entered.wait()
         self.runtime.canvas.jobs = {"fixture": SimpleNamespace(task=task)}
-        self.runtime.executor.close = AsyncMock()
+        self.runtime.executor.close = AsyncMock(side_effect=self.registry_still_active)
         self.runtime.executor.reconcile = AsyncMock()
         with (
             patch(
@@ -158,7 +170,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             self.assertFalse(self.runtime.ready)
-            async with self.runtime.lifespan(self.app):
+            async with self.app.router.lifespan_context(self.app):
                 self.assertTrue(self.runtime.ready)
             self.assertFalse(self.runtime.ready)
         self.assertTrue(task.cancelled())
@@ -168,7 +180,6 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
 
     def configure_profile(self, app):
         app.state.provider_connections = SimpleNamespace(controllers=Mock())
-        app.add_middleware(ProfileCookieBoundary, port=17885)
 
     def configure_private(self, app):
         app.add_middleware(NativeCookieConsumer, observed=self.observed)
@@ -200,7 +211,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
             components=self.components,
             frontend=self.frontend,
             worker=GraphWorkerSettings(
-                image_id="sha256:" + "a" * 64, lease_state=private.runtime_root.parent
+                image_id="sha256:" + "a" * 64, lease_state=self.root / "worker-lease"
             ),
         )
         for source in (
@@ -236,6 +247,23 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
                         self.runtime.create_app()
                 finally:
                     forbidden.unlink()
+
+    def test_native_config_and_worker_lease_state_cannot_be_static_assets(self):
+        with self.assertRaises(ValueError):
+            self.runtime.admit_public_roots(config_root=self.frontend / "native-config")
+        original = self.runtime.settings
+        try:
+            self.runtime.settings = original.model_copy(
+                update={
+                    "worker": original.worker.model_copy(
+                        update={"lease_state": self.frontend / "worker-state"}
+                    )
+                }
+            )
+            with self.assertRaises(ValueError):
+                self.runtime.admit_public_roots()
+        finally:
+            self.runtime.settings = original
 
     def test_source_export_refuses_environment_files_and_repository_metadata(self):
         source = self.root / "clean-export"
