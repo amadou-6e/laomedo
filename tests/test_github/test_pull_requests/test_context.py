@@ -4,6 +4,9 @@ import tempfile
 import unittest
 from laomedo.github.pull_requests.context import context_value
 from laomedo.github.pull_requests.context import task_text
+from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.pull_requests.models import PRContextOperation
+from pydantic import ValidationError
 from test_github.test_pull_requests.utils import create_case
 
 
@@ -67,3 +70,22 @@ class PRContextTests(unittest.TestCase):
         )
         self.assertEqual(value.operation.request_id, "once")
         self.assertEqual(self.case.provider.writes, [])
+
+    def test_credential_free_intent_does_not_relax_the_configured_host_boundary(self):
+        fields = {
+            "action": "modify",
+            "request_id": "once",
+            "changes": {"title": "Changed"},
+        }
+        intent = GitHubNodeOperation(**fields)
+        self.assertEqual(intent.model_dump(exclude_unset=True), fields)
+        with self.assertRaises(ValidationError):
+            PRContextOperation(**fields)
+        for field in ("grant_ref", "owner_id", "connection_id", "token"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    GitHubNodeOperation(**fields, **{field: "not-authority"})
+        normal = PRContextOperation(**fields, grant_ref="host-ref")
+        self.assertEqual(
+            normal.model_dump(exclude_unset=True), {**fields, "grant_ref": "host-ref"}
+        )

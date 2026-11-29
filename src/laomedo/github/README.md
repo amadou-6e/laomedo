@@ -68,3 +68,9 @@ real workflow verification and the requesting owner’s graph validation.
 `workflows.py` classifies already-inspected native Git path bytes. Transport and
 verified publication share this predicate; it performs no Git execution, API
 request or authorization.
+
+`models.py` owns the credential-free `GitHubNodeOperation` request shared by
+Issue/PR graph operations. The configured-host `PRContextOperation` specializes
+it with the existing mandatory `grant_ref`; this does not relax that boundary.
+The common request carries no permission. Existing gateways still validate
+patches and the host must independently supply exact run/target authorization.

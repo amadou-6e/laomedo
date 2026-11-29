@@ -143,3 +143,12 @@ the admitted selection, reuses `GitHubNodeAccess.read`, and rechecks worker
 authority before releasing a buffered result. Revocation during a read stops its
 next credential lookup or response release. This path cannot prepare approval
 plans or dispatch writes.
+
+`operations.py` owns `GitHubWriteAttempt`, the thread-safe lifecycle guard for a
+future mediated effect. `check_active` checks readiness; `before_dispatch`
+atomically refuses an inactive attempt or records that dispatch could begin.
+`deactivate` atomically blocks later dispatch guards and returns whether a write
+could already be in flight. This is conservative dispatch evidence, not proof
+that GitHub received a request. An already-entered transport cannot be retracted.
+The guard alone dispatches nothing and grants no access. Full write activation
+still requires the scoped gateway, inner-thread tracking and cleanup drainage.

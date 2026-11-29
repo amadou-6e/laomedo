@@ -3,6 +3,7 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from laomedo.github.issues.models import GitHubIssue
+from laomedo.github.models import GitHubNodeOperation
 
 
 class PullRequestHead(BaseModel):
@@ -116,26 +117,12 @@ class PRContextOutcome(BaseModel):
     )
 
 
-class PRContextOperation(BaseModel):
+class PRContextOperation(GitHubNodeOperation):
     """An explicit normal-input request; host grants remain mandatory."""
 
-    model_config = ConfigDict(
-        strict=True, frozen=True, extra="forbid", hide_input_in_errors=True
-    )
-    action: Literal["modify", "close"] = Field(
-        description="Requested narrow PR mutation."
-    )
-    request_id: str = Field(
-        min_length=1,
-        description="Stable idempotency identity supplied by the trusted caller.",
-    )
     grant_ref: str = Field(
         min_length=1,
         description="Opaque existing host grant reference, never a provider token.",
-    )
-    changes: dict[str, JsonValue] | None = Field(
-        default=None,
-        description="Existing supplied title/body/labels patch; gateway validates permitted fields.",
     )
 
 
