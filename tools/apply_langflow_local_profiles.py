@@ -168,7 +168,8 @@ def prepare_private_graph(checkout: Path):
         (
             'import * as fetchIntercept from "fetch-intercept";',
             'import * as fetchIntercept from "fetch-intercept";\n'
-            'import { isGraphAdmissionRead, privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";',
+            'import { isGraphAdmissionRead, privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";\n'
+            'import { githubRunHeaders, forgetGitHubRunPlan } from "@/modals/github/interface/runApproval";',
         ),
         (
             "      request: (url, config) => {",
@@ -179,11 +180,24 @@ def prepare_private_graph(checkout: Path):
             "        const proof = await privateGraphHeaders(requestUrl, config.method ?? request?.method ?? 'GET',\n"
             "          async path => (await api.get(path, { signal: config.signal ?? request?.signal })).data,\n"
             "          () => useAuthStore.getState().userData?.id);\n"
-            "        Object.assign(config.headers, proof);",
+            "        Object.assign(config.headers, proof);\n"
+            "        forgetGitHubRunPlan(config.headers);\n"
+            "        Object.assign(config.headers, await githubRunHeaders({\n"
+            "          url: requestUrl, method: config.method ?? request?.method ?? 'GET',\n"
+            "          readBody: () => config.body ?? request?.clone().text(), headers: proof,\n"
+            "          signal: config.signal ?? request?.signal, currentProfile: () => useAuthStore.getState().userData?.id,\n"
+            "        }));",
         ),
         (
             "          if (customShouldSkipAuthRefresh(error)) {",
             '          if (customShouldSkipAuthRefresh(error) || error?.config?.headers?.["x-laomedo-csrf"]) {',
+        ),
+        (
+            "        return [url, config];\n      },\n    });",
+            "        return [url, config];\n      },\n"
+            "      response: response => { forgetGitHubRunPlan(response?.request?.headers); return response; },\n"
+            "      responseError: error => { forgetGitHubRunPlan(error?.request?.headers); return Promise.reject(error); },\n"
+            "    });",
         ),
         (
             "        if (!isExternalURL(url)) {",
@@ -194,12 +208,34 @@ def prepare_private_graph(checkout: Path):
             "          if (!isGraphAdmissionRead(api.getUri(config), config.method ?? 'GET')) checkDuplicateRequestAndStoreRequest(config);",
         ),
         (
+            "        const controller = new AbortController();",
+            "        const controller = new AbortController();\n"
+            "        const dispatchSignal = config.signal ? AbortSignal.any([controller.signal, config.signal as AbortSignal]) : controller.signal;",
+        ),
+        (
+            "          signal: controller.signal,",
+            "          signal: dispatchSignal,",
+        ),
+        (
             "        const currentOrigin = window.location.origin;",
             "        const proof = await privateGraphHeaders(api.getUri(config), config.method ?? 'GET',\n"
-            "          async path => (await api.get(path, { signal: config.signal })).data,\n"
+            "          async path => (await api.get(path, { signal: dispatchSignal })).data,\n"
             "          () => useAuthStore.getState().userData?.id);\n"
             "        for (const [key, value] of Object.entries(proof)) config.headers.set(key, value);\n\n"
+            "        forgetGitHubRunPlan(config.headers);\n"
+            "        const plan = await githubRunHeaders({ url: api.getUri(config), method: config.method ?? 'GET',\n"
+            "          readBody: () => config.data, headers: proof, signal: dispatchSignal,\n"
+            "          currentProfile: () => useAuthStore.getState().userData?.id });\n"
+            "        for (const [key, value] of Object.entries(plan)) config.headers.set(key, value);\n\n"
             "        const currentOrigin = window.location.origin;",
+        ),
+        (
+            "        setHealthCheckTimeout(null);",
+            "        forgetGitHubRunPlan(response.config?.headers);\n        setHealthCheckTimeout(null);",
+        ),
+        (
+            "      async (error: AxiosError) => {",
+            "      async (error: AxiosError) => {\n        forgetGitHubRunPlan(error.config?.headers);\n        forgetGitHubRunPlan(error.response?.config?.headers);",
         ),
     ):
         if text.count(before) != 1:

@@ -1,5 +1,14 @@
 # GitHub inspection boundary
 
+`runApproval.ts` prepares the exact native workflow request before dispatch and
+validates the returned credential-free plan. Read-only runs bypass the dialog;
+write bounds use `GitHubRunApprovalDialog.tsx` and its existing native modal/button
+primitives. Cancel, abort, profile invalidation and changed identity refuse Run.
+The reference stays in request-local memory and the exact Run header, never a URL,
+graph, browser storage or error diagnostics. Native Axios removes that header from
+settled response/error configurations. A new write dialog replaces the prior
+unconfirmed dialog, matching the broker's same-lease plan supersession.
+
 `privateNodeRequest` in `api.ts` sends typed selected-account Issue/PR reads to
 the shared private-node route. Wire selectors live in `../models.ts`; renderers
 do not own credential/session request handling. It obtains the current private

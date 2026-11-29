@@ -17,6 +17,7 @@ export function isGraphMutation(url: string, method: string): boolean {
         parsed.pathname.startsWith("/api/v1/flows/"))) ||
     (verb === "POST" &&
       (parsed.pathname === "/api/v2/workflows" ||
+        parsed.pathname === "/api/v2/workflows/prepare" ||
         parsed.pathname === "/api/v2/workflows/stop"))
   );
 }

@@ -8,6 +8,7 @@ describe("graph mutation admission", () => {
     ["/api/v1/flows/", "POST"],
     ["/api/v1/flows/123?version=2", "PATCH"],
     ["/api/v2/workflows", "POST"],
+    ["/api/v2/workflows/prepare", "POST"],
     ["/api/v2/workflows/stop", "POST"],
   ])("admits %s %s only with a fresh live proof", async (url, method) => {
     const read = jest.fn()
