@@ -24,6 +24,7 @@ class ProviderGitHubRun:
         self.capability = None
         self.reference = None
         self.closed = False
+        self.pending = set()
         self.scope = GitHubConnectionScope(
             owner_id=admission.scope.owner_id,
             lease_binding=admission.scope.lease_binding,
@@ -104,10 +105,30 @@ class ProviderGitHubRun:
             job_id=self.prepared.job.job_id, vertex_id=call.vertex_id, **call.body
         )
         result = await GitHubWorkerAccess(self.authority, self.reader).inspect(
-            self.capability, request
+            self.capability, request, run_in_thread=self.run_in_thread
         )
         await self.check()
         return result
+
+    async def run_in_thread(self, operation, *args):
+        """Retain the inner gateway thread independently of cancelled callers."""
+        await self.check()
+        pending = asyncio.create_task(asyncio.to_thread(operation, *args))
+        self.pending.add(pending)
+        try:
+            return await asyncio.shield(pending)
+        finally:
+            if pending.done():
+                self.pending.discard(pending)
+
+    async def drain(self):
+        """Release a revoked run only after every retained gateway thread settles."""
+        if not self.closed:
+            raise GitHubNodeAuthorizationError()
+        pending = tuple(self.pending)
+        if pending:
+            await asyncio.shield(asyncio.gather(*pending, return_exceptions=True))
+            self.pending.difference_update(pending)
 
     def inspect_dispatch(self, call):
         """Bound a dispatcher-thread call to this run's owning event loop."""

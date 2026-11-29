@@ -18,6 +18,16 @@ canonical selections against the exact worker graph and issues a host-only
 capability with the real job deadline. `inspect` admits only the pipe's bound
 vertex and read filters; `inspect_dispatch` bridges its worker thread to the
 owning loop with a finite deadline. `close` revokes authority before cleanup.
+
+`ProviderGitHubRun.run_in_thread` retains the actual gateway task, independently
+of its awaiting dispatcher thread or coroutine. Cancellation shields that task;
+`drain` releases the retained task only after its underlying thread finishes.
+The container revokes the private run before draining outer dispatcher requests.
+`ProviderGraphExecutor.github_resources` retains active or unresolved private
+runs. `_close_github` revokes and drains them even during repeated cancellation;
+failed teardown remains a receipt for `reconcile`. Job cleanup is confirmed only
+after provider workers, MCP resources and these GitHub tasks have all settled.
+Reconciliation never reopens authority or repeats a provider request.
 The worker receives vertex routes only, never a saved account ID or capability.
 This intermediate path can bind an explicitly prepared write plan but still
 does not issue mediation grants or dispatch writes. The combined approval UI and

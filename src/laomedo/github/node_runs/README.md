@@ -148,6 +148,13 @@ authority before releasing a buffered result. Revocation during a read stops its
 next credential lookup or response release. This path cannot prepare approval
 plans or dispatch writes.
 
+Isolated provider runs can supply a host-owned `run_in_thread` method to
+`GitHubWorkerAccess.inspect` and `GitHubNodeAccess.read`. That owner retains the
+actual gateway thread through caller cancellation and drains it before confirming
+job cleanup. Browser reads keep their existing bounded thread path. This method
+is an in-process lifecycle capability, never a field accepted from a worker or
+browser request; it does not change credentials or gateway authority.
+
 `operations.py` owns `GitHubWriteAttempt`, the thread-safe lifecycle guard for a
 future mediated effect. `check_active` checks readiness; `before_dispatch`
 atomically refuses an inactive attempt or records that dispatch could begin.

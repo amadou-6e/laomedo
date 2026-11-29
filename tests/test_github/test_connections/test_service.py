@@ -822,6 +822,7 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         access = GitHubNodeAccess(
             self.service, mediation, transport=self.node_transport
         )
+        runner = AsyncMock(wraps=asyncio.to_thread)
         for kind, resource in (("issue", "issues"), ("pr", "prs")):
             discovery = await access.read(
                 self.scope,
@@ -842,10 +843,12 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
                 labels=["backend"],
                 state="open",
                 number=12,
+                run_in_thread=runner,
             )
             self.assertEqual(result.payload[kind]["body"], "Private body")
             self.assertEqual(result.payload["operation"]["status"], "not_requested")
             self.assertNotIn("github_pat", result.model_dump_json())
+        self.assertEqual(runner.await_count, 2)
         self.assertTrue(self.node_requests)
         with self.assertRaises(GitHubNodeAuthorizationError):
             access.refuse_grant("any-reference")

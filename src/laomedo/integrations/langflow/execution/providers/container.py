@@ -101,6 +101,8 @@ class DockerProviderGraphWorker(DockerGraphWorker):
     def _revoke_job(self, job_id):
         if job_id != self.job_id:
             raise GraphWorkerError()
+        if self.dispatcher.private_github is not None:
+            self.dispatcher.private_github.close()
         if self._shutdown is None:
             self._shutdown = self.dispatcher.controllers.graph_runs.finish(
                 self.dispatcher.capability

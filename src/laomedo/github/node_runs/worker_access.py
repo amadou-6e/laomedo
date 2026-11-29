@@ -55,7 +55,7 @@ class GitHubWorkerAccess:
         self.authority = authority
         self.reader = reader
 
-    async def inspect(self, capability, request):
+    async def inspect(self, capability, request, *, run_in_thread=None):
         """Read an admitted vertex and fence revocation before returning its payload.
 
         The request cannot supply owner, account, repository or a grant. Runtime
@@ -81,6 +81,7 @@ class GitHubWorkerAccess:
             labels=request.labels,
             state=request.state,
             number=number,
+            **({"run_in_thread": run_in_thread} if run_in_thread is not None else {}),
         )
         await session.revalidate()
         return result.payload

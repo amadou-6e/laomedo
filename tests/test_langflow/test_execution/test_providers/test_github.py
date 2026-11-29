@@ -4,6 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from time import monotonic
 import unittest
+import threading
+from unittest.mock import Mock
 from uuid import uuid4
 
 from laomedo.github.node_runs.authority import GitHubRunAuthority
@@ -101,6 +103,37 @@ class ProviderGitHubRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.authority.run_for_job(self.prepared.job.job_id))
         self.assertEqual(len(self.reader.calls), 1)
 
+    async def test_cancelled_caller_keeps_inner_thread_until_revoked_drain_finishes(
+        self,
+    ):
+        await self.bridge.open()
+        gateway = _GatewayBarrier()
+        self.addCleanup(gateway.release.set)
+        caller = asyncio.create_task(self.bridge.run_in_thread(gateway))
+        self.assertTrue(await asyncio.to_thread(gateway.entered.wait, 5))
+        caller.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await caller
+        self.assertEqual(len(self.bridge.pending), 1)
+        self.bridge.close()
+        self.assertIsNone(self.authority.run_for_job(self.prepared.job.job_id))
+        drain = asyncio.create_task(self.bridge.drain())
+        await asyncio.sleep(0)
+        self.assertFalse(drain.done())
+        drain.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await drain
+        self.assertEqual(len(self.bridge.pending), 1)
+        self.assertFalse(gateway.finished.is_set())
+        gateway.release.set()
+        await self.bridge.drain()
+        self.assertTrue(gateway.finished.is_set())
+        self.assertEqual(self.bridge.pending, set())
+        refused = Mock()
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.bridge.run_in_thread(refused)
+        refused.assert_not_called()
+
     async def test_write_capable_selection_requires_a_prepared_approval(self):
         self.prepared.github_nodes = (
             self.selection.model_copy(update={"operations": ("modify",)}),
@@ -177,3 +210,17 @@ class ProviderGitHubRunTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GitHubNodeAuthorizationError):
             await self.bridge.open()
         self.assertEqual(self.authority.runs, {})
+
+
+class _GatewayBarrier:
+    def __init__(self):
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.finished = threading.Event()
+
+    def __call__(self):
+        self.entered.set()
+        if not self.release.wait(5):
+            raise TimeoutError("gateway_barrier_timeout")
+        self.finished.set()
+        return {"synthetic": "private gateway result"}

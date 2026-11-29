@@ -106,6 +106,7 @@ class GitHubNodeAccess:
         labels,
         state,
         number=None,
+        run_in_thread=None,
     ):
         """Read one explicitly consented repository with the existing gateway rules."""
         if (
@@ -138,7 +139,8 @@ class GitHubNodeAccess:
         session = GitHubNodeReadSession(
             self.connections, scope, authorization, loop=asyncio.get_running_loop()
         )
-        payload = await asyncio.to_thread(
+        runner = run_in_thread if run_in_thread is not None else asyncio.to_thread
+        payload = await runner(
             self._read, session, kind, action, repository_url, labels, state, number
         )
         if not await self.connections.confirm_read(

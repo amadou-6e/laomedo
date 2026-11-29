@@ -392,6 +392,122 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.worker.run.assert_awaited_once()
 
+    async def test_github_cleanup_failure_retains_receipt_until_reconciled(self):
+        _, authority = self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        with patch(
+            "laomedo.integrations.langflow.execution.providers.executor.ProviderGitHubRun.drain",
+            new_callable=AsyncMock,
+            side_effect=OSError("fixture gateway drain failed"),
+        ):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+                github_approval=approval.reference,
+            )
+        receipt = self.executor.github_resources[self.job_id]
+        self.assertTrue(receipt.closed)
+        self.assertIsNone(authority.run_for_job(self.job_id))
+        self.assertFalse(
+            self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
+        )
+        await self.executor.reconcile()
+        self.assertEqual(self.executor.github_resources, {})
+        self.assertEqual(
+            self.jobs.update_job_metadata.call_args.args[1],
+            {"native_cleanup_confirmed": True},
+        )
+        self.worker.run.assert_awaited_once()
+
+    async def test_repeated_cleanup_cancellation_does_not_abandon_github_receipt(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def drain():
+            entered.set()
+            await release.wait()
+
+        receipt = SimpleNamespace(close=Mock(), drain=drain)
+        self.executor.github_resources[self.job_id] = receipt
+        cleanup = asyncio.create_task(self.executor._close_github(self.job_id))
+        await entered.wait()
+        cleanup.cancel()
+        await asyncio.sleep(0)
+        cleanup.cancel()
+        await asyncio.sleep(0)
+        self.assertFalse(cleanup.done())
+        self.assertIs(self.executor.github_resources[self.job_id], receipt)
+        release.set()
+        await cleanup
+        self.assertEqual(self.executor.github_resources, {})
+        receipt.close.assert_called_once()
+
+    async def test_failed_cleanup_evidence_retains_closed_github_receipt(self):
+        _, authority = self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        self.jobs.update_job_metadata.side_effect = OSError(
+            "fixture metadata unavailable"
+        )
+        with self.assertRaises(OSError):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+                github_approval=approval.reference,
+            )
+        self.assertTrue(self.executor.github_resources[self.job_id].closed)
+        self.assertIsNone(authority.run_for_job(self.job_id))
+        self.assertNotIn(self.job_id, self.executor.workers)
+        self.jobs.update_job_metadata.side_effect = None
+        await self.executor.reconcile()
+        self.assertEqual(self.executor.github_resources, {})
+        self.assertEqual(
+            self.jobs.update_job_metadata.call_args.args[1],
+            {"native_cleanup_confirmed": True},
+        )
+        self.worker.run.assert_awaited_once()
+
+    async def test_reconcile_waits_for_active_job_cleanup_evidence(self):
+        self.private_selection()
+        approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def metadata(*args):
+            entered.set()
+            await release.wait()
+
+        self.jobs.update_job_metadata.side_effect = metadata
+        with patch(
+            "laomedo.integrations.langflow.execution.providers.executor.ProviderGitHubRun.drain",
+            new_callable=AsyncMock,
+            side_effect=OSError("fixture drain unavailable"),
+        ) as drain:
+            execution = asyncio.create_task(
+                self.executor.execute(
+                    self.snapshot,
+                    self.request,
+                    self.actor,
+                    str(self.job_id),
+                    scope=self.scope,
+                    github_approval=approval.reference,
+                )
+            )
+            try:
+                await entered.wait()
+                await self.executor.reconcile()
+                self.assertIn(self.job_id, self.executor.workers)
+                drain.assert_awaited_once()
+            finally:
+                release.set()
+            await execution
+        self.jobs.update_job_metadata.side_effect = None
+        await self.executor.reconcile()
+        self.assertEqual(self.executor.github_resources, {})
+
     async def test_cancelled_discovery_is_drained_before_authority_cleanup(self):
         entered, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
