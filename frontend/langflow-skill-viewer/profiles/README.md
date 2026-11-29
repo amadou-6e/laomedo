@@ -1,5 +1,12 @@
 # Local profile entry
 
+`privateGraph.ts` obtains a fresh private-session CSRF proof for same-origin
+Flow POST/PATCH and workflow POST requests. The pinned Axios and fetch adapters
+call it before dispatch; GETs, other services and ordinary backends retain their
+existing behavior. A profile change, missing lease or uncertain capability
+refuses dispatch without replaying a mutation. Proofs remain request-local;
+neither native cookies nor provider credentials are read by this helper.
+
 `ProfileEntryGate` selects the profile UI only when the backend explicitly enables
 it. The existing login/signup remain available unchanged in ordinary previews.
 `ProfileEntry` owns picker, creation, PIN entry and uncertain-result states from

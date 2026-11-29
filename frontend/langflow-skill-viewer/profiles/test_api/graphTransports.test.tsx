@@ -1,0 +1,88 @@
+import "whatwg-fetch";
+import { cleanup, render } from "@testing-library/react";
+import { AxiosError } from "axios";
+import * as fetchIntercept from "fetch-intercept";
+import { ApiInterceptor, api } from "@/controllers/API/api";
+import { withTransientErrorRetry } from "@/controllers/API/services/request-processor";
+import useAuthStore from "@/stores/authStore";
+
+jest.mock("fetch-intercept", () => ({ register: jest.fn(() => () => {}) }));
+jest.mock("@/controllers/API/queries/auth", () => ({
+  useLogout: () => ({ mutate: jest.fn() }),
+  useRefreshAccessToken: () => ({ mutateAsync: jest.fn() }),
+}));
+
+/** Real patched native interceptors and retry owner; no browser/network acceptance. */
+describe("native graph transports", () => {
+  const originalAdapter = api.defaults.adapter;
+  const proof = "b".repeat(64);
+  let mutations: number;
+  let admissionReady: boolean;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    mutations = 0;
+    admissionReady = true;
+    useAuthStore.setState({ userData: { id: "profile-a" } as any, autoLogin: false });
+    api.defaults.adapter = async config => {
+      let data;
+      if (config.url?.endsWith("github-connections-capability")) data = { enabled: true };
+      else if (config.url?.endsWith("private-session")) data = { ready: admissionReady, csrf_token: proof };
+      else {
+        mutations++;
+        expect(config.headers.get("x-laomedo-csrf")).toBe(proof);
+        data = {};
+      }
+      return { data, status: 200, statusText: "OK", headers: {}, config };
+    };
+    render(<ApiInterceptor />);
+  });
+
+  afterEach(() => {
+    cleanup();
+    api.defaults.adapter = originalAdapter;
+  });
+
+  it("adds admission before native Flow saves and refuses dispatch without it", async () => {
+    await api.patch("/api/v1/flows/flow-a", { name: "Updated" });
+    expect(mutations).toBe(1);
+    admissionReady = false;
+    await expect(api.post("/api/v1/flows/", {})).rejects.toMatchObject({ code: "private_session_required" });
+    expect(mutations).toBe(1);
+  });
+
+  it("adds a fresh proof to the installed fetch workflow interceptor with mutable headers", async () => {
+    const request = (fetchIntercept.register as jest.Mock).mock.calls[0][0].request;
+    const [, config] = await request("/api/v2/workflows", {
+      method: "POST", headers: new Headers({ "Content-Type": "application/json" }),
+    });
+    expect(config.headers).toEqual(expect.objectContaining({
+      "content-type": "application/json", "x-laomedo-csrf": proof,
+    }));
+    expect(config.headers).not.toBeInstanceOf(Headers);
+    expect(mutations).toBe(0);
+    admissionReady = false;
+    await expect(request("/api/v2/workflows", { method: "POST" }))
+      .rejects.toMatchObject({ code: "private_session_required" });
+  });
+
+  it("never replays a private Flow mutation on 401, 500 or an unknown network result", async () => {
+    const metadataAdapter = api.defaults.adapter as Function;
+    for (const status of [401, 500, undefined]) {
+      localStorage.clear();
+      let calls = 0;
+      api.defaults.adapter = async config => {
+        if (config.url?.includes("/laomedo/")) return metadataAdapter(config);
+        calls++;
+        const response = status === undefined ? undefined : {
+          status, data: {}, headers: {}, config, statusText: "Refused",
+        };
+        throw new AxiosError("Mutation failed", "ERR_NETWORK", config, {}, response);
+      };
+      await expect(withTransientErrorRetry(() => api.patch("/api/v1/flows/flow-a", {}))())
+        .rejects.toBeInstanceOf(AxiosError);
+      expect(calls).toBe(1);
+    }
+  });
+});

@@ -142,6 +142,7 @@ def apply_profiles(checkout: Path, source: Path):
     text, settings, settings_text, connection_target = prepare_connections(
         checkout, source, text
     )
+    graph_files = prepare_private_graph(checkout)
     shutil.copytree(source / "profiles", target)
     shutil.copytree(source / "githubConnections", connection_target)
     for path, contents in (
@@ -154,8 +155,64 @@ def apply_profiles(checkout: Path, source: Path):
         (general, general_text),
         (empty_page, empty_text),
         (settings, settings_text),
+        *graph_files,
     ):
         path.write_text(contents, encoding="utf-8")
+
+
+def prepare_private_graph(checkout: Path):
+    """Bind both native transports to fresh private admission before effects."""
+    api = checkout / "src/frontend/src/controllers/API/api.tsx"
+    text = api.read_text(encoding="utf-8")
+    for before, after in (
+        (
+            'import * as fetchIntercept from "fetch-intercept";',
+            'import * as fetchIntercept from "fetch-intercept";\n'
+            'import { privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";',
+        ),
+        (
+            "      request: (url, config) => {",
+            "      request: async (url, config) => {\n"
+            '        const request = typeof Request !== "undefined" && url instanceof Request ? url : undefined;\n'
+            "        const requestUrl = request?.url ?? String(url);\n"
+            "        config = { ...config, headers: Object.fromEntries(new Headers(config?.headers ?? request?.headers).entries()) };\n"
+            "        const proof = await privateGraphHeaders(requestUrl, config.method ?? request?.method ?? 'GET',\n"
+            "          async path => (await api.get(path, { signal: config.signal ?? request?.signal })).data,\n"
+            "          () => useAuthStore.getState().userData?.id);\n"
+            "        Object.assign(config.headers, proof);",
+        ),
+        (
+            "          if (customShouldSkipAuthRefresh(error)) {",
+            '          if (customShouldSkipAuthRefresh(error) || error?.config?.headers?.["x-laomedo-csrf"]) {',
+        ),
+        (
+            "        if (!isExternalURL(url)) {",
+            "        if (!isExternalURL(requestUrl) && new URL(requestUrl, window.location.origin).origin === window.location.origin) {",
+        ),
+        (
+            "        const currentOrigin = window.location.origin;",
+            "        const proof = await privateGraphHeaders(api.getUri(config), config.method ?? 'GET',\n"
+            "          async path => (await api.get(path, { signal: config.signal })).data,\n"
+            "          () => useAuthStore.getState().userData?.id);\n"
+            "        for (const [key, value] of Object.entries(proof)) config.headers.set(key, value);\n\n"
+            "        const currentOrigin = window.location.origin;",
+        ),
+    ):
+        if text.count(before) != 1:
+            raise SystemExit("profile_private_graph_anchor_missing")
+        text = text.replace(before, after)
+    processor = (
+        checkout / "src/frontend/src/controllers/API/services/request-processor.ts"
+    )
+    processor_text = processor.read_text(encoding="utf-8")
+    before = "  if (!axios.isAxiosError(error) || axios.isCancel(error)) return false;"
+    if processor_text.count(before) != 1:
+        raise SystemExit("profile_private_graph_retry_anchor_missing")
+    processor_text = processor_text.replace(
+        before,
+        before + '\n  if (error.config?.headers?.["x-laomedo-csrf"]) return false;',
+    )
+    return ((api, text), (processor, processor_text))
 
 
 def prepare_connections(checkout: Path, source: Path, text: str):
