@@ -6,3 +6,6 @@ GITHUB_NODE_APPROVAL_SECONDS = 300
 # A new plan replaces only that owner's pending write plan on the same lease.
 # Trusted immediate read admission does not consume this browser allowance.
 GITHUB_NODE_PENDING_PER_OWNER_LIMIT = 32
+
+# One current-proof lookup for an already admitted write, bounded by its job too.
+GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS = 15

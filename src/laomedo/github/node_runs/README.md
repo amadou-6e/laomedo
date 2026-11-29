@@ -185,3 +185,19 @@ action, so a state patch cannot bypass a run that approved only modifications.
 and vertex using a fixed canonical hash. Reusing an intent with a changed patch
 retains that identity so the existing gateway can reject a conflicting payload;
 it cannot evade conflict detection by manufacturing a second effect ID.
+
+`GitHubNodeGrant` groups the host-only mediation binding, original admission and
+opaque reference/token/lease. Its fields are excluded from serialization and
+representations. `resolve` admits only that reference and explicitly projects the
+existing gateway's token/run binding. No worker request can supply this model.
+
+`GitHubWriteSession` in `operations.py` delivers one already-approved intent with
+an already-issued exact grant through the existing Issue/PR gateway. `prepare`
+binds the original node admission and actual job deadline. `current_read_session`
+resolves a fresh worker proof; `token` checks the original grant identity before
+using the canonical credential reader with that current proof. Proven renewal
+therefore does not pass an old generation into a current-proof token lookup.
+`execute` runs on a retained host thread, stamps the host reference/effect identity
+and uses the existing journal and final transport guard. It issues no grant and
+adds no worker route. App permission checks, lease issuance/renewal, masked outcome
+delivery and normal launch activation remain unfinished integration work.

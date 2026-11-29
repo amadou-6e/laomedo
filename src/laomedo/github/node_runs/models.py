@@ -2,6 +2,7 @@
 
 from typing import Literal
 from hashlib import sha256
+from hmac import compare_digest
 import json
 import re
 from uuid import UUID
@@ -14,7 +15,8 @@ from laomedo.github.connections.models import (
     GitHubReadAuthorization,
     GitHubRepositoryIdentity,
 )
-from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.models import GitHubNodeOperation, GitHubGrantBinding
+from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 
 
 class GitHubNodeReadRequest(BaseModel):
@@ -201,6 +203,64 @@ class GitHubNodeAdmission(BaseModel):
     principal: GitHubPrincipal = Field(
         description="Online-verified account identity shown in this run's approval.",
     )
+
+
+class GitHubNodeGrant(BaseModel):
+    """An exact host-issued grant; no field is a worker or browser projection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    binding: GitHubGrantBinding = Field(
+        exclude=True,
+        repr=False,
+        description="Actual mediation grant and native job identities authenticated on host.",
+    )
+    admission: GitHubNodeAdmission = Field(
+        exclude=True,
+        repr=False,
+        description="Original exact target, operation bounds, generation and principal.",
+    )
+    reference: SecretStr = Field(
+        exclude=True,
+        repr=False,
+        description="Host-only gateway reference, never a worker-supplied permission.",
+    )
+    token: SecretStr = Field(
+        exclude=True,
+        repr=False,
+        description="Actual mediation token kept in the credential-owning process.",
+    )
+    lease_token: SecretStr = Field(
+        exclude=True,
+        repr=False,
+        description="Unique per-vertex renewal binding; never shared across grant rows.",
+    )
+
+    @model_validator(mode="after")
+    def exact_write(self):
+        """Refuse a read-only or untargeted admission as a host write grant."""
+        if (
+            self.admission.selection.number is None
+            or not self.admission.selection.operations
+            or not self.binding.grant_id
+            or not all(
+                value.get_secret_value()
+                for value in (self.reference, self.token, self.lease_token)
+            )
+        ):
+            raise ValueError("github_node_grant_invalid")
+        return self
+
+    def resolve(self, reference):
+        """Project authority only to the canonical host gateway's exact reference."""
+        if not isinstance(reference, str) or not compare_digest(
+            reference.encode("utf-8"), self.reference.get_secret_value().encode("utf-8")
+        ):
+            raise GitHubNodeOperationNotApproved()
+        return {
+            "token": self.token.get_secret_value(),
+            "run_id": self.binding.run_id,
+            "repository": self.admission.selection.repository.full_name,
+        }
 
 
 class GitHubRunApproval(BaseModel):
