@@ -7,11 +7,23 @@ own browser authentication. Session leases here are opaque revocation identifier
 Verified browser token renewal may carry an opaque lease forward until the renewed token expires. renew_lease preserves its original revocation identity; resolve_lease prunes expired aliases. Only the browser integration verifies cookies and supplies renewal evidence. No credentials are stored in this map.
 No framework, browser-cookie, Docker SDK or ACP dependency loads on package import.
 
+`ProviderControllers.prepare_graph` discovers each approved account's native model
+catalog once before any graph Agent starts. It checks the pinned model and effort,
+never substitutes a selection, holds only the account's discovery reservation
+during native work, and rechecks the graph lease/generation afterward. Discovery
+submits zero model turns. A cold or invalid later review node therefore refuses
+before an earlier editing node can spend a turn.
+Discovery refuses a busy graph slot for the same account generation; finish its
+active graph or discovery before starting another. Temporary native catalog
+containers retain their existing bounded cleanup owners; cached host runner
+slots remain owned by the connection lifecycle.
+
 ```text
 connections/
   base.py          BaseProviderConnection: provider lifecycle adapter contract
   service.py       ProviderConnections: index, fencing, orchestration, preferences
   controllers.py   ProviderControllers: exact connection/generation runtime slots
+  graph_runs.py    ProviderGraphRuns: host-owned graph/job and source-run admission
   credentials.py   SavedConnectionCredential, SavedClaudeConnection: admission facades
   models.py        Shared persisted metadata and safe request/response contracts
   errors.py        ProviderConnectionError: stable ValueError boundary
@@ -40,6 +52,22 @@ preserve independent per-harness selections.
 
 ProviderControllers admits requests only on the original credential generation,
 inventories owned runs and reserves durable resumes before native startup.
+Its internal `workspace_changes(profile_id, run_id)` resolves exactly one graph
+run owned by the profile, checks the current connection generation, and returns
+its private snapshot-bound changes only while the connection remains admitted.
+This host-only observation does not authorize a graph or reviewer dispatch.
+The internal verified-review grant holds only owner/session, exact source and
+reviewer generations, run identity, snapshot and patch digests, request identity
+and instruction digest. Admission is single-use and must hold the lifecycle lock
+until the runner reserves the request; it rederives changes and constructs the
+review task from host bytes. No patch or credential is stored in the grant.
+`stage_review_request()` computes the host-side cancellation identity and returns
+only the opaque grant and digest. This reduces exposure in the adapter but does
+not isolate it from other code in the current shared Python process.
+`SavedRunnerRequestHandler._start_async()` consumes that grant for a saved
+runner, reserves the host-built task in the same thread, and records its source
+provenance. A grant cannot be replayed. This dispatch is not yet exposed to graph
+nodes; lock duration includes snapshot derivation and run preparation.
 Saved admission facades borrow or check only that exact connection; no active-account
 fallback or host-login copying exists. Runtime HTTP gateways remain host-owned.
 
@@ -228,3 +256,52 @@ thread identity checks still refuse incompatible resume; no history is replayed.
 Claude's approval revision covers executable native contracts, their provenance,
 the observed skill set and the pinned image. Unsupported display-only commands
 may appear on resume without invalidating an unchanged executable contract.
+
+## Isolated graph authority
+
+`ProviderGraphRuns` owns ephemeral graph-run admission in the host. Its
+`GraphRunPlan` binds the authenticated profile and browser lease to an exact graph
+digest, flow, admitted vertices and execution deadline. `GraphRunNode` binds each
+vertex to one provider/connection generation and the approved upstream review
+source. These are host-internal records, not browser or worker request schemas.
+
+`admit` verifies the current lease and account generations and issues a separate
+worker capability; only its hash remains in host memory. `resolve` checks that
+capability, the exact graph digest, deadline and current account generation.
+`begin_node` reserves a vertex and a host-generated native request UUID once before
+dispatch; uncertain starts remain reserved rather than being replayed. `bind_run`
+reads the actual native record through the controller's exact-slot callback and
+requires that request UUID before retaining an acknowledgement. It cannot bind an
+old run or replace a receipt. `review`
+resolves only the acknowledged run belonging
+to the review vertex's approved upstream node in this same graph invocation.
+The worker cannot select a source run or another profile. `finish` revokes the
+capability; expiration and revoked sessions refuse subsequent operations.
+`ProviderControllers.stage_review_request` derives the profile, lease, source run
+and target account from this admission. Grant consumption checks the live graph
+again, so finishing a graph also fences a previously staged review grant.
+`StagedGraphReview` keeps the rewritten native request and opaque grant host-only;
+the worker receives only the expected semantic hash. `GraphReviewDispatch`
+couples the fenced native body, provenance and graph binding. The handler binds
+the actual target acknowledgement before releasing its native start gate. The
+grant issuer is private and requires graph admission; there is no unscoped
+profile/source staging route.
+
+`GraphNodePolicy.native_request` admits only the approved model/effort, bounded
+task text and timeout, with no skills, MCP tools, workspace override or GitHub
+authority. A graph input may supply untrusted task text only when the host plan
+declares that input. `start_graph_node` uses the same host request-ID and native
+dispatch-guard pattern for editing vertices. `graph_native` resolves the exact
+account epoch, without falling back after reconnect.
+
+`finish_graph` revokes the job before looking up its host-generated request IDs
+and requesting cancellation. It cannot cancel other graphs' runs on the same
+account. `GraphRunShutdown` retains those exact request receipts even after the
+job deadline; `GraphNodeStop` reports cancellation observations without treating
+a running/unknown native task as stopped. The worker supervisor must retain that
+uncertainty and normal native history until settlement, rather than replay it.
+
+This is authority groundwork for the isolated worker, not an OS boundary. It is
+not exposed to the current in-process Langflow runtime. The verified-review
+handoff remains disabled until all execution and component-inspection paths use
+an isolated runtime without host credentials, private run state or Docker access.

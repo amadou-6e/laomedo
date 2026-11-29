@@ -27,6 +27,7 @@ from laomedo.agents.interface.models import SUPPORTED_PROVIDERS
 from laomedo.agents.agents.base.models import ReadinessObservation
 from laomedo.agents.agents.base.models import RuntimeBinding
 from laomedo.agents.agents.base.models import PreparedRunRecord
+from laomedo.agents.agents.base.models import VerifiedReviewProvenance
 from laomedo.agents.agents.base.models import PreparedWorkspaceState
 from laomedo.agents.agents.base.models import AgentSkillBinding
 from laomedo.agents.agents.base.models import SkillGitExclusion
@@ -37,6 +38,7 @@ from laomedo.agents.artifacts.models import ArtifactReference
 from laomedo.agents.orchestration.models import HandoffProvenance
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.mcp.client import McpAccess
+from laomedo.agents.mcp.settings import McpSettings
 from laomedo.agents.mcp.models import McpManifest
 from laomedo.agents.mcp.errors import McpError
 from laomedo.agents.workspaces.utils import _copy_tree
@@ -47,9 +49,12 @@ from laomedo.agents.agents.base.utils import _json
 from laomedo.agents.agents.base.utils import _private
 from laomedo.agents.agents.base.utils import _read
 from laomedo.agents.agents.base.utils import failure_observation
+from laomedo.agents.agents.base.utils import request_reservation
 from laomedo.agents.workspaces.errors import GitWorkspaceError
 from laomedo.agents.workspaces.workspace import AgentWorkspace
 from laomedo.agents.workspaces.models import WorkspacePaths
+from laomedo.agents.workspaces.models import WorkspaceChanges
+from laomedo.agents.workspaces.changes import verified_changes
 from laomedo.host.mediation.errors import MediationError
 from laomedo.skills.registry.store import SkillStore
 from laomedo.agents.workspaces.skills.errors import WorkspaceSkillError
@@ -67,6 +72,11 @@ class BaseAgent(ABC):
     """Template-method lifecycle; concrete providers own protocol and runtime policy."""
 
     _supports_run_timeout = False
+    # Providers enabling this must run verified reviews without tools, plugins,
+    # external MCP servers or GitHub capabilities.
+    _supports_verified_review = False
+    # Fixed provider sandbox policy, never supplied by a graph or request.
+    workspace_guard_directories: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -80,9 +90,11 @@ class BaseAgent(ABC):
         git_workspace: bool = False,
         publication_controller=None,
         artifact_sources=None,
+        mcp_settings: McpSettings | None = None,
     ):
         """Bind admitted configuration and owned state; provider startup errors propagate before use."""
         self.state = _private(state)
+        self.mcp_settings = mcp_settings
         self.store = SkillStore(skill_store)
         self.source = source_workspace.expanduser().resolve()
         self.git_workspace = git_workspace
@@ -378,6 +390,47 @@ class BaseAgent(ABC):
         """Read an admitted retained run record without dispatching or repeating native work."""
         return _read(self._run_dir(run_id) / "record.json")
 
+    def workspace_changes(self, run_id: str) -> WorkspaceChanges:
+        """Derive private snapshot-bound changes without admitting a new run."""
+        record = self.status(run_id)
+        if (
+            record.get("run_id") != run_id
+            or record.get("status") != "completed"
+            or record.get("snapshot_ready") is not True
+            or not isinstance(record.get("source_hash"), str)
+            or not isinstance(record.get("post_run_hash"), str)
+        ):
+            raise RunnerError("workspace_changes_run_incomplete")
+        root = self._run_dir(run_id)
+        patch = verified_changes(
+            root / "canonical",
+            root / "post-run",
+            source_hash=record["source_hash"],
+            post_run_hash=record["post_run_hash"],
+            imported_artifacts=record.get("imported_artifacts"),
+        )
+        if not patch:
+            raise RunnerError("workspace_changes_empty")
+        observed = self.status(run_id)
+        if any(
+            observed.get(key) != record.get(key)
+            for key in (
+                "status",
+                "snapshot_ready",
+                "source_hash",
+                "post_run_hash",
+                "imported_artifacts",
+            )
+        ):
+            raise RunnerError("workspace_snapshot_mismatch")
+        return WorkspaceChanges(
+            run_id=run_id,
+            source_hash=record["source_hash"],
+            post_run_hash=record["post_run_hash"],
+            patch_hash="sha256:" + hashlib.sha256(patch.encode("utf-8")).hexdigest(),
+            patch=patch,
+        )
+
     def lookup_request(self, request_id: str) -> dict:
         """Find one durable async run without starting or changing it."""
         try:
@@ -462,10 +515,17 @@ class BaseAgent(ABC):
             self.release_mcp(record["run_id"])
 
     def start_async(
-        self, request: dict, *, response_gate: threading.Event | None = None
+        self,
+        request: dict,
+        *,
+        response_gate: threading.Event | None = None,
+        verified_review: VerifiedReviewProvenance | None = None,
+        dispatch_guard=None,
     ) -> dict:
         """Reserve one request identity, then run only after the HTTP reply."""
         if not isinstance(request, dict):
+            raise RunnerError("invalid_request")
+        if dispatch_guard is not None and not callable(dispatch_guard):
             raise RunnerError("invalid_request")
         request_id = request.get("request_id")
         try:
@@ -473,21 +533,39 @@ class BaseAgent(ABC):
         except (TypeError, ValueError, AttributeError):
             raise RunnerError("invalid_request_id") from None
         body = {key: value for key, value in request.items() if key != "request_id"}
+        if verified_review is not None and (
+            not self._supports_verified_review
+            or set(body)
+            - {"task", "model", "effort", "skill_refs", "run_timeout_seconds"}
+            or body.get("skill_refs") != []
+        ):
+            raise RunnerError("invalid_request")
         manifest = self._mcp_manifest(body)
         if manifest:
             body["mcp_manifest"] = manifest.model_dump(mode="json")
+        semantic_request = McpAccess.semantic_request(body)
+        if verified_review is not None:
+            if not isinstance(verified_review, VerifiedReviewProvenance):
+                raise RunnerError("invalid_request")
+            semantic_request = {
+                "request": semantic_request,
+                "verified_review": verified_review.to_record(),
+            }
         request_hash = (
             "sha256:"
             + hashlib.sha256(
                 json.dumps(
-                    McpAccess.semantic_request(body),
+                    semantic_request,
                     sort_keys=True,
                     separators=(",", ":"),
                     ensure_ascii=False,
                 ).encode("utf-8")
             ).hexdigest()
         )
-        with self.request_lock:
+        with request_reservation(
+            self.request_lock,
+            nonblocking=verified_review is not None or dispatch_guard is not None,
+        ):
             for record_path in (self.state / "runs").glob("*/record.json"):
                 prior = _read(record_path)
                 if prior.get("client_request_id") == request_id:
@@ -510,14 +588,17 @@ class BaseAgent(ABC):
                         unused.close()
                     return prior
             record = self._prepare(
-                body, client_request_id=request_id, request_hash=request_hash
+                body,
+                client_request_id=request_id,
+                request_hash=request_hash,
+                verified_review=verified_review,
             )
             gate = response_gate or threading.Event()
             if response_gate is None:
                 gate.set()
             worker = threading.Thread(
                 target=self._async_worker,
-                args=(record["run_id"], body["task"], gate),
+                args=(record["run_id"], body["task"], gate, dispatch_guard),
                 daemon=True,
             )
             worker.start()
@@ -573,7 +654,9 @@ class BaseAgent(ABC):
             return None
         try:
             return McpAccess(
-                request["mcp_registration"], manifest.model_dump(mode="json")
+                request["mcp_registration"],
+                manifest.model_dump(mode="json"),
+                settings=self.mcp_settings,
             )
         except McpError as exc:
             raise RunnerError(exc.code) from None
@@ -763,7 +846,12 @@ class BaseAgent(ABC):
         ).model_dump()
 
     def _prepare(
-        self, request: dict, *, client_request_id=None, request_hash=None
+        self,
+        request: dict,
+        *,
+        client_request_id=None,
+        request_hash=None,
+        verified_review: VerifiedReviewProvenance | None = None,
     ) -> dict:
         """Validate the request and persist its prepared identity/workspace binding before native dispatch."""
         if not isinstance(request, dict):
@@ -845,7 +933,11 @@ class BaseAgent(ABC):
             try:
                 prepared = AgentWorkspace(
                     WorkspacePaths(source=source, directory=workspace)
-                ).prepare(canonical, git=self.git_workspace)
+                ).prepare(
+                    canonical,
+                    git=self.git_workspace,
+                    guard_directories=self.workspace_guard_directories,
+                )
             except GitWorkspaceError as error:
                 raise RunnerError(str(error)) from error
             baseline, source_hash = prepared.baseline, prepared.source_hash
@@ -911,6 +1003,7 @@ class BaseAgent(ABC):
                 output_retries=output_retries,
                 initial_native_command=initial_command,
                 request_hash=request_hash,
+                verified_review=verified_review,
                 github_scope=(
                     AgentGitHubScope(**github_scope)
                     if github_scope is not None
@@ -934,10 +1027,12 @@ class BaseAgent(ABC):
             raise
         return record
 
-    def _async_worker(self, run_id, task, gate):
+    def _async_worker(self, run_id, task, gate, dispatch_guard=None):
         """Execute a reserved request on its owned worker and retain terminal or uncertain outcomes."""
         gate.wait()
         try:
+            if dispatch_guard is not None:
+                dispatch_guard()
             self._prepare_credentials()
             self._execute(run_id, task, resume=False)
         except Exception as exc:

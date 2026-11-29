@@ -4,7 +4,180 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, JsonValue
+from laomedo.agents.workspaces.models import WorkspaceChanges
+from laomedo.agents.agents.base.models import VerifiedReviewProvenance
+from laomedo.agents.connections.errors import ProviderConnectionError
+from laomedo.agents.connections.settings import GRAPH_NODE_TASK_BYTES
+from laomedo.skills.registry.models import SkillReference
+from laomedo.agents.mcp.models import McpRegistration
+
+
+class GraphNodePolicy(BaseModel):
+    """Approved native selections, with task text treated as untrusted input."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    model: str = Field(min_length=1)
+    effort: str = Field(min_length=1)
+    task: str = Field(repr=False)
+    task_from_input: bool = False
+    timeout_seconds: int = Field(default=180, ge=1, le=86400)
+    skills: tuple[SkillReference, ...] = Field(default=(), max_length=16)
+    mcp_registration: McpRegistration | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Host-prepared tools; never accepted from the graph worker.",
+    )
+
+    def native_request(self, body, request_id):
+        """Preserve permitted task data while refusing added native authority."""
+        allowed = {
+            "request_id",
+            "task",
+            "model",
+            "effort",
+            "skill_refs",
+            "skill_ref",
+            "run_timeout_seconds",
+        }
+        if (
+            not isinstance(body, dict)
+            or set(body) - allowed
+            or body.get("model") != self.model
+            or body.get("effort") != self.effort
+            or ("skill_ref" in body and "skill_refs" in body)
+            or ([body["skill_ref"]] if "skill_ref" in body else body.get("skill_refs"))
+            != [reference.to_reference_payload() for reference in self.skills]
+            or not isinstance(body.get("task"), str)
+            or not body["task"].strip()
+            or len(body["task"].encode("utf-8")) > GRAPH_NODE_TASK_BYTES
+            or (not self.task_from_input and body["task"] != self.task)
+        ):
+            raise ProviderConnectionError("verified_review_unavailable")
+        timeout = body.get("run_timeout_seconds", self.timeout_seconds)
+        if type(timeout) is not int or not 1 <= timeout <= self.timeout_seconds:
+            raise ProviderConnectionError("verified_review_unavailable")
+        request = {**body, "request_id": request_id}
+        if self.mcp_registration is not None:
+            request["mcp_manifest"] = self.mcp_registration.manifest.model_dump(
+                mode="json"
+            )
+            request["mcp_registration"] = str(self.mcp_registration.registration_id)
+        return request
+
+
+class OwnedWorkspaceChanges(BaseModel):
+    """A host-only projection bound to one profile connection generation."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    connection_id: UUID
+    generation: int
+    changes: WorkspaceChanges = Field(repr=False)
+
+
+class VerifiedReviewGrant(BaseModel):
+    """Ephemeral host-only admission bindings; never includes source content."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    profile_id: UUID
+    lease_hash: str = Field(repr=False, exclude=True)
+    source_connection: UUID
+    source_generation: int
+    source_run: str
+    source_hash: str
+    post_run_hash: str
+    patch_hash: str
+    target_connection: UUID
+    target_generation: int
+    request_id: str
+    instruction_hash: str
+    request_body_hash: str | None = None
+    expires_at: float
+    graph_review: "GraphRunReview" = Field(repr=False)
+
+
+class GraphRunNode(BaseModel):
+    """One host-approved vertex and its exact saved-account generation."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    vertex_id: str = Field(min_length=1)
+    provider: Literal["codex", "claude", "opencode"]
+    connection_id: UUID
+    generation: int = Field(ge=1)
+    review_source: str | None = Field(default=None, min_length=1)
+    policy: GraphNodePolicy | None = None
+
+
+class GraphRunPlan(BaseModel):
+    """Host-only approved graph identity, selections and absolute deadline."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    profile_id: UUID
+    lease_hash: str = Field(min_length=1, repr=False, exclude=True)
+    flow_id: UUID
+    graph_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    nodes: tuple[GraphRunNode, ...]
+    deadline: float
+
+
+class GraphRunReview(BaseModel):
+    """Host-derived source and target belonging to one live graph admission."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    profile_id: UUID
+    lease_hash: str = Field(repr=False, exclude=True)
+    worker_key: str = Field(repr=False, exclude=True)
+    graph_digest: str
+    source: GraphRunNode
+    target: GraphRunNode
+    source_run: str
+
+
+class GraphNodeStart(BaseModel):
+    """Host-generated request identity reserved before native model dispatch."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    node: GraphRunNode
+    request_id: str
+
+
+class GraphRunShutdown(BaseModel):
+    """Revoked job's host request receipts, retained for cancellation/reconciliation."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    profile_id: UUID
+    starts: tuple[GraphNodeStart, ...] = Field(repr=False, exclude=True)
+
+
+class GraphNodeStop(BaseModel):
+    """Native cancellation and task settlement are distinct host observations."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    connection_id: UUID
+    generation: int
+    run_id: str
+    status: str
+    cancel_confirmed: bool
+    settled: bool
+
+
+class StagedGraphReview(BaseModel):
+    """Host-only native request and grant; workers receive only its expected hash."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    body: dict[str, JsonValue] = Field(repr=False, exclude=True)
+    grant: str = Field(repr=False, exclude=True)
+    expected_request_hash: str
+
+
+class GraphReviewDispatch(BaseModel):
+    """A fenced host request, provenance and graph binding for native reservation."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    body: dict[str, JsonValue] = Field(repr=False, exclude=True)
+    provenance: VerifiedReviewProvenance
+    graph_review: GraphRunReview = Field(repr=False, exclude=True)
 
 
 class ConnectionRecord(BaseModel):
