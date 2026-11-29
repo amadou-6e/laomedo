@@ -1,8 +1,10 @@
 """Broker-side worker reads; no reusable credential crosses the worker boundary."""
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.models import GitHubWorkerAuthorization
+from laomedo.github.node_runs.models import GitHubWorkerOperationRequest
 
 
 class GitHubWorkerReadSession:
@@ -45,6 +47,33 @@ class GitHubWorkerReadSession:
                 check=self.revalidate,
             ),
         )
+
+
+class GitHubWorkerWriteSession(GitHubWorkerReadSession):
+    """Authenticate an effect intent without creating or widening write authority."""
+
+    async def authorize(self):
+        """Require the host-approved exact target and action before any grant."""
+        if type(self.request) is not GitHubWorkerOperationRequest:
+            raise GitHubNodeOperationNotApproved()
+        access = await super().authorize()
+        selected = access.selection
+        operation = self.request.operation
+        changes = operation.changes
+        allowed_patch = (operation.action == "close" and changes in (None, {})) or (
+            operation.action == "modify"
+            and bool(changes)
+            and set(changes) <= {"title", "body", "labels"}
+        )
+        if (
+            selected.number is None
+            or self.request.number != selected.number
+            or operation.action not in selected.operations
+            or not allowed_patch
+            or (selected.kind == "issue" and self.request.expected is not None)
+        ):
+            raise GitHubNodeOperationNotApproved()
+        return access
 
 
 class GitHubWorkerAccess:

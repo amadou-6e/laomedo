@@ -1,6 +1,8 @@
 """Saved-account graph-run contracts; none is a reusable credential or grant."""
 
 from typing import Literal
+from hashlib import sha256
+import json
 import re
 from uuid import UUID
 
@@ -98,6 +100,15 @@ class GitHubWorkerOperationRequest(GitHubWorkerReadRequest):
         ):
             raise ValueError("github_node_operation_invalid")
         return self
+
+    def effect_id(self):
+        """Keep payload conflicts within one intent, isolated across jobs and vertices."""
+        identity = json.dumps(
+            [str(self.job_id), self.vertex_id, self.operation.request_id],
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return sha256(identity.encode("utf-8")).hexdigest()
 
 
 class GitHubNodeReadResult(BaseModel):

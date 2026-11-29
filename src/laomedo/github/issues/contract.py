@@ -91,6 +91,7 @@ ERROR_CODES = frozenset(
         "issue_service_not_configured",
         "github_issue_unavailable",
         "github_node_authorization_unavailable",
+        "github_node_operation_not_approved",
         "github_graph_runtime_unavailable",
         "issue_write_unknown",
         "invalid_request",
@@ -107,6 +108,7 @@ ERROR_CODES = frozenset(
 PRE_DISPATCH_ERRORS = frozenset(
     {
         "github_node_authorization_unavailable",
+        "github_node_operation_not_approved",
         "repository_url_invalid",
         "repository_connection_unavailable",
         "labels_invalid",

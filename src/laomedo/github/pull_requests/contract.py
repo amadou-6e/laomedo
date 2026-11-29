@@ -139,6 +139,7 @@ ERROR_CODES = frozenset(
         "pr_service_not_configured",
         "github_pr_unavailable",
         "github_node_authorization_unavailable",
+        "github_node_operation_not_approved",
         "github_graph_runtime_unavailable",
         "pr_write_unknown",
         "invalid_request",

@@ -6,16 +6,20 @@ from uuid import uuid4
 from pydantic import SecretStr, ValidationError
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
+from laomedo.github.models import GitHubNodeOperation
 from laomedo.github.node_runs.models import (
     GitHubNodeReadResult,
     GitHubNodeSelection,
     GitHubWorkerReadRequest,
     GitHubWorkerAuthorization,
+    GitHubWorkerOperationRequest,
 )
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.worker_access import (
     GitHubWorkerAccess,
     GitHubWorkerReadSession,
+    GitHubWorkerWriteSession,
 )
 from test_github.test_node_runs.test_authority import NodeConnectionFixture
 
@@ -179,3 +183,119 @@ class GitHubWorkerAccessTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GitHubNodeAuthorizationError):
             await self.access.inspect(self.capability, self.request)
         self.assertEqual(self.reader.calls, [])
+
+    async def test_read_only_approval_cannot_authorize_a_write_intent(self):
+        request = GitHubWorkerOperationRequest(
+            job_id=self.job,
+            vertex_id="issue-1",
+            labels=[],
+            state="open",
+            number=7,
+            operation=GitHubNodeOperation(
+                action="modify", request_id="intent-1", changes={"title": "Changed"}
+            ),
+        )
+        session = GitHubWorkerWriteSession(self.authority, self.capability, request)
+        with self.assertRaises(GitHubNodeOperationNotApproved):
+            await session.authorize()
+        self.assertEqual(self.reader.calls, [])
+
+
+class GitHubWorkerWriteSessionTests(unittest.IsolatedAsyncioTestCase):
+    """The existing worker proof cannot widen exact picker consent into a grant."""
+
+    async def asyncSetUp(self):
+        self.connections = NodeConnectionFixture()
+        self.authority = GitHubRunAuthority(self.connections)
+        self.job, flow = uuid4(), uuid4()
+        graph = {"nodes": [], "edges": []}
+        selection = GitHubNodeSelection(
+            vertex_id="issue-1",
+            kind="issue",
+            connection_id=self.connections.connection,
+            repository=self.connections.repository,
+            number=7,
+            operations=("modify",),
+        )
+        scope = self.connections.scope()
+        reference, _ = await self.authority.prepare(scope, flow, graph, [selection])
+        await self.authority.admit(
+            reference,
+            scope,
+            flow_id=flow,
+            graph=graph,
+            selections=(selection,),
+            job_id=self.job,
+            approved=True,
+        )
+        self.capability = self.authority.issue_worker(
+            self.job, deadline=self.authority.clock() + 60.0
+        )
+        self.request = GitHubWorkerOperationRequest(
+            job_id=self.job,
+            vertex_id="issue-1",
+            labels=[],
+            state="open",
+            number=7,
+            operation=GitHubNodeOperation(
+                action="modify", request_id="intent-1", changes={"title": "Changed"}
+            ),
+        )
+
+    async def test_exact_approved_intent_returns_only_existing_host_authorization(self):
+        access = await GitHubWorkerWriteSession(
+            self.authority, self.capability, self.request
+        ).authorize()
+        self.assertEqual(access.selection.number, 7)
+        self.assertEqual(access.selection.connection_id, self.connections.connection)
+        self.assertEqual(access.authorization.owner_id, self.connections.owner)
+        self.assertEqual(access.model_dump(), {})
+        await access.scope.revalidate()
+
+    async def test_other_action_target_or_pr_only_digest_is_not_approved(self):
+        for change in (
+            {"number": 8},
+            {"operation": GitHubNodeOperation(action="close", request_id="intent-1")},
+            {"expected": "sha256:" + "a" * 64},
+            {
+                "operation": GitHubNodeOperation(
+                    action="modify", request_id="intent-1", changes={"state": "closed"}
+                )
+            },
+            {
+                "operation": GitHubNodeOperation(
+                    action="modify",
+                    request_id="intent-1",
+                    changes={"base": "another-branch"},
+                )
+            },
+            {"operation": GitHubNodeOperation(action="modify", request_id="intent-1")},
+        ):
+            with self.subTest(change=tuple(change)):
+                request = self.request.model_copy(update=change)
+                session = GitHubWorkerWriteSession(
+                    self.authority, self.capability, request
+                )
+                with self.assertRaises(GitHubNodeOperationNotApproved) as failure:
+                    await session.authorize()
+                self.assertEqual(
+                    failure.exception.code, "github_node_operation_not_approved"
+                )
+
+    async def test_forged_or_revoked_worker_keeps_its_distinct_authorization_failure(
+        self,
+    ):
+        session = GitHubWorkerWriteSession(
+            self.authority, SecretStr("x" * 43), self.request
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError) as failure:
+            await session.authorize()
+        self.assertEqual(
+            failure.exception.code, "github_node_authorization_unavailable"
+        )
+        self.authority.revoke_worker(self.job)
+        session = GitHubWorkerWriteSession(
+            self.authority, self.capability, self.request
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await session.authorize()

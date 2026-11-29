@@ -169,3 +169,19 @@ target, credential-free `GitHubNodeOperation`, bounded intent ID and optional
 content digest. It accepts no account, repository or grant. The host must derive
 job and vertex from its actual pipe and check the approved operation envelope
 before using this request. Its declaration alone exposes no write route.
+
+`GitHubWorkerWriteSession` in `worker_access.py` reuses the existing worker proof
+and permits only the operation kinds and exact picker target admitted by the
+host. `authorize` returns the canonical host-only authorization after these checks;
+it does not issue a grant, release a credential or dispatch an effect. Issue
+operations refuse the PR-only expected-content field. Out-of-bounds intents raise
+`GitHubNodeOperationNotApproved` (`github_node_operation_not_approved`) before a
+mediation effect can be created. Missing worker authority retains its existing
+distinct authorization failure.
+Modify intents admit only title, body and labels. Closing uses the explicit close
+action, so a state patch cannot bypass a run that approved only modifications.
+
+`GitHubWorkerOperationRequest.effect_id` binds a caller's intent to its actual job
+and vertex using a fixed canonical hash. Reusing an intent with a changed patch
+retains that identity so the existing gateway can reject a conflicting payload;
+it cannot evade conflict detection by manufacturing a second effect ID.

@@ -2391,6 +2391,11 @@
     "description": "A connection control received an unsupported value or request shape. Credential input is not included in this message.",
     "recovery": "Review the selected action and its fields in the connection manager. Do not retry an uncertain authorization exchange automatically."
   },
+  "github_node_operation_not_approved": {
+    "title": "Review proposed changes",
+    "description": "The requested change is outside what you allowed for this run.",
+    "recovery": "Check the node's account, repository and Issue or PR. Approve a new run if you want to allow the change."
+  },
   "github_node_authorization_unavailable": {
     "title": "Review GitHub access",
     "description": "Access for this node is no longer available. No other account was selected.",

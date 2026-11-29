@@ -44,6 +44,28 @@ class GitHubWorkerOperationRequestTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     GitHubWorkerOperationRequest(**{**self.fields, **change})
 
+    def test_effect_identity_is_bound_to_job_vertex_and_intent_not_patch_contents(self):
+        original = GitHubWorkerOperationRequest(**self.fields)
+        changed = GitHubWorkerOperationRequest(
+            **{
+                **self.fields,
+                "operation": {
+                    "action": "modify",
+                    "request_id": "intent-1",
+                    "changes": {"title": "Changed"},
+                },
+            }
+        )
+        self.assertEqual(original.effect_id(), changed.effect_id())
+        for change in (
+            {"job_id": uuid4()},
+            {"vertex_id": "another-node"},
+            {"operation": {"action": "close", "request_id": "another-intent"}},
+        ):
+            with self.subTest(change=tuple(change)):
+                other = GitHubWorkerOperationRequest(**{**self.fields, **change})
+                self.assertNotEqual(original.effect_id(), other.effect_id())
+
     def test_host_grant_model_is_not_a_credential_free_operation_instance(self):
         operation = PRContextOperation(
             action="close", request_id="intent-1", grant_ref="host-ref"
