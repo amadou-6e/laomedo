@@ -17,3 +17,6 @@ An empty choice stays unselected even when the host service is configured. Acces
 invalidation and transient refresh failures purge fetched private data while
 retaining the configured numeric target. Successful discovery clears a target
 only when it is absent, or when the selected account cannot access its repository.
+The empty editor prompt does not change execution defaults: as confirmed by the
+owner, a blank value retains the existing host/public path. A nonempty saved
+account selection never falls back to either path.

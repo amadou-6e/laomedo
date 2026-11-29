@@ -35,13 +35,16 @@ ISSUE_GRAPHQL_QUERY = "query($owner:String!,$name:String!){repository(owner:$own
 class GitHubRestTransport:
     """Narrow first-slice adapter; never reads the ambient gh login."""
 
-    def __init__(self, repository: str, token_supplier, *, opener=None):
+    def __init__(
+        self, repository: str, token_supplier, *, opener=None, before_dispatch=None
+    ):
         if not isinstance(repository, str) or not _REPOSITORY.fullmatch(repository):
             raise ValueError("repository_invalid")
         if token_supplier is None:
             raise ValueError("credential_supplier_required")
         self.repository = repository
         self.token_supplier = token_supplier
+        self.before_dispatch = before_dispatch
         self.opener = (
             opener
             if opener is not None
@@ -161,6 +164,7 @@ class GitHubRestTransport:
                             metadata,
                             connection_id,
                             connection_generation,
+                            before_dispatch=self.before_dispatch,
                         ),
                         repository,
                         payload["number"],
@@ -186,6 +190,7 @@ class GitHubRestTransport:
                         connection_generation,
                         allow_list=True,
                         label_list=True,
+                        before_dispatch=self.before_dispatch,
                     )
                     wrote = True
                 confirmed = self(
@@ -296,7 +301,12 @@ class GitHubRestTransport:
             before_write()
             acknowledged = issue_value(
                 self._call(
-                    "PATCH", path, changes, connection_id, connection_generation
+                    "PATCH",
+                    path,
+                    changes,
+                    connection_id,
+                    connection_generation,
+                    before_dispatch=self.before_dispatch,
                 ),
                 repository,
                 payload["number"],
@@ -461,7 +471,14 @@ class GitHubRestTransport:
             # GitHub offers no atomic compare-and-PATCH for this endpoint.
             # This catches preceding edits, not simultaneous ones. Verify by
             # a fresh read, never by trusting the PATCH response alone.
-            self._call(method, path, body, connection_id, connection_generation)
+            self._call(
+                method,
+                path,
+                body,
+                connection_id,
+                connection_generation,
+                before_dispatch=self.before_dispatch,
+            )
             try:
                 observed = self._call(
                     "GET", path, None, connection_id, connection_generation
@@ -512,7 +529,18 @@ class GitHubRestTransport:
         else:
             raise KnownRejected("operation_not_implemented")
 
-        return self._call(method, path, body, connection_id, connection_generation)
+        return self._call(
+            method,
+            path,
+            body,
+            connection_id,
+            connection_generation,
+            before_dispatch=(
+                self.before_dispatch
+                if operation in {"pr_create", "issue_create"}
+                else None
+            ),
+        )
 
     def _pages(self, path, connection_id, generation, *, query=None, label_list=False):
         items = []
@@ -551,6 +579,7 @@ class GitHubRestTransport:
         allow_list: bool = False,
         label_list: bool = False,
         timeout: float = 15,
+        before_dispatch=None,
     ) -> dict:
         if (connection_id is None) != (connection_generation is None):
             raise KnownRejected("connection_binding_invalid")
@@ -584,6 +613,11 @@ class GitHubRestTransport:
         )
         if encoded is not None:
             call.add_header("Content-Type", "application/json")
+        if before_dispatch is not None:
+            try:
+                before_dispatch()
+            except GitHubConnectionError:
+                raise KnownRejected("provider_credential_unavailable") from None
         try:
             with self.opener.open(call, timeout=timeout) as response:
                 content = response.read(1024 * 1024 + 1)
