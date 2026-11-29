@@ -3,6 +3,8 @@
 import asyncio
 from uuid import UUID, uuid4
 
+from pydantic import SecretStr
+
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import RunnerDiagnostics
@@ -26,6 +28,10 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpTools
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.models import (
+    ProviderFinalEvidence,
+    ProviderNativeCleanup,
+)
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
 )
@@ -54,6 +60,8 @@ class ProviderGraphExecutor:
         self.uncertain = {}
         self.mcp_resources = {}
         self.github_resources = {}
+        self.native_cleanups = {}
+        self.final_evidence = {}
 
     def browser(self, owner):
         """Require the real verified browser context, not graph or MCP selectors."""
@@ -144,6 +152,8 @@ class ProviderGraphExecutor:
             or job_id in self.workers
             or job_id in self.uncertain
             or job_id in self.github_resources
+            or job_id in self.native_cleanups
+            or job_id in self.final_evidence
         ):
             raise ProviderConnectionError("verified_review_unavailable")
         graph = snapshot.data
@@ -257,6 +267,24 @@ class ProviderGraphExecutor:
             raise
         finally:
             try:
+                if created:
+                    self.final_evidence[job_id] = ProviderFinalEvidence(
+                        nodes=(
+                            list(dispatcher.node_outcomes.values())
+                            if dispatcher is not None
+                            else []
+                        ),
+                        failures=(
+                            list(dispatcher.failures.values())
+                            if dispatcher is not None
+                            else (
+                                [{"operation": "preparation", "code": failure_code}]
+                                if failure_code
+                                else []
+                            )
+                        ),
+                        completed=succeeded,
+                    )
                 if private_github is not None:
                     self.github_resources[job_id] = private_github
                     await self._close_github(job_id)
@@ -264,124 +292,88 @@ class ProviderGraphExecutor:
                     activity.close()
                 await self._close_mcp(job_id)
                 if worker is None and capability is not None:
-                    await asyncio.shield(
-                        asyncio.to_thread(self.controllers.finish_graph, capability)
-                    )
+                    await self._close_native(job_id, capability)
                 elif worker is not None and (
                     worker.stops is None
                     or any(not item.settled for item in worker.stops)
                 ):
                     self.uncertain[job_id] = worker
                 if created:
-                    nodes = (
-                        list(dispatcher.node_outcomes.values())
-                        if dispatcher is not None
-                        else []
-                    )
-                    await asyncio.shield(
-                        jobs.update_job_metadata(
-                            job_id,
-                            {
-                                "isolated_provider_nodes": nodes,
-                                "isolated_provider_failures": (
-                                    list(dispatcher.failures.values())
-                                    if dispatcher is not None
-                                    else (
-                                        [
-                                            {
-                                                "operation": "preparation",
-                                                "code": failure_code,
-                                            }
-                                        ]
-                                        if failure_code
-                                        else []
-                                    )
-                                ),
-                                "native_cleanup_confirmed": job_id not in self.uncertain
-                                and job_id not in self.mcp_resources
-                                and job_id not in self.github_resources,
-                            },
-                        )
-                    )
-                    await asyncio.shield(
-                        jobs.update_job_status(
-                            job_id,
-                            JobStatus.COMPLETED if succeeded else JobStatus.FAILED,
-                            finished_timestamp=True,
-                        )
-                    )
-            except BaseException:
-                if private_github is not None:
-                    # Preserve the revoked receipt if cleanup evidence could not
-                    # be persisted, including a cancelled metadata write.
-                    self.github_resources.setdefault(job_id, private_github)
-                raise
+                    await self._record_final(job_id)
             finally:
                 # Reconciliation must not race this job's final evidence writes.
                 self.workers.pop(job_id, None)
 
+    def _cleanup_confirmed(self, job_id):
+        """Require every actual resource owner to have settled its retained receipt."""
+        return all(
+            job_id not in receipts
+            for receipts in (
+                self.uncertain,
+                self.mcp_resources,
+                self.github_resources,
+                self.native_cleanups,
+            )
+        )
+
+    async def _record_final(self, job_id):
+        """Persist all original final evidence; cleanup alone cannot complete a run."""
+        from langflow.services.deps import get_job_service
+        from langflow.services.database.models.jobs.model import JobStatus
+
+        evidence = self.final_evidence[job_id]
+        settled = self._cleanup_confirmed(job_id)
+        jobs = get_job_service()
+        await self._drain_task(
+            asyncio.create_task(
+                jobs.update_job_metadata(job_id, evidence.to_metadata(settled))
+            )
+        )
+        await self._drain_task(
+            asyncio.create_task(
+                jobs.update_job_status(
+                    job_id,
+                    JobStatus.COMPLETED if evidence.completed else JobStatus.FAILED,
+                    finished_timestamp=True,
+                )
+            )
+        )
+        if settled:
+            self.final_evidence.pop(job_id, None)
+
     async def reconcile(self):
-        """Retry cleanup of revoked receipts only; never restart a graph or native task."""
+        """Retry revoked cleanup and final evidence only; never replay graph work."""
         for job_id in tuple(self.mcp_resources):
             if job_id not in self.workers:
-                resources = self.mcp_resources[job_id]
                 await self._close_mcp(job_id)
-                if (
-                    job_id not in self.mcp_resources
-                    and job_id not in self.uncertain
-                    and job_id not in self.github_resources
-                ):
-                    from langflow.services.deps import get_job_service
-
-                    try:
-                        await get_job_service().update_job_metadata(
-                            job_id, {"native_cleanup_confirmed": True}
-                        )
-                    except Exception:
-                        # Retain the closed receipt until evidence persistence succeeds.
-                        self.mcp_resources[job_id] = resources
         for job_id in tuple(self.github_resources):
             if job_id not in self.workers:
-                resources = self.github_resources[job_id]
                 await self._close_github(job_id)
-                if (
-                    job_id not in self.github_resources
-                    and job_id not in self.mcp_resources
-                    and job_id not in self.uncertain
-                ):
-                    from langflow.services.deps import get_job_service
-
-                    try:
-                        await get_job_service().update_job_metadata(
-                            job_id, {"native_cleanup_confirmed": True}
-                        )
-                    except Exception:
-                        self.github_resources[job_id] = resources
+        for job_id in tuple(self.native_cleanups):
+            if job_id not in self.workers:
+                await self._close_native(job_id)
         for job_id, worker in tuple(self.uncertain.items()):
+            if job_id in self.workers:
+                continue
             try:
                 await worker._finish_job(job_id)
             except Exception:
                 continue
-            if (
-                job_id not in self.mcp_resources
-                and job_id not in self.github_resources
-                and worker.stops is not None
-                and all(item.settled for item in worker.stops)
-            ):
-                from langflow.services.deps import get_job_service
-
+            if worker.stops is not None and all(item.settled for item in worker.stops):
+                self.uncertain.pop(job_id, None)
+        for job_id in tuple(self.final_evidence):
+            if job_id not in self.workers and self._cleanup_confirmed(job_id):
                 try:
-                    await get_job_service().update_job_metadata(
-                        job_id, {"native_cleanup_confirmed": True}
-                    )
+                    await self._record_final(job_id)
                 except Exception:
                     continue
-                self.uncertain.pop(job_id, None)
 
     async def close(self):
         """Revoke and drain this executor's private resources during app teardown."""
         for job_id in tuple(self.github_resources):
             await self._close_github(job_id)
+        for job_id in tuple(self.native_cleanups):
+            await self._close_native(job_id)
         for job_id in tuple(self.mcp_resources):
             await self._close_mcp(job_id)
 
@@ -418,6 +410,38 @@ class ProviderGraphExecutor:
             raise asyncio.CancelledError()
         return preparation.result()
 
+    async def _close_native(self, job_id, capability=None):
+        """Drain native finish through cancellation; retain failed cleanup for retry."""
+        receipt = self.native_cleanups.get(job_id)
+        if receipt is None:
+            if capability is None:
+                return
+            receipt = ProviderNativeCleanup(
+                capability=SecretStr(capability),
+                task=asyncio.create_task(
+                    asyncio.to_thread(self.controllers.finish_graph, capability)
+                ),
+            )
+            self.native_cleanups[job_id] = receipt
+        elif receipt.task.done():
+            receipt = receipt.model_copy(
+                update={
+                    "task": asyncio.create_task(
+                        asyncio.to_thread(
+                            self.controllers.finish_graph,
+                            receipt.capability.get_secret_value(),
+                        )
+                    )
+                }
+            )
+            self.native_cleanups[job_id] = receipt
+        try:
+            observations = await self._drain_task(receipt.task)
+        except (Exception, asyncio.CancelledError):
+            return
+        if all(item.settled for item in observations):
+            self.native_cleanups.pop(job_id, None)
+
     async def _close_github(self, job_id):
         """Retain a revoked receipt until inner gateway threads have really stopped."""
         resources = self.github_resources.get(job_id)
@@ -428,15 +452,11 @@ class ProviderGraphExecutor:
         except Exception:
             return
         cleanup = asyncio.create_task(resources.drain())
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not cleanup.cancelled() and cleanup.exception() is None:
-            self.github_resources.pop(job_id, None)
+        try:
+            await self._drain_task(cleanup)
+        except (Exception, asyncio.CancelledError):
+            return
+        self.github_resources.pop(job_id, None)
 
     async def _close_mcp(self, job_id):
         """Drain exact resource teardown despite repeated cancellation; retain failures."""
@@ -444,6 +464,14 @@ class ProviderGraphExecutor:
         if resources is None:
             return
         cleanup = asyncio.create_task(resources.close())
+        try:
+            await self._drain_task(cleanup)
+        except (Exception, asyncio.CancelledError):
+            return
+        self.mcp_resources.pop(job_id, None)
+
+    async def _drain_task(self, cleanup):
+        """Finish local cleanup or evidence storage despite repeated cancellation."""
         while not cleanup.done():
             try:
                 await asyncio.shield(cleanup)
@@ -451,5 +479,4 @@ class ProviderGraphExecutor:
                 continue
             except Exception:
                 break
-        if not cleanup.cancelled() and cleanup.exception() is None:
-            self.mcp_resources.pop(job_id, None)
+        return cleanup.result()

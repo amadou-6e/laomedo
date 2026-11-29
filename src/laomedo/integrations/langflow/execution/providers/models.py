@@ -4,7 +4,7 @@ import asyncio
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from laomedo.agents.connections.models import GraphRunPlan
 from laomedo.github.node_runs.models import GitHubNodeSelection
@@ -120,6 +120,45 @@ class ProviderWorkerEvent(BaseModel):
         if len(self.model_dump_json().encode()) > PROVIDER_EVENT_BYTES:
             raise ValueError("worker_event_too_large")
         return self
+
+
+class ProviderNativeCleanup(BaseModel):
+    """Host-only native cleanup task; never transported or reconstructed as authority."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True, extra="forbid")
+    capability: SecretStr = Field(
+        exclude=True,
+        repr=False,
+        description="Original host admission used only to revoke and stop this graph.",
+    )
+    task: asyncio.Task = Field(
+        exclude=True,
+        repr=False,
+        description="Actual native finish thread task retained until cleanup settles.",
+    )
+
+
+class ProviderFinalEvidence(BaseModel):
+    """Existing final job evidence retained until persistence and cleanup succeed."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    nodes: list[dict[str, str]] = Field(
+        description="Existing node IDs and terminal states, without private output.",
+    )
+    failures: list[dict[str, str]] = Field(
+        description="Existing admitted operation diagnostics, without credentials or content.",
+    )
+    completed: bool = Field(
+        description="Whether native execution completed; cleanup cannot invent success.",
+    )
+
+    def to_metadata(self, cleanup_confirmed: bool):
+        """Project the unchanged job metadata keys with current cleanup evidence."""
+        return {
+            "isolated_provider_nodes": self.nodes,
+            "isolated_provider_failures": self.failures,
+            "native_cleanup_confirmed": cleanup_confirmed,
+        }
 
 
 class ProviderCanvasJob(BaseModel):

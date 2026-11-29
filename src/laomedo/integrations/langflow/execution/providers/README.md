@@ -28,6 +28,19 @@ runs. `_close_github` revokes and drains them even during repeated cancellation;
 failed teardown remains a receipt for `reconcile`. Job cleanup is confirmed only
 after provider workers, MCP resources and these GitHub tasks have all settled.
 Reconciliation never reopens authority or repeats a provider request.
+
+`ProviderNativeCleanup` in `models.py` retains a host-only capability and the
+actual native `finish_graph` task when preparation fails before a worker exists.
+`_close_native` drains that task through cancellation and retains failed or
+unsettled cleanup for an explicit cleanup retry. It never prepares or runs a graph.
+`ProviderFinalEvidence` retains the final node outcomes, failure diagnostics and
+terminal status until `_record_final` persists them with confirmed cleanup.
+`final_evidence` and all cleanup receipts stay in executor memory, never the graph
+or worker payload. `_cleanup_confirmed` combines the native, worker, GitHub and
+MCP gates; reconciliation retries evidence persistence after those gates settle.
+`_drain_task` owns the shared shield-until-finished behavior for cleanup and
+evidence writes, so cancelling finalization cannot leave an older metadata write
+racing reconciliation. Resource-specific methods retain their distinct receipts.
 The worker receives vertex routes only, never a saved account ID or capability.
 This intermediate path can bind an explicitly prepared write plan but still
 does not issue mediation grants or dispatch writes. The combined approval UI and
