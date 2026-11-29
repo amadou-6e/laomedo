@@ -7,13 +7,13 @@ from pathlib import Path
 from unittest import SkipTest
 from unittest.mock import patch
 
-import pytest
-
 if (
     importlib.util.find_spec("lfx") is None
     or importlib.util.find_spec("langflow") is None
 ):
     raise SkipTest("Install Langflow to test its Skill components")
+
+import pytest
 
 import langflow  # noqa: F401
 

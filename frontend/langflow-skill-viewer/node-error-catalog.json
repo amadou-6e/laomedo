@@ -1,4 +1,6 @@
 {
+  "local_skill_source_required": {"title": "Choose a local folder", "description": "This Skill node uses files from a local folder.", "recovery": "Choose a local folder, or use a GitHub Skill node for a repository."},
+  "repository_skill_source_required": {"title": "Choose a repository", "description": "This Skill node needs a supported repository URL.", "recovery": "Enter a GitHub or public GitLab HTTPS repository URL, or use a Local Skill node for a folder."},
   "provider_account_mismatch": {"title": "Different account selected", "description": "You signed in to a different account. Your saved connection has not changed.", "recovery": "Add this account as a new connection to use it in Laomedo."},
   "provider_session_required": {"title": "Sign in to continue", "description": "Your local session has ended. Your saved provider connections are kept.", "recovery": "Sign in to your local profile again."},
   "provider_connection_limit": {"title": "Connection limit reached", "description": "This profile has reached its saved connection limit.", "recovery": "Remove a connection you no longer use before adding another."},

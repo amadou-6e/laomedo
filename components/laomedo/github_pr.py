@@ -299,15 +299,7 @@ class LaomedoGitHubPR(Component):
                     self._vertex.id, self.labels, self.state, number
                 )
             elif account:
-                if operation or feedback_edge(self) is not None:
-                    raise ValueError("repository_connection_unavailable")
-                from laomedo.integrations.langflow.authentication.graph_bindings import (
-                    PrivateGraphBindings,
-                )
-
-                result = await PrivateGraphBindings.read_pr(
-                    self, account, repository, number
-                )
+                raise GitHubNodeAuthorizationError()
             else:
                 result = pr_request(
                     "execute",

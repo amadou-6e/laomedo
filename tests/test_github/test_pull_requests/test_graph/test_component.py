@@ -63,35 +63,18 @@ class NativeGitHubPRTests(unittest.TestCase):
         self.assertEqual(self.mock.call_count, 1)
         self.assertEqual(len(self.case.provider.writes), 1)
 
-    def test_selected_account_reads_without_host_credential_fallback(self):
-        from unittest.mock import AsyncMock
-
+    def test_selected_account_requires_isolated_worker_without_host_fallback(self):
         self.component.set(
             github_connection="selected-account",
             pr_choice="#1",
             repository_url=self.case.url + ".git",
         )
-        payload = {"pr": {"number": 1}, "operation": {"status": "not_requested"}}
-        with patch(
-            "laomedo.integrations.langflow.authentication.graph_bindings.PrivateGraphBindings.read_pr",
-            new=AsyncMock(return_value=payload),
-        ) as read:
-            result = asyncio.run(self.component.context_output()).data
-        self.assertEqual(result["pr"]["number"], 1)
-        read.assert_awaited_once()
-        self.assertEqual(read.await_args.args[2:], ("owner/repo", 1))
-        self.mock.assert_not_called()
-
-    def test_selected_account_failure_never_uses_host_credential(self):
-        from unittest.mock import AsyncMock
-
-        self.component.set(github_connection="selected-account", pr_choice="#1")
-        with patch(
-            "laomedo.integrations.langflow.authentication.graph_bindings.PrivateGraphBindings.read_pr",
-            new=AsyncMock(side_effect=ValueError("revoked")),
-        ):
-            result = asyncio.run(self.component.context_output()).data
+        result = asyncio.run(self.component.context_output()).data
         self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(
+            result["operation"]["error_category"],
+            "github_node_authorization_unavailable",
+        )
         self.mock.assert_not_called()
 
     def test_reference_conflict_never_dispatches(self):

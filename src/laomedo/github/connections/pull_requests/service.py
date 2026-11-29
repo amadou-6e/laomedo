@@ -62,7 +62,7 @@ class PrivatePullRequestAccess:
                 raise GitHubRepositoryAccessError()
         finally:
             await client.close()
-        async with self.connections.commit_lock:
+        async with self.connections.commit_exclusive():
             await self._current(scope, authorization)
             return PrivatePullRequestResult(
                 authorization=authorization, payload={"prs": items}
@@ -79,7 +79,7 @@ class PrivatePullRequestAccess:
             pr = pr_value(raw, repository, pr_number)
         finally:
             await client.close()
-        async with self.connections.commit_lock:
+        async with self.connections.commit_exclusive():
             await self._current(scope, authorization)
             return PrivatePullRequestResult(
                 authorization=authorization,

@@ -10,11 +10,11 @@ from laomedo.github.connections.pull_requests.models import (
     PrivatePullRequestRead,
     PrivatePullRequestSelection,
 )
-from laomedo.integrations.langflow.authentication.connections import (
-    _admit,
-    _body,
-    _failure,
-    _parse,
+from laomedo.integrations.langflow.authentication.private_requests import (
+    admit_private_request,
+    read_private_json,
+    private_failure_response,
+    parse_private_payload,
 )
 
 private_pull_request_router = APIRouter(
@@ -28,16 +28,16 @@ async def private_pull_request_action(
 ):
     """Revalidate the selected account and repository before releasing private PRs."""
     try:
-        scope = await _admit(request, user, mutating=True)
-        payload = await _body(request)
+        scope = await admit_private_request(request, user, mutating=True)
+        payload = await read_private_json(request)
         service = request.app.state.private_pull_request_access
         if action == "discover":
-            selected = _parse(PrivatePullRequestSelection, payload)
+            selected = parse_private_payload(PrivatePullRequestSelection, payload)
             result = await service.discover(
                 scope, selected.connection_id, selected.repository_id
             )
         else:
-            selected = _parse(PrivatePullRequestRead, payload)
+            selected = parse_private_payload(PrivatePullRequestRead, payload)
             result = await service.read(
                 scope,
                 selected.connection_id,
@@ -52,4 +52,4 @@ async def private_pull_request_action(
         logging.getLogger(__name__).warning(
             "private_pr_read_failed category=%s", type(error).__name__
         )
-        return _failure(error)
+        return private_failure_response(error)

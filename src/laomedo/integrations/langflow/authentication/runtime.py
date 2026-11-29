@@ -135,15 +135,6 @@ class PrivateBrowserRuntime:
         app.include_router(private_skill_router)
         app.include_router(private_node_router)
         app.include_router(private_pull_request_router)
-        from laomedo.integrations.langflow.authentication.graph_bindings import (
-            PrivateGraphBoundary,
-        )
-
-        app.add_middleware(
-            PrivateGraphBoundary,
-            policy=self.policy,
-            access=app.state.private_pull_request_access,
-        )
         app.add_middleware(PrivateSessionAdapter, store=store, policy=self.policy)
         app.add_middleware(
             PrivateResponseBoundary,

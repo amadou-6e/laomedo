@@ -29,11 +29,12 @@ class PrivatePullRequestTests(IsolatedAsyncioTestCase):
         self.client = SimpleNamespace(
             close=AsyncMock(), get_page=AsyncMock(), get=AsyncMock()
         )
+        commit_lock = asyncio.Lock()
         self.connections = SimpleNamespace(
             authorize_read=AsyncMock(return_value=self.authorization),
             reader=lambda authorization: self.client,
             current=lambda authorization: True,
-            commit_lock=asyncio.Lock(),
+            commit_exclusive=lambda: commit_lock,
         )
         self.service = PrivatePullRequestAccess(self.connections, clock=lambda: 1.0)
 

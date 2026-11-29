@@ -20,7 +20,10 @@ from laomedo.integrations.langflow.authentication.connections import (
 )
 from laomedo.integrations.langflow.authentication.errors import PrivateRequestRefused
 from laomedo.github.connections.settings import CONNECTION_BODY_BYTES
-from laomedo.github.connections.errors import GitHubConnectionAttemptExpired
+from laomedo.github.connections.errors import (
+    GitHubConnectionAttemptExpired,
+    GitHubVerificationPending,
+)
 
 
 class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -93,6 +96,24 @@ class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.service.inspect_inventory.assert_awaited_once_with(self.scope, request_id)
         self.policy.mutation.assert_called_once()
+
+    async def test_pending_verification_returns_safe_retryable_failure(self):
+        connection_id = uuid4()
+        self.service.verify = AsyncMock(side_effect=GitHubVerificationPending())
+        response = await connection_action(
+            "verify",
+            self.request(
+                json.dumps(
+                    {"connection_id": str(connection_id), "generation": 3}
+                ).encode()
+            ),
+            object(),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            json.loads(response.body), {"code": GitHubVerificationPending.code}
+        )
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     async def test_verify_uses_owner_and_exact_generation(self):
         connection_id = uuid4()

@@ -979,12 +979,18 @@ class GitHubConnectionServiceTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         connection_id = await self.ready("browser")
+        original = self.journal.get(self.owner, connection_id)
         self.user = {"id": 999, "login": "other"}
         with self.assertRaises(GitHubReauthorizationRequired):
             await self.service.refresh(self.scope, connection_id)
         self.assertEqual(
             self.journal.get(self.owner, connection_id).state,
             "reauthorization_required",
+        )
+        self.assertFalse(
+            self.service.run_generation_current(
+                self.owner, connection_id, original.generation, original.repositories[0]
+            )
         )
 
     async def test_moved_repository_retires_rotated_credential_without_following_redirect(
