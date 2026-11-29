@@ -135,7 +135,7 @@ class LaomedoGitHubIssue(Component):
         try:
             repository = repository_from_url(self.repository_url)
             selected = str(getattr(self, "issue_choice", "") or "")
-            match = re.match(r"^#([1-9][0-9]*) ", selected)
+            match = re.match(r"^#([1-9][0-9]*)(?: |$)", selected)
             number = int(match.group(1)) if match else None
             reference = getattr(self, "issue_reference", None)
             reference = reference.data if isinstance(reference, Data) else reference
@@ -242,6 +242,11 @@ class LaomedoGitHubIssue(Component):
             elif field_name in {"labels", "state"}:
                 build_config["issue_choice"].update(value="", options=[])
         repository = build_config["repository_url"].get("value", "")
+        account = build_config.get(GITHUB_CONNECTION_FIELD, {}).get("value", "")
+        if account and account != HOST_CONNECTION:
+            # The authenticated browser owns saved-account discovery. Never
+            # replace those choices with data from the configured host service.
+            return build_config
         if not repository:
             build_config["discovery_status"]["value"] = "Supply a repository URL."
             return build_config
@@ -262,7 +267,7 @@ class LaomedoGitHubIssue(Component):
             choices = [issue["choice"] for issue in found["issues"]]
             build_config["issue_choice"]["options"] = choices
             selected = str(build_config["issue_choice"].get("value") or "")
-            identity = re.match(r"^#([1-9][0-9]*) ", selected)
+            identity = re.match(r"^#([1-9][0-9]*)(?: |$)", selected)
             build_config["issue_choice"]["value"] = next(
                 (
                     choice

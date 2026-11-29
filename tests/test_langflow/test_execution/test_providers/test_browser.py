@@ -13,6 +13,7 @@ from laomedo.integrations.langflow.authentication.models import (
     PrivateSession,
 )
 from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.integrations.langflow.authentication.errors import (
     PrivateRequestRefused,
     PrivateSessionRequired,
@@ -152,6 +153,25 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json(), {"detail": {"code": refusal.code}})
         self.routes.snapshot.assert_not_awaited()
         self.executor.execute.assert_not_awaited()
+
+    async def test_invalid_source_or_saved_selection_refuses_without_dispatch(self):
+        for boundary in (self.routes.snapshot, self.executor.validate_graph):
+            with self.subTest(boundary=boundary):
+                boundary.side_effect = GitHubNodeAuthorizationError()
+                try:
+                    async with self.client() as client:
+                        response = await client.post(
+                            "/api/v2/workflows", json=self.payload()
+                        )
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(
+                        response.json(),
+                        {"detail": {"code": "isolated_graph_unsupported"}},
+                    )
+                finally:
+                    boundary.side_effect = None
+        self.executor.execute.assert_not_awaited()
+        self.assertEqual(self.routes.jobs, {})
 
     async def test_queued_output_is_withheld_after_scope_expires_and_task_drains(self):
         expired, cleaned = asyncio.Event(), asyncio.Event()

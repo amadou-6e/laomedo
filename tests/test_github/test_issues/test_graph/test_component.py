@@ -99,7 +99,7 @@ class NativeGitHubIssueTests(unittest.TestCase):
         self.mock.assert_not_called()
 
     def test_private_provider_pipe_reads_without_host_service_fallback(self):
-        self.component.set(github_connection="private")
+        self.component.set(github_connection="private", issue_choice="#1")
         self.component._vertex = SimpleNamespace(id="private", full_data={}, graph=None)
         channel = Mock()
         channel.inspect.return_value = {
@@ -112,6 +112,21 @@ class NativeGitHubIssueTests(unittest.TestCase):
             result = self.component.result_output().data
         self.assertEqual(result["issue"]["number"], 1)
         channel.inspect.assert_called_once_with("private", [], "open", 1)
+        self.mock.assert_not_called()
+
+    def test_saved_account_refresh_preserves_browser_choices_without_host_discovery(
+        self,
+    ):
+        config = {item.name: item.to_dict() for item in self.component.inputs}
+        config["github_connection"]["value"] = "private"
+        config["issue_choice"].update(value="#1", options=["#1 Private issue"])
+        config["discovery_status"]["value"] = "1 matching issue."
+        result = asyncio.run(
+            self.component.update_build_config(config, "#1", "issue_choice")
+        )
+        self.assertEqual(result["issue_choice"]["value"], "#1")
+        self.assertEqual(result["issue_choice"]["options"], ["#1 Private issue"])
+        self.assertEqual(result["discovery_status"]["value"], "1 matching issue.")
         self.mock.assert_not_called()
 
     def test_close_from_incoming_data_has_one_effect(self):

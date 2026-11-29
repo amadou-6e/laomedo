@@ -238,3 +238,8 @@ read data only and never falls back to a configured host service when refused.
 Write/feedback dispatch is disabled in this unfinished worker path until broker
 mediation and once-per-run approval are integrated. Ordinary configured-host
 execution outside a worker retains its existing client path.
+
+Saved-account editor refresh preserves browser-loaded choices and does not query
+the configured host service. Both Issue and PR accept the current compact `#123`
+picker identity as well as `#123 Title`; the broker checks the selected target
+independently.

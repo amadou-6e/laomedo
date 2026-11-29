@@ -30,6 +30,7 @@ from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_PROGRESS_QUEUE_SIZE,
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
+from laomedo.github.connections.errors import GitHubConnectionError
 
 
 class ProviderGraphBody:
@@ -231,7 +232,13 @@ class ProviderCanvasRoutes:
                 UUID(str(user.id)), snapshot.id, snapshot.data
             )
             admission = await self.executor.check_registered(prepared, scope=scope)
-        except (ValueError, KeyError, GraphWorkerError, ProviderConnectionError):
+        except (
+            ValueError,
+            KeyError,
+            GraphWorkerError,
+            ProviderConnectionError,
+            GitHubConnectionError,
+        ):
             raise HTTPException(
                 422, detail={"code": "isolated_graph_unsupported"}
             ) from None

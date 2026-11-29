@@ -49,6 +49,9 @@ repeat the check. Expiry withholds output and drains cleanup without replay.
 Browser run and stop requests require the private policy's same-origin and CSRF
 proof before parsing their bodies. Cancelling cleanup remains possible after
 revocation; revocation cannot restore authority for another effect.
+Canvas preparation maps refused GitHub selections and untrusted source to the
+same fixed unsupported-graph response, without reflecting rejected input or
+creating an execution job.
 
 ## Layout and responsibilities
 
