@@ -65,16 +65,20 @@ class ProviderGraphExecutor:
         self.final_evidence = {}
         self.github_instance = None
         self.start_lock = asyncio.Lock()
+        self.startup_task = None
 
     async def start(self):
         """Retire old broker grants under the caller's exclusive process ownership."""
         async with self.start_lock:
             if self.github_nodes is None or self.github_instance is not None:
                 return
-            await asyncio.to_thread(
-                self.github_nodes.mediation.revoke_lease_scope,
-                GITHUB_NODE_LEASE_SCOPE,
+            self.startup_task = asyncio.create_task(
+                asyncio.to_thread(
+                    self.github_nodes.mediation.revoke_lease_scope,
+                    GITHUB_NODE_LEASE_SCOPE,
+                )
             )
+            await self._finish_preparation(self.startup_task)
             self.github_instance = str(uuid4())
 
     def browser(self, owner):
@@ -444,6 +448,10 @@ class ProviderGraphExecutor:
         preparation = asyncio.create_task(
             asyncio.to_thread(self.controllers.prepare_graph, capability, graph_digest)
         )
+        return await self._finish_preparation(preparation)
+
+    async def _finish_preparation(self, preparation):
+        """Settle actual preparation before preserving cancellation or retrying it."""
         cancelled = False
         while not preparation.done():
             try:

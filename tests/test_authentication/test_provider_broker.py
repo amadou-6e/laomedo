@@ -5,6 +5,7 @@ import asyncio
 from importlib.util import find_spec
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
@@ -195,6 +196,9 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PrivateSessionError):
             rival._claim_process()
 
+    @unittest.skipUnless(
+        sys.platform == "win32", "Native broker process locks are Windows-only"
+    )
     async def test_stale_grants_are_retired_only_under_exclusive_broker_ownership(self):
         self.private_fixture = PrivateBrowserRuntime(
             PrivateBrowserSettings(
@@ -213,6 +217,9 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.runtime.ready)
         self.assertIsNone(self.private_fixture._owner_file)
 
+    @unittest.skipUnless(
+        sys.platform == "win32", "Native broker process locks are Windows-only"
+    )
     async def test_failed_grant_startup_never_exposes_readiness_or_keeps_process_lock(
         self,
     ):

@@ -189,6 +189,41 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.executor.github_instance)
         self.jobs.create_job.assert_not_awaited()
 
+    async def test_cancelled_scope_retirement_settles_before_retry_can_become_ready(
+        self,
+    ):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def retire(scope):
+            calls.append(scope)
+            if len(calls) == 1:
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("fixture startup was not released")
+
+        store = SimpleNamespace(revoke_lease_scope=Mock(side_effect=retire))
+        self.executor.github_nodes = SimpleNamespace(mediation=store)
+        startup = asyncio.create_task(self.executor.start())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+            startup.cancel()
+            retry = asyncio.create_task(self.executor.start())
+            await asyncio.sleep(0)
+            self.assertFalse(startup.done())
+            self.assertFalse(retry.done())
+            self.assertFalse(self.executor.startup_task.done())
+            self.assertIsNone(self.executor.github_instance)
+            self.assertEqual(len(calls), 1)
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await startup
+        await retry
+        self.assertIsNotNone(self.executor.github_instance)
+        self.assertEqual(calls, [GITHUB_NODE_LEASE_SCOPE, GITHUB_NODE_LEASE_SCOPE])
+
     async def test_native_job_barrier_precedes_worker_and_keeps_existing_response_shape(
         self,
     ):

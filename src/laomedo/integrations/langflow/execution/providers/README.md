@@ -33,6 +33,9 @@ Reconciliation never reopens authority or repeats a provider request.
 creating this broker instance's identity. The application calls it only after
 entering the exclusive broker lifespan, before marking itself ready. Repeated
 startup on the same executor is idempotent and cannot revoke an active job.
+Cancellation retains and settles the actual startup thread while holding the
+startup lock before it can propagate or a retry can become ready. The same
+`_finish_preparation` method preserves that rule for native preparation.
 `ProviderGitHubRun.grant_for` registers the actual write attempt, lazily owns one
 `GitHubNodeGrantIssuer`, and starts its bounded-lease renewal task. It is a
 host-only method, not a worker route. `close` inactivates all attempts and the
