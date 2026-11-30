@@ -127,6 +127,18 @@ class ProviderGraphDispatcher:
                 status=409,
                 payload={"status": "failed", "error_category": code},
             )
+        except Exception:
+            if operation_receipt is None:
+                raise
+            # Unexpected post-check failures still cannot discard a possible
+            # write or release the private result buffered behind this receipt.
+            return ProviderWorkerReply(
+                request_id=call.request_id,
+                status=200,
+                payload=self._operation_payload(
+                    call, operation_receipt, private_allowed=False
+                ),
+            )
 
     def _record_failure(self, call, code, *, admitted=False):
         """Retain safe diagnostic identity; an unknown effect cannot be overwritten."""

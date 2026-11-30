@@ -55,6 +55,14 @@ authorization before delivering any private bytes. Loss of either fence yields
 the existing minimal masked unknown/failed envelope rather than a generic lost
 reply. No grant, account, repository URL or retry authority is accepted from the
 worker. Renewal failures retain only a safe code for this result path.
+A fresh pre-dispatch refusal first checks the local effect journal for this exact
+job/vertex/intent. A prior possible or confirmed effect keeps a masked unknown
+outcome; only proven absence or a rejected effect permits failed. Journal-read
+failure stays unknown. This lookup cannot dispatch, revive authority or replay.
+Operation waits use the actual job deadline so multi-step PR effects can settle;
+the pipe remains occupied until settlement or that deadline. Credential and HTTP
+suboperations keep their existing finite bounds. Timeout is uncertainty, never
+permission to retry. Unexpected post-check exceptions also mask the receipt.
 
 `ProviderOperationFailure` in `models.py` projects host-observed failures into
 the existing three-field job metadata. The dispatcher records masked unknown

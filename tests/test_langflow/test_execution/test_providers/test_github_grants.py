@@ -39,12 +39,16 @@ from laomedo.github.node_runs.operations import GitHubWriteSession
 from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.store import MediationStore
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.dispatcher import (
+    ProviderGraphDispatcher,
+)
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
 from test_github.test_connections.fixtures import (
     ConnectionOAuthFactory,
     ConnectionVaultFixture,
 )
 from test_github.test_issues.provider import FakeGitHub
+from test_github.test_pull_requests.provider import FakeGitHub as FakePRGitHub
 
 
 class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -272,7 +276,7 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         refused = await self.operation_result(
             self.operation_call(changes={"title": "Conflicting change"})
         )
-        self.assertEqual(refused["operation"]["status"], "failed")
+        self.assertEqual(refused["operation"]["status"], "unknown")
         self.assertEqual(self.effects.patch_count, 1)
 
     async def test_cached_prior_effect_is_masked_unknown_when_outer_release_is_lost(
@@ -316,7 +320,130 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["operation"]["status"], "unknown")
         self.assertEqual(self.effects.patch_count, 1)
         again = await self.operation_result()
-        self.assertEqual(again["operation"]["status"], "failed")
+        self.assertEqual(again["operation"]["status"], "unknown")
+        self.assertEqual(self.effects.patch_count, 1)
+
+    async def reopen_selection(self, *, kind="issue", operations=("modify",)):
+        self.bridge.close()
+        await self.bridge.drain()
+        self.job = uuid4()
+        self.prepared.job.job_id = self.job
+        self.selection = self.selection.model_copy(
+            update={"kind": kind, "operations": operations}
+        )
+        self.prepared.github_nodes = (self.selection,)
+        self.bridge = ProviderGitHubRun(
+            self.authority,
+            self.nodes,
+            self.prepared,
+            SimpleNamespace(scope=self.scope, check=self.check),
+            service_instance="synthetic-native-broker-instance",
+        )
+        approval, _ = await self.authority.prepare(
+            self.scope, self.flow, self.prepared.job.graph, self.prepared.github_nodes
+        )
+        await self.bridge.open(approval)
+
+    async def test_pr_modify_uses_expected_digest_and_pins_head_base_through_owner(
+        self,
+    ):
+        await self.reopen_selection(kind="pr")
+        self.effects = FakePRGitHub()
+        self.nodes.transport = self.effect_transport
+        read = ProviderWorkerCall(
+            request_id=1,
+            action="private_github",
+            vertex_id="private",
+            body={"labels": [], "state": "all", "number": 1},
+        )
+        initial = await self.bridge.inspect(read)
+        call = self.operation_call()
+        call = call.model_copy(
+            update={"body": {**call.body, "expected": initial["content_digest"]}}
+        )
+        result = await self.operation_result(call)
+        self.assertEqual(result["operation"]["status"], "succeeded")
+        self.assertEqual(result["pr"]["title"], "Approved change")
+        self.assertEqual(await self.operation_result(call), result)
+        self.assertEqual(len(self.effects.writes), 1)
+        self.effects.prs[1]["head"]["ref"] = "different-head"
+        refused = await self.operation_result(
+            self.operation_call(request_id="new-intent")
+        )
+        self.assertEqual(refused["operation"]["status"], "failed")
+        self.assertEqual(len(self.effects.writes), 1)
+
+    async def test_close_uses_the_exact_approved_action_through_owner(self):
+        await self.reopen_selection(operations=("close",))
+        self.nodes.transport = self.effect_transport
+        call = self.operation_call()
+        call = call.model_copy(
+            update={
+                "body": {
+                    **call.body,
+                    "operation": {"action": "close", "request_id": "close-intent"},
+                }
+            }
+        )
+        result = await self.operation_result(call)
+        self.assertEqual(result["operation"]["status"], "succeeded")
+        self.assertEqual(result["issue"]["state"], "closed")
+        self.assertEqual(await self.operation_result(call), result)
+        self.assertEqual(self.effects.patch_count, 1)
+
+    async def test_real_dispatcher_bridge_release_and_unexpected_postcheck_failure(
+        self,
+    ):
+        self.nodes.transport = self.effect_transport
+        admission = SimpleNamespace(check_dispatch=Mock())
+        controllers = SimpleNamespace(
+            graph_runs=SimpleNamespace(
+                plan=Mock(return_value=SimpleNamespace(nodes=()))
+            )
+        )
+        dispatcher = ProviderGraphDispatcher(
+            controllers,
+            "synthetic-capability",
+            "synthetic-digest",
+            admission=admission,
+            private_github=self.bridge,
+        )
+        result = await asyncio.to_thread(dispatcher.request, self.operation_call())
+        self.assertEqual(result.status, 200)
+        self.assertEqual(result.payload["issue"]["title"], "Approved change")
+        admission.check_dispatch.side_effect = [
+            None,
+            RuntimeError("synthetic private detail must not escape"),
+        ]
+        masked = await asyncio.to_thread(dispatcher.request, self.operation_call())
+        self.assertEqual(masked.status, 200)
+        self.assertIsNone(masked.payload["issue"])
+        self.assertEqual(masked.payload["operation"]["status"], "unknown")
+        self.assertEqual(self.effects.patch_count, 1)
+        self.assertEqual(
+            next(iter(dispatcher.failures.values()))["code"], "issue_write_unknown"
+        )
+
+    async def test_unreadable_journal_cannot_turn_a_refusal_into_proven_failure(self):
+        with patch.object(
+            self.nodes.mediation,
+            "effect",
+            side_effect=OSError("synthetic private detail"),
+        ):
+            self.bridge.renewal_failure = GitHubRepositoryAccessError.code
+            result = await self.operation_result()
+        self.assertIsNone(result["issue"])
+        self.assertEqual(result["operation"]["status"], "unknown")
+
+    async def test_closed_owner_cannot_erase_a_prior_confirmed_intent(self):
+        self.nodes.transport = self.effect_transport
+        self.assertEqual(
+            (await self.operation_result())["operation"]["status"], "succeeded"
+        )
+        self.bridge.close()
+        result = await self.operation_result()
+        self.assertIsNone(result["issue"])
+        self.assertEqual(result["operation"]["status"], "unknown")
         self.assertEqual(self.effects.patch_count, 1)
 
     async def test_actual_app_permission_denial_and_upgrade_compose_through_owner(self):

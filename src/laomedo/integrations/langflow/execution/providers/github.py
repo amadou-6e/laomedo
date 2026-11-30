@@ -238,6 +238,26 @@ class ProviderGitHubRun:
                 return selected.kind
         raise GitHubNodeAuthorizationError()
 
+    def _refused_intent(self, request, attempt):
+        """A new refusal cannot erase an earlier effect for the same intent.
+
+        This local journal read neither resolves credentials nor restores grants.
+        An unreadable receipt remains uncertain rather than proving non-dispatch.
+        """
+        try:
+            previous = self.reader.mediation.effect(
+                str(request.job_id), request.effect_id()
+            )
+        except Exception:
+            attempt.observe_outcome("unknown")
+            return
+        status = (
+            "failed"
+            if previous is None or previous.get("state") == "rejected"
+            else "unknown"
+        )
+        attempt.observe_outcome(status)
+
     async def operate(self, request, attempt):
         """Run one finite effect through existing custody, grant and retained owner."""
         if (
@@ -267,7 +287,7 @@ class ProviderGitHubRun:
             async with lock:
                 await self.check()
                 if self.renewal_failure is not None:
-                    attempt.observe_outcome("failed")
+                    self._refused_intent(request, attempt)
                     return receipt.with_failure(self.renewal_failure)
                 grant = await self.grant_for(session)
                 executing = True
@@ -279,7 +299,7 @@ class ProviderGitHubRun:
                 return receipt
         except Exception as error:
             if not executing or session.refused_before_dispatch(error):
-                attempt.observe_outcome("failed")
+                self._refused_intent(request, attempt)
             code = self.renewal_failure or session.failure_code(error)
             return receipt.with_failure(code)
         finally:
@@ -298,23 +318,30 @@ class ProviderGitHubRun:
         attempt = GitHubWriteAttempt(
             deadline=deadline, clock=self.authority.monotonic_time
         )
-        attempt.waiting()
         receipt = GitHubNodeOperationReceipt(
             kind=self._operation_kind(request.vertex_id),
             mask_unknown=attempt.mask_unknown,
         )
         remaining = deadline - self.authority.monotonic_time()
         if self.closed or not self.loop.is_running() or remaining <= 0:
-            attempt.observe_outcome("failed")
+            self._refused_intent(request, attempt)
             return receipt
-        pending = asyncio.run_coroutine_threadsafe(
-            self.operate(request, attempt), self.loop
-        )
         try:
+            attempt.waiting()
+        except GitHubNodeAuthorizationError:
+            self._refused_intent(request, attempt)
+            return receipt
+        operation = self.operate(request, attempt)
+        pending = None
+        try:
+            pending = asyncio.run_coroutine_threadsafe(operation, self.loop)
             return pending.result(timeout=remaining)
         except Exception as error:
             attempt.mask_unknown()
-            pending.cancel()
+            if pending is None:
+                operation.close()
+            else:
+                pending.cancel()
             code = (
                 error.code
                 if isinstance(error, GitHubConnectionError)
