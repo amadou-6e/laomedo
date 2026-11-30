@@ -1,5 +1,6 @@
 """Authenticated local clients never delegate credential delivery to a proxy."""
 
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -66,7 +67,9 @@ class LocalGitHubClientTests(TestCase):
         self.addCleanup(self.origin.close)
         self.proxy = ClientListener()
         self.addCleanup(self.proxy.close)
-        self.enterContext(
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        contexts.enter_context(
             patch.dict(
                 os.environ,
                 {
