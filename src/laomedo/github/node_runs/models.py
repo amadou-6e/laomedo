@@ -1,4 +1,4 @@
-"""Saved-account graph-run contracts; none is a reusable credential or grant."""
+"""Saved-account wire contracts and explicitly excluded host-only authority."""
 
 from typing import Literal
 from hashlib import sha256
@@ -242,6 +242,7 @@ class GitHubNodeGrant(BaseModel):
             self.admission.selection.number is None
             or not self.admission.selection.operations
             or not self.binding.grant_id
+            or not self.binding.run_id
             or not all(
                 value.get_secret_value()
                 for value in (self.reference, self.token, self.lease_token)

@@ -9,3 +9,6 @@ GITHUB_NODE_PENDING_PER_OWNER_LIMIT = 32
 
 # One current-proof lookup for an already admitted write, bounded by its job too.
 GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS = 15
+
+# Mediation's fixed maximum lease; each renewal is also capped by the actual job.
+GITHUB_NODE_GRANT_SECONDS = 60

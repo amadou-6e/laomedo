@@ -10,6 +10,8 @@ wired into the native canvas.
 and inspection, including the PR account selector and viewer. Both use the
 existing domain gateways and the same bounded credential-custody and response
 fences; there is no separate saved-account PR reader.
+Its optional monotonic `clock` dependency is passed unchanged to each canonical
+read session; production defaults remain the standard monotonic clock.
 
 It depends on [`../connections/`](../connections/README.md) only through
 `GitHubConnectionService` public methods (`authorize_read`, `authorize_operation`, `selected_repository`,
@@ -209,3 +211,23 @@ do not require write permission. `GitHubRunAuthority.monotonic_time` provides th
 same monotonic deadline clock through an owner method instead of exposing the
 authority's internal clock implementation to callers. Lease issuance/renewal,
 masked result delivery and normal launch activation remain unfinished.
+
+`GitHubNodeGrantIssuer` in `operations.py` owns one admitted job's exact grants.
+`issue` registers the attempt before awaiting, checks current operation access,
+and serializes issuance per vertex. PR grants pin a fresh host-read head/base;
+Issue grants name only their admitted issue. References and lease tokens are
+unique per vertex and never leave the host. `renew` rechecks current authority
+and App permissions and uses `renew_lease` with the actual job deadline; it never
+uses an uncapped grant renewal. `current` is the synchronous journal admission
+callback and never calls into the event loop while SQLite holds a transaction.
+`close` inactivates every registered attempt before cleanup can await. After all
+retained issuance, renewal and delivery threads settle, `revoke` retires the run's
+grants. The caller must use its retained `run_in_thread` owner for all those
+threads. Startup must revoke the broker's old lease scope under exclusive broker
+ownership before this issuer is activated. The issuer does not acquire that
+ownership, expose a route or start a renewal loop by itself.
+
+`GitHubRunAuthority.worker_capability_current` exposes a synchronous check of the
+actual job/vertex capability and deadline for this journal callback. It does not
+replace online account checks or the initiating profile/lease revalidation used
+by credential custody.

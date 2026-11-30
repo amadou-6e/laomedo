@@ -72,11 +72,14 @@ class GitHubNodeReadSession:
 class GitHubNodeAccess:
     """Private browser discovery/details, with no graph execution or write grant."""
 
-    def __init__(self, connections, mediation, *, transport=GitHubRestTransport):
+    def __init__(
+        self, connections, mediation, *, transport=GitHubRestTransport, clock=monotonic
+    ):
         """Compose the connection service, read-only mediation store and REST transport."""
         self.connections = connections
         self.mediation = mediation
         self.transport = transport
+        self.clock = clock
 
     def refuse_grant(self, reference):
         """This browser-read capability cannot resolve any operation grant."""
@@ -137,7 +140,11 @@ class GitHubNodeAccess:
             scope, connection_id, selected.id
         )
         session = GitHubNodeReadSession(
-            self.connections, scope, authorization, loop=asyncio.get_running_loop()
+            self.connections,
+            scope,
+            authorization,
+            loop=asyncio.get_running_loop(),
+            clock=self.clock,
         )
         runner = run_in_thread if run_in_thread is not None else asyncio.to_thread
         payload = await runner(

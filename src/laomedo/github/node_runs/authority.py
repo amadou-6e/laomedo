@@ -296,6 +296,14 @@ class GitHubRunAuthority:
         """Return the authority's deadline clock without exposing its implementation."""
         return self.clock()
 
+    def worker_capability_current(self, capability, *, job_id, vertex_id):
+        """Check the exact live worker without online I/O or a commit-lock cycle."""
+        try:
+            self._worker_binding(capability, job_id, vertex_id)
+        except GitHubNodeAuthorizationError:
+            return False
+        return True
+
     def validate_job_graph(self, job_id, graph):
         """Refuse a changed effective worker graph before its first vertex executes."""
         run = self.run_for_job(job_id)

@@ -3,6 +3,8 @@
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from math import isfinite
+from hmac import compare_digest
+import secrets
 from threading import Lock
 from time import monotonic
 
@@ -10,11 +12,17 @@ from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.github.node_runs.access import GitHubNodeReadSession
 from laomedo.github.node_runs.worker_access import GitHubWorkerWriteSession
+from laomedo.github.node_runs.worker_access import GitHubWorkerReadSession
+from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubWorkerReadRequest
+from laomedo.github.models import GitHubGrantBinding
+from pydantic import SecretStr
 from laomedo.github.node_runs.settings import (
     GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS,
+    GITHUB_NODE_GRANT_SECONDS,
 )
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.github.pull_requests.gateway import GitHubPRGateway
+from laomedo.host.mediation.store import MediationStore
 
 
 class GitHubWriteAttempt:
@@ -180,3 +188,217 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
             operation=operation,
             **kwargs,
         )
+
+
+class GitHubNodeGrantIssuer:
+    """One admitted job's host-only leases; its caller retains all inner threads."""
+
+    def __init__(
+        self, authority, reader, capability, job_id, *, lease_scope, service_instance
+    ):
+        self.authority, self.reader = authority, reader
+        self.capability, self.job_id = capability, job_id
+        self.run = authority.run_for_job(job_id)
+        if (
+            self.run is None
+            or self.run.worker_deadline is None
+            or self.run.worker_deadline <= authority.monotonic_time()
+            or not isinstance(capability, SecretStr)
+            or not all(
+                isinstance(value, str) and value
+                for value in (lease_scope, service_instance)
+            )
+        ):
+            raise GitHubNodeAuthorizationError()
+        self.deadline = self.run.worker_deadline
+        self.lease_scope, self.service_instance = lease_scope, service_instance
+        self.closed = False
+        self.grants = {}
+        self.locks = {}
+        self.attempts = set()
+        self.mediation = MediationStore(
+            reader.mediation.path,
+            now=reader.mediation.now,
+            monotonic=authority.monotonic_time,
+            connection_is_current=self.current,
+        )
+
+    def current(self, connection_id, generation, repository):
+        """Keep the mediation transaction synchronous; never bridge to the loop."""
+        if (
+            self.closed
+            or self.authority.monotonic_time() >= self.deadline
+            or self.authority.run_for_job(self.job_id) is not self.run
+        ):
+            return False
+        return any(
+            str(node.selection.connection_id) == connection_id
+            and node.generation == generation
+            and node.selection.repository.full_name == repository
+            and self.authority.worker_capability_current(
+                self.capability,
+                job_id=self.job_id,
+                vertex_id=node.selection.vertex_id,
+            )
+            and self.reader.connections.run_generation_current(
+                self.run.scope.owner_id,
+                node.selection.connection_id,
+                generation,
+                node.selection.repository,
+            )
+            for node in self.run.nodes
+        )
+
+    def _require_session(self, session):
+        """Refuse another job, authority or custody owner even before a read."""
+        if (
+            self.closed
+            or session.authority is not self.authority
+            or session.reader is not self.reader
+            or session.request.job_id != self.job_id
+            or session.deadline > self.deadline
+            or not isinstance(session.capability, SecretStr)
+            or not compare_digest(
+                session.capability.get_secret_value().encode("utf-8"),
+                self.capability.get_secret_value().encode("utf-8"),
+            )
+            or self.authority.run_for_job(self.job_id) is not self.run
+        ):
+            raise GitHubNodeAuthorizationError()
+        session.attempt.check_active()
+
+    async def issue(self, session, *, run_in_thread):
+        """Issue once per vertex, pinning fresh host PR metadata when needed."""
+        self._require_session(session)
+        self.attempts.add(session.attempt)
+        lock = self.locks.setdefault(session.request.vertex_id, asyncio.Lock())
+        async with lock:
+            self._require_session(session)
+            access = await session.prepare()
+            await session.current_read_session()
+            self._require_session(session)
+            existing = self.grants.get(session.request.vertex_id)
+            if existing is not None:
+                return existing
+            pr = None
+            if access.selection.kind == "pr":
+                result = await self.reader.read(
+                    access.scope,
+                    access.selection.connection_id,
+                    kind="pr",
+                    action="inspect",
+                    repository_url="https://github.com/"
+                    + access.selection.repository.full_name,
+                    labels=session.request.labels,
+                    state=session.request.state,
+                    number=access.selection.number,
+                    run_in_thread=run_in_thread,
+                )
+                pr = result.payload["pr"]
+                await session.current_read_session()
+            self._require_session(session)
+            grant = await run_in_thread(self._issue, session, pr)
+            self._require_session(session)
+            self.grants[session.request.vertex_id] = grant
+            return grant
+
+    def _issue(self, session, pr):
+        """Run on the retained host thread; journal even a caller's lost reply."""
+        self._require_session(session)
+        admitted = session.admission
+        selection = admitted.selection
+        kwargs = (
+            {"target_issues": {selection.number}}
+            if selection.kind == "issue"
+            else {
+                "target_prs": {selection.number: pr["base"]},
+                "branch": pr["head"]["branch"],
+            }
+        )
+        lease = secrets.token_urlsafe(32)
+        grant_id, token = self.mediation.issue(
+            run_id=str(self.job_id),
+            invocation_id=selection.vertex_id,
+            repository=selection.repository.full_name,
+            operations={
+                "issue_update" if selection.kind == "issue" else "pr_node_update"
+            },
+            ttl_seconds=GITHUB_NODE_GRANT_SECONDS,
+            lease_token=lease,
+            lease_scope=self.lease_scope,
+            service_instance=self.service_instance,
+            connection_id=str(selection.connection_id),
+            connection_generation=admitted.generation,
+            expires_not_after_monotonic=min(self.deadline, session.deadline),
+            **kwargs,
+        )
+        return GitHubNodeGrant(
+            binding=GitHubGrantBinding(grant_id=grant_id, run_id=str(self.job_id)),
+            admission=admitted,
+            reference=SecretStr(secrets.token_urlsafe(32)),
+            token=SecretStr(token),
+            lease_token=SecretStr(lease),
+        )
+
+    async def renew(self, *, run_in_thread):
+        """Refresh each unique live lease only within the actual job deadline."""
+        try:
+            if self.closed:
+                raise GitHubNodeAuthorizationError()
+            for vertex_id, grant in tuple(self.grants.items()):
+                if self.closed:
+                    raise GitHubNodeAuthorizationError()
+                request = GitHubWorkerReadRequest(
+                    job_id=self.job_id,
+                    vertex_id=vertex_id,
+                    labels=[],
+                    state="all",
+                    number=grant.admission.selection.number,
+                )
+                session = GitHubWorkerReadSession(
+                    self.authority, self.capability, request
+                )
+                access = await session.authorize()
+                await self.reader.connections.authorize_operation(
+                    access.scope,
+                    access.selection.connection_id,
+                    access.selection.repository.id,
+                    kind=access.selection.kind,
+                )
+                await session.revalidate()
+                await run_in_thread(self._renew, grant)
+        except BaseException:
+            self.close()
+            raise
+
+    def _renew(self, grant):
+        """Use exact-lease renewal, whose success requires exactly one grant row."""
+        selected = grant.admission.selection
+        if not self.current(
+            str(selected.connection_id),
+            grant.admission.generation,
+            selected.repository.full_name,
+        ):
+            raise GitHubNodeAuthorizationError()
+        if not self.mediation.renew_lease(
+            run_id=str(self.job_id),
+            lease_token=grant.lease_token.get_secret_value(),
+            lease_scope=self.lease_scope,
+            ttl_seconds=GITHUB_NODE_GRANT_SECONDS,
+            expires_not_after_monotonic=self.deadline,
+        ):
+            raise GitHubNodeAuthorizationError()
+
+    def close(self):
+        """Inactivate before any await; a possible dispatch remains possible."""
+        self.closed = True
+        for attempt in self.attempts:
+            attempt.deactivate()
+
+    def revoke(self):
+        """Retire all grants after the owner has drained every retained thread."""
+        if not self.closed:
+            raise GitHubNodeAuthorizationError()
+        count = self.mediation.revoke_run(str(self.job_id))
+        self.grants.clear()
+        return count

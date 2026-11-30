@@ -1,6 +1,7 @@
 """Current effect lifecycle guard; no HTTP, model or live integration acceptance."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import asyncio
 import json
 from pathlib import Path
@@ -12,12 +13,14 @@ from uuid import uuid4
 from pydantic import SecretStr, ValidationError
 
 from laomedo.github.models import GitHubGrantBinding
+from laomedo.github.connections.errors import GitHubAppPermissionsRequired
 from laomedo.github.node_runs.access import GitHubNodeAccess
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.github.node_runs.operations import GitHubWriteAttempt
 from laomedo.github.node_runs.operations import GitHubWriteSession
+from laomedo.github.node_runs.operations import GitHubNodeGrantIssuer
 from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubNodeSelection
 from laomedo.github.node_runs.models import GitHubWorkerOperationRequest
 from laomedo.github.pull_requests.models import PRContextOperation
@@ -199,7 +202,10 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             connection_is_current=self.connection_current,
         )
         self.reader = GitHubNodeAccess(
-            self.connections, self.mediation, transport=self.transport
+            self.connections,
+            self.mediation,
+            transport=self.transport,
+            clock=lambda: self.now,
         )
         self.http = []
         self.before_http = None
@@ -228,7 +234,14 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
         return self.provider.open(request, timeout=timeout)
 
     async def prepare(
-        self, *, kind="issue", action="modify", changes=None, expected=None
+        self,
+        *,
+        kind="issue",
+        action="modify",
+        changes=None,
+        expected=None,
+        deadline=50.0,
+        extra_vertex=False,
     ):
         if kind == "issue":
             from test_github.test_issues.provider import FakeGitHub
@@ -244,19 +257,24 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             operations=("modify", "close"),
         )
         scope = self.connections.scope()
+        selections = [selection]
+        if extra_vertex:
+            selections.append(
+                selection.model_copy(update={"vertex_id": "another", "number": 2})
+            )
         reference, _ = await self.authority.prepare(
-            scope, self.flow, self.graph, [selection]
+            scope, self.flow, self.graph, selections
         )
         await self.authority.admit(
             reference,
             scope,
             flow_id=self.flow,
             graph=self.graph,
-            selections=(selection,),
+            selections=tuple(selections),
             job_id=self.job,
             approved=True,
         )
-        capability = self.authority.issue_worker(self.job, deadline=50.0)
+        capability = self.authority.issue_worker(self.job, deadline=deadline)
         operation = {"action": action, "request_id": "intent-1"}
         if action == "modify":
             operation["changes"] = changes or {"title": "Updated"}
@@ -272,7 +290,7 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             expected=expected,
         )
         self.session = GitHubWriteSession(
-            self.authority, self.reader, capability, request, deadline=50.0
+            self.authority, self.reader, capability, request, deadline=deadline
         )
         await self.session.prepare()
         kwargs = (
@@ -288,7 +306,7 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             ttl_seconds=60,
             connection_id=str(self.connections.connection),
             connection_generation=1,
-            expires_not_after_monotonic=50.0,
+            expires_not_after_monotonic=deadline,
             **kwargs,
         )
         self.grant = GitHubNodeGrant(
@@ -486,3 +504,215 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(GitHubNodeAuthorizationError):
                 await session.prepare()
         self.assertEqual(self.http, [])
+
+    def issuer(self):
+        return GitHubNodeGrantIssuer(
+            self.authority,
+            self.reader,
+            self.session.capability,
+            self.job,
+            lease_scope="github-nodes",
+            service_instance="synthetic-broker-instance",
+        )
+
+    async def test_issuer_uses_distinct_per_vertex_leases_and_renews_exactly_one_row(
+        self,
+    ):
+        await self.prepare(deadline=150.0, extra_vertex=True)
+        issuer = self.issuer()
+        first = await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        other_request = self.session.request.model_copy(
+            update={"vertex_id": "another", "number": 2}
+        )
+        other = GitHubWriteSession(
+            self.authority,
+            self.reader,
+            self.session.capability,
+            other_request,
+            deadline=150.0,
+        )
+        second = await issuer.issue(other, run_in_thread=asyncio.to_thread)
+        self.assertNotEqual(first.lease_token, second.lease_token)
+        self.assertNotEqual(first.reference, second.reference)
+        self.assertIs(
+            await issuer.issue(self.session, run_in_thread=asyncio.to_thread), first
+        )
+        self.now = 40.0
+        await issuer.renew(run_in_thread=asyncio.to_thread)
+        with closing(issuer.mediation._connect()) as db:
+            rows = db.execute(
+                "SELECT expires_monotonic,operations FROM grants WHERE grant_id IN (?,?)",
+                (first.binding.grant_id, second.binding.grant_id),
+            ).fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["expires_monotonic"] == 100.0 for row in rows))
+        self.assertTrue(
+            all(json.loads(row["operations"]) == ["issue_update"] for row in rows)
+        )
+        self.grant = first
+        self.assertEqual(
+            (await asyncio.to_thread(self.session.execute, first, issuer.mediation))[
+                "operation"
+            ]["status"],
+            "succeeded",
+        )
+        issuer.close()
+        self.assertEqual(await asyncio.to_thread(issuer.revoke), 3)
+        self.assertFalse(
+            issuer.current(str(self.connections.connection), 1, "owner/repo")
+        )
+
+    async def test_issuer_renewal_cannot_extend_or_resurrect_the_actual_job_deadline(
+        self,
+    ):
+        await self.prepare(deadline=70.0)
+        issuer = self.issuer()
+        grant = await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        self.now = 50.0
+        await issuer.renew(run_in_thread=asyncio.to_thread)
+        with closing(issuer.mediation._connect()) as db:
+            row = db.execute(
+                "SELECT expires_monotonic FROM grants WHERE grant_id=?",
+                (grant.binding.grant_id,),
+            ).fetchone()
+        self.assertEqual(row[0], 70.0)
+        self.now = 70.0
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await issuer.renew(run_in_thread=asyncio.to_thread)
+        self.now = 65.0
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await issuer.renew(run_in_thread=asyncio.to_thread)
+        self.assertFalse(self.session.attempt.deactivate())
+
+    async def test_expired_grant_is_not_resurrected_while_job_is_still_live(self):
+        await self.prepare(deadline=150.0)
+        issuer = self.issuer()
+        grant = await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        self.now = 60.0
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await issuer.renew(run_in_thread=asyncio.to_thread)
+        with closing(issuer.mediation._connect()) as db:
+            row = db.execute(
+                "SELECT expires_monotonic FROM grants WHERE grant_id=?",
+                (grant.binding.grant_id,),
+            ).fetchone()
+        self.assertEqual(row[0], 60.0)
+        self.assertTrue(issuer.closed)
+        self.assertFalse(self.session.attempt.deactivate())
+
+    async def test_issuer_pins_host_pr_head_base_and_denies_changed_target(self):
+        await self.prepare(kind="pr")
+        self.provider.prs[1]["head"]["ref"] = "host-read-branch"
+        issuer = self.issuer()
+        grant = await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        with closing(issuer.mediation._connect()) as db:
+            row = db.execute(
+                "SELECT branch FROM grants WHERE grant_id=?", (grant.binding.grant_id,)
+            ).fetchone()
+            target = db.execute(
+                "SELECT number,base FROM pr_targets WHERE grant_id=?",
+                (grant.binding.grant_id,),
+            ).fetchone()
+        self.assertEqual(row[0], "host-read-branch")
+        self.assertEqual(tuple(target), (1, "main"))
+        self.provider.prs[1]["head"]["ref"] = "another-branch"
+        result = await asyncio.to_thread(self.session.execute, grant, issuer.mediation)
+        self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(self.provider.writes, [])
+
+    async def test_issuer_refuses_old_capability_after_worker_reissue(self):
+        await self.prepare()
+        issuer = self.issuer()
+        grant = await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        self.authority.revoke_worker(self.job)
+        self.authority.issue_worker(self.job, deadline=50.0)
+        self.assertFalse(
+            issuer.current(str(self.connections.connection), 1, "owner/repo")
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await issuer.renew(run_in_thread=asyncio.to_thread)
+        self.assertFalse(
+            issuer.current(
+                str(self.connections.connection),
+                grant.admission.generation,
+                "owner/repo",
+            )
+        )
+
+    async def test_lost_issuance_reply_is_revoked_after_actual_inner_thread_settles(
+        self,
+    ):
+        await self.prepare()
+        issuer = self.issuer()
+        committed, release = Event(), Event()
+        original = issuer._issue
+        pending = set()
+
+        def hold_issued(*args):
+            result = original(*args)
+            committed.set()
+            if not release.wait(3):
+                raise AssertionError("fixture grant thread was not released")
+            return result
+
+        async def retained(operation, *args):
+            task = asyncio.create_task(asyncio.to_thread(operation, *args))
+            pending.add(task)
+            return await asyncio.shield(task)
+
+        issuer._issue = hold_issued
+        issuing = asyncio.create_task(
+            issuer.issue(self.session, run_in_thread=retained)
+        )
+        try:
+            self.assertTrue(await asyncio.to_thread(committed.wait, 2))
+            issuer.close()
+            issuing.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await issuing
+            self.assertTrue(any(not task.done() for task in pending))
+            self.assertEqual(issuer.grants, {})
+        finally:
+            release.set()
+            await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.to_thread(issuer.revoke)
+        with closing(issuer.mediation._connect()) as db:
+            rows = db.execute(
+                "SELECT revoked_at FROM grants WHERE run_id=?", (str(self.job),)
+            ).fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row[0] is not None for row in rows))
+        self.assertFalse(self.session.attempt.deactivate())
+
+    async def test_permission_loss_during_renewal_inactivates_registered_attempts(self):
+        await self.prepare()
+        issuer = self.issuer()
+        await issuer.issue(self.session, run_in_thread=asyncio.to_thread)
+        self.connections.authorize_operation = AsyncMock(
+            side_effect=GitHubAppPermissionsRequired()
+        )
+        with self.assertRaises(GitHubAppPermissionsRequired):
+            await issuer.renew(run_in_thread=asyncio.to_thread)
+        self.assertTrue(issuer.closed)
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            self.session.attempt.before_dispatch()
+        await asyncio.to_thread(issuer.revoke)
+        self.assertFalse(
+            issuer.current(str(self.connections.connection), 1, "owner/repo")
+        )
+
+    async def test_concurrent_issuance_cannot_create_two_vertex_grants(self):
+        await self.prepare()
+        issuer = self.issuer()
+        first, second = await asyncio.gather(
+            issuer.issue(self.session, run_in_thread=asyncio.to_thread),
+            issuer.issue(self.session, run_in_thread=asyncio.to_thread),
+        )
+        self.assertIs(first, second)
+        with closing(issuer.mediation._connect()) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM lease_bindings WHERE run_id=?", (str(self.job),)
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+        issuer.close()
+        await asyncio.to_thread(issuer.revoke)
