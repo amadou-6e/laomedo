@@ -17,7 +17,6 @@ from pydantic import ValidationError
 from laomedo.integrations.langflow.execution.providers.container import (
     DockerProviderGraphWorker,
 )
-from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.integrations.langflow.execution.settings import DOCKER_CONTROL_OUTPUT_BYTES
@@ -33,6 +32,10 @@ from laomedo.integrations.langflow.execution.providers.github import ProviderGit
 from laomedo.integrations.langflow.execution.providers.dispatcher import (
     ProviderGraphDispatcher,
 )
+from laomedo.integrations.langflow.execution.providers.admission import (
+    ProviderRunAdmission,
+)
+from laomedo.agents.connections.models import BrowserProviderSession
 from support.leases import LeaseServiceProcess
 
 
@@ -138,9 +141,11 @@ class SyntheticContainerReader:
             authorization=authorization,
             payload={
                 "issue": {
-                    "repository": "owner/repo",
+                    "repository": self.connections.repository.full_name,
                     "number": 1,
-                    "url": "https://github.com/owner/repo/issues/1",
+                    "url": "https://github.com/"
+                    + self.connections.repository.full_name
+                    + "/issues/1",
                     "title": "Synthetic supervisor read",
                     "body": "Private pipe result",
                     "state": "open",
@@ -198,9 +203,9 @@ class DockerControlOutputTests(unittest.IsolatedAsyncioTestCase):
     ):
         image = os.environ["LAOMEDO_TEST_GRAPH_WORKER_IMAGE"]
         with tempfile.TemporaryDirectory(prefix="laomedo-control-limit-") as directory:
-            runtime = BaseDockerRuntime(
+            runtime = ProviderWorkerFixture(
                 GraphWorkerSettings(image_id=image, lease_state=Path(directory))
-            )
+            ).worker
             for descriptor in (1, 2):
                 with (
                     self.subTest(stream=descriptor),
@@ -252,10 +257,14 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(native.close)
         native.github_graph("issue")
         connections = NodeConnectionFixture()
+        native.graph["nodes"][0]["data"]["node"]["template"]["repository_url"][
+            "value"
+        ] = ("https://github.com/" + connections.repository.full_name)
         authority = GitHubRunAuthority(connections)
         job = native.job(native.graph, private=True)
         fixture = ProviderWorkerFixture(job=job)
         fixture.plan.profile_id = connections.owner
+        fixture.plan.lease_hash = "synthetic-native-lease"
         selection = GitHubNodeSelection(
             vertex_id=native.node["id"],
             kind="issue",
@@ -268,7 +277,13 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
             github_nodes=(selection,), plan=fixture.plan, job=job
         )
         scope = connections.scope()
-        admission = SimpleNamespace(scope=scope, check=scope.revalidate)
+        admission = ProviderRunAdmission(
+            scope,
+            fixture.plan,
+            browser=BrowserProviderSession(
+                profile_id=connections.owner, lease_hash=fixture.plan.lease_hash
+            ),
+        )
         bridge = ProviderGitHubRun(authority, reader, prepared, admission)
         await bridge.open()
         self.addAsyncCleanup(bridge.drain)

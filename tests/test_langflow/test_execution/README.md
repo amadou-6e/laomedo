@@ -14,6 +14,8 @@ Docker cases require an explicitly built `LAOMEDO_TEST_GRAPH_WORKER_IMAGE` and
 otherwise skip explicitly; subprocess checks do not establish container isolation.
 Shared setup stays beside its concern. Tests retain their behavioral assertions;
 no fixture borrows another TestCase's setup.
+The shared lease-service fixture waits for the service's ready publication,
+which follows both initial heartbeats; a partial heartbeat is not readiness.
 
 Consolidation preserves bounded/duplicate-key framing, reply correlation, one-job
 identity, private-read refusal, pinned code and constructor checks, sandbox limits,

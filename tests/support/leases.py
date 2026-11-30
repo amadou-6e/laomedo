@@ -18,7 +18,7 @@ class LeaseServiceProcess:
         self.process = None
 
     def __enter__(self):
-        """Wait for this service's actual heartbeat before tests register containers."""
+        """Wait for service publication after both initial heartbeats are ready."""
         allowed = {
             "PATH",
             "SYSTEMROOT",
@@ -54,7 +54,7 @@ class LeaseServiceProcess:
         )
         deadline = time.monotonic() + 15.0
         try:
-            while not (self.state / "service.alive").exists():
+            while not (self.state / "service.json").exists():
                 if self.process.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("test_lease_service_unavailable")
                 time.sleep(0.05)
