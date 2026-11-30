@@ -453,7 +453,8 @@ class GitHubNodeGrantIssuer:
     def _require_session(self, session):
         """Refuse another job, authority or custody owner even before a read."""
         if (
-            self.closed
+            not isinstance(session, GitHubGrantSession)
+            or self.closed
             or session.authority is not self.authority
             or session.reader is not self.reader
             or session.request.job_id != self.job_id

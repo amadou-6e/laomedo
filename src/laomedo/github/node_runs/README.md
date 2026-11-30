@@ -274,3 +274,7 @@ actions and an explicit host-prepared feedback flag. `reserve` reuses the same
 gateway and ticket journal before any proposal exists. This host flag must come
 from trusted topology admission; no worker payload may set it. The session alone
 does not add a route or admit a feedback cycle.
+Reservation checks current App write permission before starting the Agent: it
+prepares a run that may change the PR. Ordinary private reads remain separate.
+The issuer accepts only the shared grant-session contract, and both concrete
+session types reuse the same per-vertex grant and renewal owner.

@@ -433,6 +433,34 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row[0], request.reservation_id())
         self.assertNotIn("operation", request.model_dump())
         self.assertEqual(self.effects.writes, [])
+        await self.bridge.issuer.renew(run_in_thread=self.bridge.run_in_thread)
+        write_request = GitHubWorkerOperationRequest(
+            job_id=self.job,
+            vertex_id="private",
+            labels=[],
+            state="all",
+            number=1,
+            operation={
+                "action": "modify",
+                "request_id": "another-intent",
+                "changes": {"title": "Scoped"},
+            },
+        )
+        write_session = GitHubWriteSession(
+            self.authority,
+            self.nodes,
+            self.bridge.capability,
+            write_request,
+            deadline=self.prepared.plan.deadline,
+        )
+        self.assertIs(await self.bridge.grant_for(write_session), grant)
+        self.assertEqual(len(self.grant_rows()), 1)
+        self.bridge.close()
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await asyncio.to_thread(
+                session.reserve, grant, self.bridge.issuer.mediation
+            )
+        self.assertEqual(self.effects.writes, [])
 
     async def test_feedback_session_cannot_borrow_issue_readonly_or_unprepared_authority(
         self,

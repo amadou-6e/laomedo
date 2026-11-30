@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -836,6 +837,13 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(
             issuer.current(str(self.connections.connection), 1, "owner/repo")
         )
+
+    async def test_issuer_refuses_objects_outside_the_host_grant_session_contract(self):
+        await self.prepare()
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.issuer().issue(
+                SimpleNamespace(), run_in_thread=asyncio.to_thread
+            )
 
     async def test_concurrent_issuance_cannot_create_two_vertex_grants(self):
         await self.prepare()
