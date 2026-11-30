@@ -32,6 +32,9 @@ the operation. Unrelated installations cannot lend their permissions to the
 selected repository. This proves only the installation's current upper bound;
 GitHub still enforces the authenticated user's intersecting rights on each write.
 It does not persist permissions as durable consent or change read-only inventory.
+As with the existing complete inventory, a suspended or malformed installation
+refuses verification even if another installation appears to match. Partial or
+ambiguous provider metadata never becomes affirmative write authority.
 
 `GitHubConnectionService.authorize_operation` reuses canonical current read
 admission, checks the saved App version's current installation permission, and

@@ -546,7 +546,54 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(authority.run_for_job(self.job_id))
         self.assertEqual(self.executor.github_resources, {})
         self.assertEqual(self.executor.workers, {})
-        self.jobs.update_job_metadata.assert_not_awaited()
+        self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
+        metadata = self.jobs.update_job_metadata.call_args.args[1]
+        self.assertEqual(metadata["isolated_provider_nodes"], [])
+        self.assertEqual(
+            metadata["isolated_provider_failures"],
+            [
+                {
+                    "operation": "finalization",
+                    "code": "provider_runner_unavailable",
+                }
+            ],
+        )
+        self.assertTrue(metadata["native_cleanup_confirmed"])
+
+    async def test_invalid_final_evidence_retains_failure_while_preserving_run_error(
+        self,
+    ):
+        from laomedo.agents.errors import RunnerError
+
+        self.dispatcher.failures = {"malformed": {"operation": "fixture", "code": 123}}
+        self.worker.run.side_effect = RunnerError("runner_model_catalog_unavailable")
+        self.jobs.update_job_metadata.side_effect = OSError(
+            "fixture storage unavailable"
+        )
+        with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
+            await self.executor.execute(
+                self.snapshot,
+                self.request,
+                self.actor,
+                str(self.job_id),
+                scope=self.scope,
+            )
+        receipt = self.executor.final_evidence[self.job_id]
+        self.assertFalse(receipt.completed)
+        self.assertEqual(receipt.nodes, [])
+        self.assertEqual(
+            receipt.failures,
+            [
+                {
+                    "operation": "finalization",
+                    "code": "runner_model_catalog_unavailable",
+                }
+            ],
+        )
+        self.jobs.update_job_metadata.side_effect = None
+        await self.executor.reconcile()
+        self.assertEqual(self.executor.final_evidence, {})
+        self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
 
     async def test_failed_final_storage_preserves_original_native_error(self):
         from laomedo.agents.errors import RunnerError

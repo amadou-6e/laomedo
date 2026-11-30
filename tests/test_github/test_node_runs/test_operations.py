@@ -666,10 +666,12 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
         )
         try:
             self.assertTrue(await asyncio.to_thread(committed.wait, 2))
-            issuer.close()
             issuing.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await issuing
+            self.assertTrue(issuer.closed)
+            with self.assertRaises(GitHubNodeAuthorizationError):
+                await issuer.issue(self.session, run_in_thread=retained)
             self.assertTrue(any(not task.done() for task in pending))
             self.assertEqual(issuer.grants, {})
         finally:

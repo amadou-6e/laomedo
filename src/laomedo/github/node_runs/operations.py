@@ -2,25 +2,30 @@
 
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from math import isfinite
 from hmac import compare_digest
+from math import isfinite
 import secrets
 from threading import Lock
 from time import monotonic
 
-from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
-from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
-from laomedo.github.node_runs.access import GitHubNodeReadSession
-from laomedo.github.node_runs.worker_access import GitHubWorkerWriteSession
-from laomedo.github.node_runs.worker_access import GitHubWorkerReadSession
-from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubWorkerReadRequest
-from laomedo.github.models import GitHubGrantBinding
 from pydantic import SecretStr
+
+from laomedo.github.issues.gateway import GitHubIssueGateway
+from laomedo.github.models import GitHubGrantBinding
+from laomedo.github.node_runs.access import GitHubNodeReadSession
+from laomedo.github.node_runs.errors import (
+    GitHubNodeAuthorizationError,
+    GitHubNodeOperationNotApproved,
+)
+from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubWorkerReadRequest
 from laomedo.github.node_runs.settings import (
     GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS,
     GITHUB_NODE_GRANT_SECONDS,
 )
-from laomedo.github.issues.gateway import GitHubIssueGateway
+from laomedo.github.node_runs.worker_access import (
+    GitHubWorkerReadSession,
+    GitHubWorkerWriteSession,
+)
 from laomedo.github.pull_requests.gateway import GitHubPRGateway
 from laomedo.host.mediation.store import MediationStore
 
@@ -297,8 +302,14 @@ class GitHubNodeGrantIssuer:
                 pr = result.payload["pr"]
                 await session.current_read_session()
             self._require_session(session)
-            grant = await run_in_thread(self._issue, session, pr)
-            self._require_session(session)
+            try:
+                grant = await run_in_thread(self._issue, session, pr)
+                self._require_session(session)
+            except BaseException:
+                # A cancelled/lost reply can hide a committed grant. Never
+                # issue again under this owner before retained-thread cleanup.
+                self.close()
+                raise
             self.grants[session.request.vertex_id] = grant
             return grant
 

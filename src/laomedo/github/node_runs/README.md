@@ -25,12 +25,14 @@ enforces this. The connections package never imports this package.
 ```text
 node_runs/
   models.py         GitHubNodeReadRequest, GitHubWorkerReadRequest, GitHubNodeReadResult,
-                    GitHubNodeSelection, GitHubNodeAdmission, GitHubWorkerLease, GitHubNodeRun
-  errors.py         GitHubNodeAuthorizationError
-  settings.py       GITHUB_NODE_APPROVAL_SECONDS, GITHUB_NODE_PENDING_PER_OWNER_LIMIT
+                    GitHubWorkerOperationRequest, GitHubNodeSelection, GitHubNodeAdmission,
+                    GitHubNodeGrant, GitHubWorkerLease, GitHubNodeRun
+  errors.py         GitHubNodeAuthorizationError, GitHubNodeOperationNotApproved
+  settings.py       Fixed approval, pending-plan and operation/lease bounds
   authority.py      GitHubRunAuthority
   access.py         GitHubNodeAccess, GitHubNodeReadSession (browser reads)
-  worker_access.py  GitHubWorkerAccess, GitHubWorkerReadSession (isolated-worker reads)
+  worker_access.py  GitHubWorkerAccess, GitHubWorkerReadSession, GitHubWorkerWriteSession
+  operations.py     GitHubWriteAttempt, GitHubWriteSession, GitHubNodeGrantIssuer
 ```
 
 ## Models
@@ -201,16 +203,16 @@ using the canonical credential reader with that current proof. Proven renewal
 therefore does not pass an old generation into a current-proof token lookup.
 `execute` runs on a retained host thread, stamps the host reference/effect identity
 and uses the existing journal and final transport guard. It issues no grant and
-adds no worker route. Lease issuance/renewal, masked outcome delivery and normal
-launch activation remain unfinished integration work.
+adds no worker route. Integrating lease issuance/renewal, masked outcome delivery
+and normal launch activation remains unfinished work.
 
 Before every write-session credential lookup, `current_read_session` calls the
 connection owner's `authorize_operation` for the selected Issue/PR capability.
 Its App permission proof is current and remains host-only; ordinary browser reads
 do not require write permission. `GitHubRunAuthority.monotonic_time` provides the
 same monotonic deadline clock through an owner method instead of exposing the
-authority's internal clock implementation to callers. Lease issuance/renewal,
-masked result delivery and normal launch activation remain unfinished.
+authority's internal clock implementation to callers. The worker's lease
+lifecycle, masked result delivery and normal launch activation remain unfinished.
 
 `GitHubNodeGrantIssuer` in `operations.py` owns one admitted job's exact grants.
 `issue` registers the attempt before awaiting, checks current operation access,
@@ -226,8 +228,16 @@ grants. The caller must use its retained `run_in_thread` owner for all those
 threads. Startup must revoke the broker's old lease scope under exclusive broker
 ownership before this issuer is activated. The issuer does not acquire that
 ownership, expose a route or start a renewal loop by itself.
+An uncertain issuance reply closes the issuer before allowing any retry, including
+when cancellation hid a committed grant. All registered attempts become inactive;
+the owner still drains the retained thread and revokes every grant for that job.
+A renewal failure, including a transient online verification failure, also closes
+the whole issuer. This deliberately favors access safety over continued writes;
+it never renews another account or reconstructs authority from old metadata.
 
 `GitHubRunAuthority.worker_capability_current` exposes a synchronous check of the
 actual job/vertex capability and deadline for this journal callback. It does not
 replace online account checks or the initiating profile/lease revalidation used
 by credential custody.
+This synchronous check is side-effect-free: expired worker retirement remains on
+the owning event loop's normal resolution/cleanup path.

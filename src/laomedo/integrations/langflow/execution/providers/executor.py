@@ -3,7 +3,7 @@
 import asyncio
 from uuid import UUID, uuid4
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
@@ -298,15 +298,35 @@ class ProviderGraphExecutor:
                 ):
                     self.uncertain[job_id] = worker
                 if created:
-                    self.final_evidence[job_id] = ProviderFinalEvidence(
-                        nodes=nodes,
-                        failures=failures,
-                        completed=succeeded,
-                    )
-                if activity is not None:
-                    activity.close()
+                    evidence_error = None
+                    try:
+                        evidence = ProviderFinalEvidence(
+                            nodes=nodes,
+                            failures=failures,
+                            completed=succeeded,
+                        )
+                    except ValidationError as error:
+                        evidence_error = error
+                        evidence = ProviderFinalEvidence(
+                            nodes=[],
+                            completed=False,
+                            failures=[
+                                {
+                                    "operation": "finalization",
+                                    "code": failure_code
+                                    or "provider_runner_unavailable",
+                                }
+                            ],
+                        )
+                    self.final_evidence[job_id] = evidence
                 if created:
-                    await self._record_final(job_id)
+                    try:
+                        if activity is not None:
+                            activity.close()
+                    finally:
+                        await self._record_final(job_id)
+                    if evidence_error is not None:
+                        raise evidence_error
             except Exception:
                 if original_error is None:
                     raise

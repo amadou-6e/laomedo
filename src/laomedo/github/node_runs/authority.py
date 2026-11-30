@@ -226,7 +226,7 @@ class GitHubRunAuthority:
         self.workers[job_id] = lease
         return capability
 
-    def _worker_binding(self, capability, job_id, vertex_id):
+    def _worker_binding(self, capability, job_id, vertex_id, *, retire_expired=True):
         """Authenticate one worker selector without network I/O or lock acquisition."""
         if not isinstance(capability, SecretStr):
             raise GitHubNodeAuthorizationError()
@@ -235,7 +235,8 @@ class GitHubRunAuthority:
             raise GitHubNodeAuthorizationError()
         expected = self.workers.get(job_id)
         if expected is not None and expected.expires_at <= self.clock():
-            self.revoke_worker(job_id)
+            if retire_expired:
+                self.revoke_worker(job_id)
             raise GitHubNodeAuthorizationError()
         if expected is None or not compare_digest(
             expected.digest, sha256(value.encode("ascii")).hexdigest()
@@ -299,7 +300,7 @@ class GitHubRunAuthority:
     def worker_capability_current(self, capability, *, job_id, vertex_id):
         """Check the exact live worker without online I/O or a commit-lock cycle."""
         try:
-            self._worker_binding(capability, job_id, vertex_id)
+            self._worker_binding(capability, job_id, vertex_id, retire_expired=False)
         except GitHubNodeAuthorizationError:
             return False
         return True

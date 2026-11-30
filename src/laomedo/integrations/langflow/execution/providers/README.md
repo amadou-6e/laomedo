@@ -44,6 +44,10 @@ racing reconciliation. Resource-specific methods retain their distinct receipts.
 Final evidence is validated only after resource cleanup, so malformed diagnostics
 cannot bypass revocation. A final storage failure retains valid evidence for retry
 and preserves an already-propagating run failure or cancellation.
+Invalid final diagnostic shapes retain a minimal failed terminal receipt after
+cleanup instead of stranding the job in progress. The original validation error
+still propagates when no earlier run error exists; failed persistence retains the
+safe fallback for reconciliation without replaying work or storing invalid data.
 The worker receives vertex routes only, never a saved account ID or capability.
 This intermediate path can bind an explicitly prepared write plan but still
 does not issue mediation grants or dispatch writes. The combined approval UI and

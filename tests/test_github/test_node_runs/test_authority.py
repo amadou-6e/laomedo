@@ -1,6 +1,7 @@
 """Run admission invariants with synthetic custody; not live GitHub acceptance."""
 
 import unittest
+import asyncio
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -451,6 +452,28 @@ class GitHubRunAuthorityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GitHubNodeAuthorizationError):
             self.authority.issue_worker(self.job, deadline=61.0)
         self.authority.issue_worker(self.job, deadline=60.0)
+
+    async def test_synchronous_expiry_check_never_retires_authority_on_gateway_thread(
+        self,
+    ):
+        reference, _ = await self.prepare()
+        await self.admit(reference)
+        capability = self.authority.issue_worker(self.job, deadline=60.0)
+        self.now = 60.0
+        self.assertFalse(
+            await asyncio.to_thread(
+                self.authority.worker_capability_current,
+                capability,
+                job_id=self.job,
+                vertex_id="pr-1",
+            )
+        )
+        self.assertIn(self.job, self.authority.workers)
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.authority.resolve_worker(
+                capability, job_id=self.job, vertex_id="pr-1"
+            )
+        self.assertNotIn(self.job, self.authority.workers)
 
     async def test_admission_uses_trusted_job_scope_instead_of_preparation_callback(
         self,
