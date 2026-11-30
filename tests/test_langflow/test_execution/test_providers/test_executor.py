@@ -124,6 +124,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             job=Mock(),
             issues=(),
             github_nodes=(),
+            host_nodes=(),
             feedbacks=(),
             mcps=(),
         )

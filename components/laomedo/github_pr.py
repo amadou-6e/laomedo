@@ -197,10 +197,11 @@ class LaomedoGitHubPR(Component):
             if raw_operation:
                 raise ValueError("pr_agent_loop_invalid")
             channel = ProviderWorkerChannel.for_graph(getattr(self, "graph", None))
-            private = (
-                channel is not None and self._vertex.id in channel.job.private_github
+            isolated = channel is not None and self._vertex.id in (
+                *channel.job.private_github,
+                *channel.job.host_github,
             )
-            if private:
+            if isolated:
                 await asyncio.to_thread(
                     channel.reserve_feedback,
                     self._vertex.id,
@@ -231,7 +232,7 @@ class LaomedoGitHubPR(Component):
             )
             operation = await agent_operation(self, seed)
             dispatched = True
-            if private:
+            if isolated:
                 result = await asyncio.to_thread(
                     channel.apply_feedback, self._vertex.id, operation
                 )
@@ -328,7 +329,11 @@ class LaomedoGitHubPR(Component):
             if number is None:
                 raise ValueError("selected_pr_required")
             if provider_channel is not None:
-                if feedback_edge(self) is not None and not private:
+                if (
+                    feedback_edge(self) is not None
+                    and not private
+                    and vertex_id not in provider_channel.job.host_github
+                ):
                     raise GitHubNodeAuthorizationError()
                 if operation:
                     result = provider_channel.operate(

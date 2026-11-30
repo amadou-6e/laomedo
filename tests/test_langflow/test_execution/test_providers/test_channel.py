@@ -39,6 +39,7 @@ class ProviderChannelTests(unittest.TestCase):
             providers=(ProviderNodeRoute(vertex_id="codex", port=10000),),
             public_issues=("issue",),
             private_github=("private",),
+            host_github=("host",),
         )
         return ProviderWorkerChannel(job, incoming, outgoing)
 
@@ -54,6 +55,45 @@ class ProviderChannelTests(unittest.TestCase):
         self.assertNotIn("capability", call)
         with self.assertRaises(GraphWorkerError):
             channel.inspect("unadmitted", [], "all", 12)
+
+    def test_configured_host_operations_use_only_explicit_finite_routes(self):
+        operation = {
+            "action": "close",
+            "request_id": "host-intent",
+            "grant_ref": "operator-reference",
+        }
+        for method, action, arguments, payload in (
+            ("inspect", "host_inspect", ("host", [], "all", 1), {"pr": {"number": 1}}),
+            (
+                "operate",
+                "host_operate",
+                ("host", [], "all", 1, operation),
+                {"operation": {"status": "succeeded"}},
+            ),
+            (
+                "reserve_feedback",
+                "host_reserve_feedback",
+                ("host", [], "all", 1, "sha256:" + "a" * 64),
+                {"status": "prepared"},
+            ),
+            (
+                "apply_feedback",
+                "host_apply_feedback",
+                ("host", {"action": "close"}),
+                {"operation": {"status": "succeeded"}},
+            ),
+        ):
+            with self.subTest(method=method):
+                channel = self.channel(payload)
+                getattr(channel, method)(*arguments)
+                channel.outgoing.seek(0)
+                request = GraphWorkerChannel.read_message(channel.outgoing)
+                self.assertEqual(
+                    (request["action"], request["vertex_id"], request["path"]),
+                    (action, "host", ""),
+                )
+                self.assertNotIn("ticket", request["body"])
+                self.assertNotIn("Authorization", json.dumps(request))
 
     def test_operation_preserves_structured_unknown_without_authority_fields(self):
         payload = {
@@ -154,6 +194,16 @@ class ProviderChannelTests(unittest.TestCase):
         self.assertEqual(
             ProviderWorkerJob.model_validate_json(job.model_dump_json()), job
         )
+        from pydantic import ValidationError
+
+        for updates in (
+            {"host_github": ("codex",)},
+            {"host_github": ("same",), "private_github": ("same",)},
+            {"host_github": ("same",), "public_issues": ("same",)},
+            {"host_github": ("same", "same")},
+        ):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                ProviderWorkerJob.model_validate({**job.model_dump(), **updates})
 
     def test_channel_is_one_job_only_and_requires_the_native_run_identity(self):
         from unittest.mock import patch

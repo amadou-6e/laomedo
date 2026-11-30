@@ -36,6 +36,7 @@ class ProviderGraphDispatcher:
         worker_graph_digest=None,
         mcp_resources=None,
         private_github=None,
+        host_github=None,
     ):
         self.controllers = controllers
         self.admission = admission
@@ -63,6 +64,7 @@ class ProviderGraphDispatcher:
         self.intent_hashes = {}
         self.mcp_resources = mcp_resources
         self.private_github = private_github
+        self.host_github = host_github
 
     def observe_node(self, vertex_id, record):
         """Retain terminal build evidence from native records, never worker claims."""
@@ -104,6 +106,28 @@ class ProviderGraphDispatcher:
                     call, self._feedback_proposal
                 )
                 status, payload = 200, None
+            elif call.action in {
+                "host_inspect",
+                "host_operate",
+                "host_reserve_feedback",
+                "host_apply_feedback",
+            }:
+                if self.host_github is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                if call.action == "host_inspect":
+                    status, payload = 200, self.host_github.inspect_dispatch(call)
+                elif call.action == "host_reserve_feedback":
+                    status, payload = 200, self.host_github.reserve_feedback_dispatch(
+                        call
+                    )
+                elif call.action == "host_operate":
+                    operation_receipt = self.host_github.operate_dispatch(call)
+                    status, payload = 200, None
+                else:
+                    operation_receipt = self.host_github.apply_feedback_dispatch(
+                        call, self._feedback_proposal
+                    )
+                    status, payload = 200, None
             else:
                 status, payload = self._http(call)
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
@@ -156,7 +180,17 @@ class ProviderGraphDispatcher:
 
     def _feedback_proposal(self, vertex_id):
         """Read the original Agent's actual completed answer under its host plan."""
-        binding = self.private_github.feedback_bindings.get(vertex_id)
+        binding = None
+        for backend in (self.private_github, self.host_github):
+            current = (
+                backend.feedback_bindings.get(vertex_id)
+                if backend is not None
+                else None
+            )
+            if current is not None:
+                if binding is not None:
+                    raise GitHubNodeOperationNotApproved()
+                binding = current
         if binding is None:
             raise GitHubNodeOperationNotApproved()
         node = self.controllers.graph_runs.resolve(
@@ -176,9 +210,14 @@ class ProviderGraphDispatcher:
 
     def _record_failure(self, call, code, *, admitted=False):
         """Retain safe diagnostic identity; an unknown effect cannot be overwritten."""
-        if not admitted and call.vertex_id not in {
-            node.vertex_id for node in self.plan.nodes
-        }:
+        if (
+            not admitted
+            and call.vertex_id not in {node.vertex_id for node in self.plan.nodes}
+            and (
+                self.host_github is None
+                or call.vertex_id not in self.host_github.selections
+            )
+        ):
             return
         key = (call.vertex_id, call.action)
         if key not in self.failures or code in {
@@ -242,6 +281,8 @@ class ProviderGraphDispatcher:
         alias = self._alias(call.body)
         if self.private_github is not None:
             self.private_github.check_feedback_start(call.vertex_id)
+        if self.host_github is not None:
+            self.host_github.check_feedback_start(call.vertex_id)
         if self.mcp_resources is not None:
             self.mcp_resources.check_dispatch()
         if node.review_source is None:

@@ -46,6 +46,7 @@ from laomedo.integrations.langflow.execution.providers.models import (
     ProviderNodeRoute,
     ProviderWorkerJob,
     PublicIssueSelection,
+    HostGitHubSelection,
 )
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
@@ -273,7 +274,7 @@ class ProviderGraphAdmission:
                 connected[target].setdefault(field, []).append(source)
             else:
                 connected[target][field] = source
-        selected, issues, github_nodes = [], [], []
+        selected, issues, github_nodes, host_nodes = [], [], [], []
         # Selection is host-only and comes from the same canonical projection as
         # approval. Do not carry account identifiers into the worker graph.
         for key, node in nodes.items():
@@ -282,22 +283,28 @@ class ProviderGraphAdmission:
             template = node["data"]["node"]["template"]
             account = self._value(template, GITHUB_CONNECTION_FIELD, "")
             if not account or account == HOST_CONNECTION:
-                continue
-            if self.github_authority is None:
-                raise ProviderConnectionError("verified_review_unavailable")
-            selection = GitHubNodeRunAdmission(
-                self.github_authority, self.catalog
-            ).selection(owner, node, graph["edges"])
-            if selection is None:
-                raise ProviderConnectionError("verified_review_unavailable")
-            github_nodes.append(selection)
-            template[GITHUB_CONNECTION_FIELD]["value"] = "private"
+                if not (
+                    kinds[key] == "LaomedoGitHubIssue"
+                    and self._value(template, "public_service_only") is True
+                ):
+                    host_nodes.append(self._host(node, kinds[key], connected[key]))
+            else:
+                if self.github_authority is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                selection = GitHubNodeRunAdmission(
+                    self.github_authority, self.catalog
+                ).selection(owner, node, graph["edges"])
+                if selection is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                github_nodes.append(selection)
+                template[GITHUB_CONNECTION_FIELD]["value"] = "private"
             for field in template.values():
                 if isinstance(field, dict):
                     if "options" in field:
                         field["options"] = []
                     field.pop("options_metadata", None)
         private_vertices = {item.vertex_id for item in github_nodes}
+        host_vertices = {item.vertex_id for item in host_nodes}
         try:
             topology = PRFeedbackTopology.from_payload(graph)
             feedback_policy = PRFeedbackPolicy(
@@ -307,7 +314,7 @@ class ProviderGraphAdmission:
             )
             feedbacks = tuple(
                 binding
-                for key in sorted(private_vertices)
+                for key in sorted(private_vertices | host_vertices)
                 if kinds[key] == "LaomedoGitHubPR"
                 and (binding := topology.binding(key, policy=feedback_policy))
                 is not None
@@ -379,7 +386,9 @@ class ProviderGraphAdmission:
                             skills,
                         )
                     )
-                elif kind == "LaomedoGitHubIssue" and key not in private_vertices:
+                elif kind == "LaomedoGitHubIssue" and key not in (
+                    private_vertices | host_vertices
+                ):
                     issues.append(self._issue(node, connected[key]))
                 elif kind == "LaomedoLocalSkill":
                     for field in node["data"]["node"]["template"].values():
@@ -389,7 +398,9 @@ class ProviderGraphAdmission:
                             field.pop("options_metadata", None)
                 elif kind == "MCPTools":
                     continue
-                elif kind not in self.PLUMBING and key not in private_vertices:
+                elif kind not in self.PLUMBING and key not in (
+                    private_vertices | host_vertices
+                ):
                     raise ProviderConnectionError("verified_review_unavailable")
                 node["data"].pop("laomedo_authoring_bindings", None)
             digest = GitHubRunAuthority.digest_graph(graph)
@@ -413,6 +424,7 @@ class ProviderGraphAdmission:
             plan=plan,
             issues=tuple(issues),
             github_nodes=tuple(github_nodes),
+            host_nodes=tuple(host_nodes),
             feedbacks=feedbacks,
             mcps=mcps,
             job=ProviderWorkerJob(
@@ -434,6 +446,7 @@ class ProviderGraphAdmission:
                 ),
                 public_issues=tuple(issue.vertex_id for issue in issues),
                 private_github=tuple(item.vertex_id for item in github_nodes),
+                host_github=tuple(item.vertex_id for item in host_nodes),
             ),
         )
 
@@ -589,6 +602,33 @@ class ProviderGraphAdmission:
         except (SkillStoreError, OSError, ValidationError, KeyError, TypeError):
             raise ProviderConnectionError("skill_revision_unavailable") from None
         return reference
+
+    def _host(self, node, kind, connected):
+        """Pin configured-host targets without accepting dynamic account/repository fields."""
+        is_pr = kind == "LaomedoGitHubPR"
+        allowed = {"pr_context"} if is_pr else {"issue_reference", "operation"}
+        if set(connected) - allowed:
+            raise ProviderConnectionError("verified_review_unavailable")
+        template = node["data"]["node"]["template"]
+        choice = self._value(template, "pr_choice" if is_pr else "issue_choice", "")
+        match = (
+            re.match(r"^#([1-9][0-9]*)(?: |$)", choice)
+            if isinstance(choice, str)
+            else None
+        )
+        if match is None:
+            raise ProviderConnectionError("verified_review_unavailable")
+        try:
+            return HostGitHubSelection(
+                vertex_id=node["id"],
+                kind="pr" if is_pr else "issue",
+                repository_url=self._value(template, "repository_url"),
+                number=int(match[1]),
+                labels=tuple(labels_value(self._value(template, "labels", []))),
+                state=self._value(template, "state", "open"),
+            )
+        except (ValidationError, ValueError, TypeError):
+            raise ProviderConnectionError("verified_review_unavailable") from None
 
     def _issue(self, node, connected):
         template = node["data"]["node"]["template"]

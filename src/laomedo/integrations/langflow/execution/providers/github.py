@@ -356,22 +356,7 @@ class ProviderGitHubRun(BaseGitHubRun):
             if feedback_proposal is None
             else self.operate(request, attempt, feedback_proposal=feedback_proposal)
         )
-        pending = None
-        try:
-            pending = asyncio.run_coroutine_threadsafe(operation, self.loop)
-            return pending.result(timeout=remaining)
-        except Exception as error:
-            attempt.mask_unknown()
-            if pending is None:
-                operation.close()
-            else:
-                pending.cancel()
-            code = (
-                error.code
-                if isinstance(error, GitHubConnectionError)
-                else GitHubNodeAuthorizationError.code
-            )
-            return receipt.with_failure(code)
+        return self._dispatch_effect(operation, attempt, receipt, remaining)
 
     def check_feedback_start(self, vertex_id):
         """Require the host reservation before its original Agent can start."""

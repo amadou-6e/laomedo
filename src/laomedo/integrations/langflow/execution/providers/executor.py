@@ -29,6 +29,7 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpTools
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.host import HostGitHubRun
 from laomedo.integrations.langflow.execution.providers.models import (
     ProviderFinalEvidence,
     ProviderJobResources,
@@ -189,7 +190,9 @@ class ProviderGraphExecutor:
         jobs = get_job_service()
         state = ProviderJobResources()
         self.jobs[job_id] = state
-        worker = dispatcher = capability = activity = private_github = None
+        worker = dispatcher = capability = activity = private_github = host_github = (
+            None
+        )
         created = succeeded = False
         failure_code = None
         original_error = None
@@ -211,7 +214,11 @@ class ProviderGraphExecutor:
                     prepared,
                     admission,
                     service_instance=self.github_instance,
-                    feedbacks=prepared.feedbacks,
+                    feedbacks=tuple(
+                        item
+                        for item in prepared.feedbacks
+                        if item.pr_vertex in job.private_github
+                    ),
                 )
                 state.github = private_github
                 try:
@@ -231,6 +238,17 @@ class ProviderGraphExecutor:
             capability = self.controllers.graph_runs.admit(prepared.plan)
             await admission.check()
             await self._prepare_native(capability, prepared.plan.graph_digest)
+            if prepared.host_nodes:
+                host_github = HostGitHubRun(
+                    prepared,
+                    admission,
+                    feedbacks=tuple(
+                        item
+                        for item in prepared.feedbacks
+                        if item.pr_vertex in job.host_github
+                    ),
+                )
+                state.host_github = host_github
             gateway = await asyncio.to_thread(self._public_gateway, prepared)
             from laomedo.agents.activity.settings import Settings as ActivitySettings
             from laomedo.integrations.langflow.execution.providers.activity import (
@@ -253,6 +271,7 @@ class ProviderGraphExecutor:
                 worker_graph_digest=job.graph_digest,
                 mcp_resources=state.mcp,
                 private_github=private_github,
+                host_github=host_github,
                 admission=admission,
             )
             worker = DockerProviderGraphWorker(self.settings, job, dispatcher)
@@ -302,6 +321,7 @@ class ProviderGraphExecutor:
                 if private_github is not None:
                     state.github = private_github
                     await self._close_github(job_id)
+                await self._close_github(job_id, resource="host_github")
                 await self._close_mcp(job_id)
                 if worker is None and capability is not None:
                     await self._close_native(job_id, capability)
@@ -392,6 +412,7 @@ class ProviderGraphExecutor:
                 continue
             await self._close_mcp(job_id)
             await self._close_github(job_id)
+            await self._close_github(job_id, resource="host_github")
             await self._close_native(job_id)
             if state.worker_cleanup_pending:
                 try:
@@ -488,10 +509,12 @@ class ProviderGraphExecutor:
         if all(item.settled for item in observations):
             state.native = None
 
-    async def _close_github(self, job_id):
+    async def _close_github(self, job_id, *, resource="github"):
         """Retain a revoked receipt until inner gateway threads have really stopped."""
         state = self.jobs.get(job_id)
-        resources = state.github if state is not None else None
+        if resource not in {"github", "host_github"}:
+            raise GitHubNodeAuthorizationError()
+        resources = getattr(state, resource) if state is not None else None
         if resources is None:
             return
         try:
@@ -503,7 +526,7 @@ class ProviderGraphExecutor:
             await self._drain_task(cleanup)
         except (Exception, asyncio.CancelledError):
             return
-        state.github = None
+        setattr(state, resource, None)
 
     async def _close_mcp(self, job_id):
         """Drain exact resource teardown despite repeated cancellation; retain failures."""

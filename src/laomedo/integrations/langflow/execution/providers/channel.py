@@ -88,10 +88,8 @@ class ProviderWorkerChannel(GraphWorkerChannel):
 
     def inspect(self, vertex_id, labels, state, number=None):
         """Read only a host-admitted private vertex through this job-bound pipe."""
-        if vertex_id not in self.job.private_github:
-            raise GraphWorkerError()
         reply = self.call(
-            "private_github",
+            self._github_action(vertex_id, "private_github", "host_inspect"),
             vertex_id,
             body={"number": number, "labels": labels, "state": state},
         )
@@ -101,8 +99,9 @@ class ProviderWorkerChannel(GraphWorkerChannel):
 
     def operate(self, vertex_id, labels, state, number, operation, *, expected=None):
         """Send a credential-free intent on the existing job-bound private pipe."""
-        if vertex_id not in self.job.private_github:
-            raise GraphWorkerError()
+        action = self._github_action(
+            vertex_id, "private_github_operation", "host_operate"
+        )
         body = {
             "labels": labels,
             "state": state,
@@ -111,17 +110,15 @@ class ProviderWorkerChannel(GraphWorkerChannel):
         }
         if expected is not None:
             body["expected"] = expected
-        reply = self.call("private_github_operation", vertex_id, body=body)
+        reply = self.call(action, vertex_id, body=body)
         if reply.status != 200:
             raise GraphWorkerError()
         return reply.payload
 
     def reserve_feedback(self, vertex_id, labels, state, number, expected):
         """Reserve on the host without receiving a ticket, grant or account."""
-        if vertex_id not in self.job.private_github:
-            raise GraphWorkerError()
         reply = self.call(
-            "reserve_feedback",
+            self._github_action(vertex_id, "reserve_feedback", "host_reserve_feedback"),
             vertex_id,
             body={
                 "labels": labels,
@@ -135,12 +132,22 @@ class ProviderWorkerChannel(GraphWorkerChannel):
 
     def apply_feedback(self, vertex_id, operation):
         """Propose only a change; the host resolves the original Agent and ticket."""
-        if vertex_id not in self.job.private_github:
-            raise GraphWorkerError()
-        reply = self.call("apply_feedback", vertex_id, body={"operation": operation})
+        reply = self.call(
+            self._github_action(vertex_id, "apply_feedback", "host_apply_feedback"),
+            vertex_id,
+            body={"operation": operation},
+        )
         if reply.status != 200:
             raise GraphWorkerError()
         return reply.payload
+
+    def _github_action(self, vertex_id, saved, host):
+        """Select one pinned backend; a request failure can never select another."""
+        if vertex_id in self.job.private_github:
+            return saved
+        if vertex_id in self.job.host_github:
+            return host
+        raise GraphWorkerError()
 
 
 class ProviderWorkerHttp:

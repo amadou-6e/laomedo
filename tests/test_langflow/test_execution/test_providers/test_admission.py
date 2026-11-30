@@ -344,8 +344,53 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertEqual(prepared.issues[0].number, 12)
         self.assertTrue(prepared.plan.nodes[0].policy.task_from_input)
         issue["data"]["node"]["template"]["public_service_only"]["value"] = False
-        with self.assertRaises(ProviderConnectionError):
-            self.prepare(graph)
+        prepared = self.prepare(graph)
+        self.assertEqual(prepared.issues, ())
+        self.assertEqual(prepared.job.host_github, ("issue",))
+        self.assertEqual(prepared.host_nodes[0].number, 12)
+
+    def test_saved_read_may_feed_configured_host_target_without_backend_substitution(
+        self,
+    ):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner
+        self.admission.github_authority = GitHubRunAuthority(connections)
+        graph = deepcopy(self.graph)
+        for identifier, kind, choice, account, repository in (
+            (
+                "private-issue",
+                "LaomedoGitHubIssue",
+                "issue_choice",
+                str(connections.connection),
+                "synthetic/private",
+            ),
+            ("host-pr", "LaomedoGitHubPR", "pr_choice", "", "owner/repo"),
+        ):
+            node = self.node(identifier, kind, self.records[0])
+            node["data"]["node"]["template"] = {
+                name: {"value": value}
+                for name, value in {
+                    "code": self.source,
+                    "repository_url": "https://github.com/" + repository,
+                    "github_connection": account,
+                    choice: "#12 Selected target",
+                }.items()
+            }
+            graph["nodes"].append(node)
+        graph["edges"].extend(
+            (
+                self.edge("private-issue", "codex", "task", "task"),
+                self.edge("codex", "host-pr", "answer", "pr_context"),
+            )
+        )
+        prepared = self.prepare(graph)
+        self.assertEqual(prepared.job.private_github, ("private-issue",))
+        self.assertEqual(prepared.job.host_github, ("host-pr",))
+        self.assertEqual(prepared.github_nodes[0].connection_id, connections.connection)
+        self.assertEqual(
+            prepared.host_nodes[0].repository_url, "https://github.com/owner/repo"
+        )
+        self.assertEqual(prepared.issues, ())
 
     def test_duplicate_input_and_cycles_refuse_before_native_construction(self):
         graph = deepcopy(self.graph)

@@ -6,6 +6,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import monotonic
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.github.connections.errors import GitHubConnectionError
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
 )
@@ -77,3 +78,22 @@ class BaseGitHubRun(ABC):
         except FutureTimeoutError:
             pending.cancel()
             raise GitHubNodeAuthorizationError() from None
+
+    def _dispatch_effect(self, operation, attempt, receipt, remaining):
+        """Keep a masked receipt when scheduling, waiting or authority fails."""
+        pending = None
+        try:
+            pending = asyncio.run_coroutine_threadsafe(operation, self.loop)
+            return pending.result(timeout=remaining)
+        except Exception as error:
+            attempt.mask_unknown()
+            if pending is None:
+                operation.close()
+            else:
+                pending.cancel()
+            code = (
+                error.code
+                if isinstance(error, GitHubConnectionError)
+                else GitHubNodeAuthorizationError.code
+            )
+            return receipt.with_failure(code)

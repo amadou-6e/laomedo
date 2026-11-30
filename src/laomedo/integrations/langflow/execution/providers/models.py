@@ -8,9 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from laomedo.agents.connections.models import GraphRunPlan
 from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
+from laomedo.github.contract import labels_value, repository_from_url
+from laomedo.github.models import HostGitHubOperation
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import (
     GitHubNodeSelection,
     GitHubWorkerFeedbackRequest,
+    GitHubWorkerReadRequest,
 )
 from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
 from laomedo.integrations.langflow.feedback.models import PRFeedbackBinding
@@ -52,6 +56,23 @@ class ProviderWorkerJob(NativeGraphJob):
         default=(),
         description="Private GitHub vertex routes; no account or capability.",
     )
+    host_github: tuple[str, ...] = Field(
+        default=(),
+        description="Configured-host GitHub vertex routes; never host URLs or bearer tokens.",
+    )
+
+    @model_validator(mode="after")
+    def distinct_backends(self):
+        """Refuse ambiguous routing before any component or backend can execute."""
+        vertices = (
+            *self.public_issues,
+            *self.private_github,
+            *self.host_github,
+            *(route.vertex_id for route in self.providers),
+        )
+        if len(set(vertices)) != len(vertices):
+            raise ValueError("provider_routes_invalid")
+        return self
 
 
 class ProviderWorkerCall(BaseModel):
@@ -70,6 +91,10 @@ class ProviderWorkerCall(BaseModel):
         "issue",
         "private_github",
         "private_github_operation",
+        "host_inspect",
+        "host_operate",
+        "host_reserve_feedback",
+        "host_apply_feedback",
         "reserve_feedback",
         "apply_feedback",
         "event",
@@ -253,6 +278,12 @@ class ProviderJobResources(BaseModel):
         repr=False,
         description="Opaque host-owned GitHub run handle; never accepted from a request.",
     )
+    host_github: object | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Configured-host run retained until all backend threads and possible effects settle.",
+    )
     mcp: object | None = Field(
         default=None,
         exclude=True,
@@ -276,7 +307,8 @@ class ProviderJobResources(BaseModel):
     def cleanup_confirmed(self):
         """Require all actual resource receipts, independently of execution success."""
         return not self.worker_cleanup_pending and all(
-            resource is None for resource in (self.github, self.mcp, self.native)
+            resource is None
+            for resource in (self.github, self.host_github, self.mcp, self.native)
         )
 
     @property
@@ -320,6 +352,126 @@ class PublicIssueSelection(BaseModel):
     state: Literal["open", "closed", "all"] = Field(
         default="all", description="Existing Issue state filter for this read."
     )
+
+
+class HostGitHubSelection(BaseModel):
+    """Host-derived configured selection; existing gateways alone admit effects."""
+
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
+    )
+    vertex_id: str = Field(
+        min_length=1,
+        max_length=256,
+        description="Exact configured-host vertex in this job.",
+    )
+    kind: Literal["issue", "pr"] = Field(
+        description="Fixed existing host gateway capability."
+    )
+    repository_url: str = Field(
+        description="Admitted GitHub repository URL, never a service endpoint."
+    )
+    number: int = Field(
+        strict=True,
+        gt=0,
+        le=2**53 - 1,
+        description="Exact selected Issue or PR; runtime inputs cannot retarget it.",
+    )
+    labels: tuple[str, ...] = Field(
+        default=(), description="Original all-label read filter in the trusted node."
+    )
+    state: Literal["open", "closed", "merged", "all"] = Field(
+        default="open", description="Original node state filter; merged is PR-only."
+    )
+
+    @model_validator(mode="after")
+    def admitted_target(self):
+        """Reuse canonical repository/label admission and reject Issue-only mismatch."""
+        repository_from_url(self.repository_url)
+        labels_value(list(self.labels))
+        if self.kind == "issue" and self.state == "merged":
+            raise ValueError("issue_state_invalid")
+        return self
+
+    def require_read(self, request: GitHubWorkerReadRequest):
+        """Bind the pipe's read selectors to this exact admitted node."""
+        if (
+            request.vertex_id != self.vertex_id
+            or request.number != self.number
+            or tuple(request.labels) != self.labels
+            or request.state != self.state
+        ):
+            raise GitHubNodeAuthorizationError()
+
+    def to_payload(self, operation=None, *, expected=None):
+        """Preserve existing host request filters and its single selected target."""
+        payload = {
+            "repository_url": self.repository_url,
+            "labels": list(self.labels) if self.kind == "issue" else [],
+            "state": self.state if self.kind == "issue" else "all",
+            "issue_number" if self.kind == "issue" else "pr_number": self.number,
+            "operation": operation,
+        }
+        if expected is not None:
+            if self.kind != "pr":
+                raise GitHubNodeAuthorizationError()
+            payload["expected"] = expected
+        return payload
+
+
+class HostGitHubOperationRequest(GitHubWorkerReadRequest):
+    """Existing host input operation on this pipe's exact admitted target."""
+
+    number: int = Field(
+        strict=True,
+        gt=0,
+        le=2**53 - 1,
+        description="Selected target, required for a host effect.",
+    )
+    operation: HostGitHubOperation = Field(
+        description="Existing operator-reference operation; the host gateway admits its grant."
+    )
+    expected: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description="Optional previous PR digest, never authority or a target override.",
+    )
+
+
+class HostGitHubIntent(BaseModel):
+    """Retain possible effects across refusals of one job/vertex intent."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True, extra="forbid")
+    attempts: list[object] = Field(
+        default_factory=list,
+        exclude=True,
+        repr=False,
+        description="Actual local attempt guards retained until this job drains; never authority or worker data.",
+    )
+
+    def begin(self, deadline):
+        from laomedo.github.node_runs.operations import GitHubWriteAttempt
+
+        attempt = GitHubWriteAttempt(deadline=deadline)
+        self.attempts.append(attempt)
+        return attempt
+
+    def mask_unknown(self):
+        possible = False
+        for attempt in tuple(self.attempts):
+            possible = attempt.mask_unknown() or possible
+        return possible
+
+    def prior_possible(self, current):
+        possible = False
+        for attempt in tuple(self.attempts):
+            if attempt is not current:
+                possible = attempt.mask_unknown() or possible
+        return possible
+
+    def close(self):
+        for attempt in self.attempts:
+            attempt.deactivate()
 
 
 class GraphMcpSelection(BaseModel):
@@ -374,6 +526,12 @@ class PreparedProviderGraph(BaseModel):
         exclude=True,
         repr=False,
         description="Host-derived private selections removed from the worker snapshot.",
+    )
+    host_nodes: tuple[HostGitHubSelection, ...] = Field(
+        default=(),
+        exclude=True,
+        repr=False,
+        description="Exact configured-host targets retained by the broker, never a saved-account fallback.",
     )
     feedbacks: tuple[PRFeedbackBinding, ...] = Field(
         default=(),
