@@ -50,6 +50,24 @@ cannot authorize another effect. Public Issue reads use anonymous REST only.
 Blank/explicit host selections preserve their existing configured-host contract;
 a selected saved account never falls back.
 
+### Canvas API outcomes
+
+| Request or condition | Outcome |
+| --- | --- |
+| `POST /api/v2/workflows/prepare`, native `WorkflowRunRequest` | Safe `GitHubRunApproval`; read-only graphs return an empty approval without a job or write plan. |
+| `POST /api/v2/workflows`, native `WorkflowRunRequest`, mode `stream`, protocol `agui` | 200 SSE through the installed AG-UI adapter; success requires host execution completion. |
+| `POST /api/v2/workflows/stop`, native `WorkflowStopRequest` | 200 `WorkflowStopResponse`: cancellation requested, without claiming native settlement. |
+| Missing authentication or failed browser admission | Native auth 401/403, or a fixed private-session refusal. Wrong origin returns 403 `private_request_refused` at the input boundary or `provider_request_refused` at the route. |
+| Foreign/absent Flow or active Stop receipt | 404 without disclosing another owner's state. |
+| Invalid or inconsistent content length | 400 `isolated_graph_unsupported` before parsing. |
+| Body exceeds 16 MiB | 413 `graph_input_too_large` at the input boundary; the route's bounded reader uses `assistant_input_invalid`. |
+| Malformed body or unsupported configuration | 422 `assistant_input_invalid` or `isolated_graph_unsupported`. |
+| Mid-stream execution failure | AG-UI `RUN_ERROR` with a sanitized host machine code or fixed runtime fallback; no raw exception text. |
+
+The fixed catalog reports `allow_custom_components=false`. Native editor-refresh
+POSTs return 403 before their bodies are read or posted Python is evaluated.
+Audited authoring MCP tools own supported configuration changes.
+
 Pinned Skills use the canonical `SkillReference`, imported immutable registry and
 exact direct Skill-to-Agent edge. Source bytes stay on the host and are checked
 before model submission and output release. Registered MCP tools use canonical
@@ -98,6 +116,10 @@ actual tasks through repeated cancellation. Failed cleanup remains retryable;
 `reconcile` never restores authority, replays execution or repeats a model request.
 Final output validation cannot bypass revocation, and storage failure retains
 original evidence rather than inventing a successful cleanup.
+
+Revoked cleanup receipts are memory-only. A host restart relies on the native
+controllers' durable recovery; it neither replays a graph nor restores its
+admission from those receipts.
 
 Startup retires the broker's old grant scope only under exclusive broker
 ownership, before readiness. It is idempotent within that instance and settles

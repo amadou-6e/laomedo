@@ -3,14 +3,14 @@
 This capability runs untrusted native Langflow code outside the credential
 broker. It owns two separate runtimes that share only local-Docker control:
 
-- [`worker/`](worker/README.md): one fresh container per admitted saved-account
+- [`providers/`](providers/README.md): one fresh container per admitted saved-account
   job, talking to the broker over a private pipe.
 - [`profile/`](profile/README.md): one long-lived, network-free native API
   container per profile for operational graph state.
 
 Neither runtime owns profile identity, GitHub tokens or mediation grants. The
-implementation is incomplete and is not connected to the ordinary preview
-launcher, browser admission or the canvas.
+ordinary preview launcher integration remains incomplete. The curated API-only
+canvas contract lives in the provider runtime's README.
 
 ## Shared layout
 
@@ -20,7 +20,8 @@ execution/
   settings.py  BaseDockerRuntimeSettings, DOCKER_CONTROL_* bounds
   errors.py    GraphRuntimeError
   utils.py     private_state_path
-  worker/      single-job worker (see its README)
+  providers/   single-job execution and private provider pipe
+  worker/      shared framing, job models and deployment contracts
   profile/     per-profile native API (see its README)
 ```
 
@@ -43,5 +44,5 @@ errors. `utils.py` holds `private_state_path`, which refuses relative paths,
 symlinks/reparse points and repository-owned state without depending on Python
 3.12-only path methods.
 
-Images built before this layout run the retired entry points; rebuild
-`docker/graph-worker/Dockerfile.worker` and `Dockerfile.runtime` after updating.
+`docker/graph-worker/Dockerfile.worker` builds the provider job runtime;
+`Dockerfile.runtime` builds the separate profile runtime.

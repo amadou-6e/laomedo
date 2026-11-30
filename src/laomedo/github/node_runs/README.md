@@ -29,8 +29,15 @@ node runs. Both browser viewers reuse the same read owner and gateways.
 `GitHubNodeSelection` names an exact vertex, account, repository, target and
 permitted actions; `GitHubNodeAdmission` adds verified generation/principal.
 Host-only `GitHubNodeRun` retains scope and original admissions in broker memory.
+Its `node_for_vertex` returns the exact admitted node, or `None`.
 Normal profile history may retain results after disconnect; history grants no
 live access.
+
+`GitHubRunAuthority.run_for_job` returns the run bound to a native job, or `None`;
+`worker_remaining` returns its remaining worker-lease seconds, or `None` when no
+lease exists. `validate_job_graph` refuses an effective graph whose digest does
+not match that job's admission. Callers use these methods rather than inspecting
+the authority's internal indexes.
 
 Preparation online-verifies selections and bounds pending plans per owner.
 Replacement affects only that owner's unconsumed plan on the same initiating
@@ -41,6 +48,8 @@ owner's plan without creating a run; foreign plans are never consumed.
 
 `GitHubRunApproval` exposes only the safe verified write description and one-use
 reference. It belongs neither in graph definitions nor URLs/browser storage.
+The provider's read-only preparation returns an empty `GitHubRunApproval` and
+creates no write plan or worker; writes require the exact one-use reference.
 Workers authenticate with a separate masked capability; only its hash remains
 in the broker. A job ID, plan reference or serialized model never authenticates.
 Worker resolution rechecks the exact admitted vertex, live scope, generation and
