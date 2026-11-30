@@ -274,6 +274,7 @@ class ProviderGraphExecutor:
                 host_github=host_github,
                 admission=admission,
             )
+            state.dispatcher = dispatcher
             worker = DockerProviderGraphWorker(self.settings, job, dispatcher)
             worker.on_event = on_event
             state.worker = worker
@@ -386,6 +387,20 @@ class ProviderGraphExecutor:
 
         state = self.jobs[job_id]
         evidence = state.evidence
+        if state.dispatcher is not None:
+            try:
+                # Gateway replies can settle during cleanup or a later retry.
+                # Preserve the original native completion; refresh observations only.
+                evidence = ProviderFinalEvidence(
+                    nodes=list(state.dispatcher.node_outcomes.values()),
+                    failures=list(state.dispatcher.failures.values()),
+                    completed=evidence.completed,
+                )
+                state.evidence = evidence
+            except ValidationError:
+                # An earlier validation failure already retained a safe fallback.
+                # Never replace that record with malformed late diagnostics.
+                pass
         settled = self._cleanup_confirmed(job_id)
         jobs = get_job_service()
         await self._drain_task(

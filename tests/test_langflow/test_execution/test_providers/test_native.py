@@ -33,6 +33,7 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
     ProviderGraphDispatcher,
 )
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.host import HostGitHubRun
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.skills.registry.store import SkillStore
@@ -41,6 +42,7 @@ from support.leases import LeaseServiceProcess
 from support.paths import repository_root
 from test_agents.test_connections.test_controllers import FakeNativeAgent
 from test_langflow.test_execution.provider_fixtures import GitHubFeedbackResources
+from test_langflow.test_execution.test_providers.host_fixtures import HostServiceFixture
 
 
 class SyntheticCompletedNative(FakeNativeAgent):
@@ -152,13 +154,28 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
         """Native PR + original Codex + Skill in Docker; synthetic inference/HTTP."""
         await self.check_native_graph(registered_mcp=False, feedback=True)
 
-    async def check_native_graph(self, *, registered_mcp, feedback=False):
+    async def test_configured_host_feedback_uses_existing_grant_and_original_agent(
+        self,
+    ):
+        await self.check_native_graph(
+            registered_mcp=False, feedback=True, configured_host=True
+        )
+
+    async def check_native_graph(
+        self, *, registered_mcp, feedback=False, configured_host=False
+    ):
         root = repository_root()
         catalog = ProviderComponentCatalog(root / "components")
         with ExitStack() as resources:
-            github = GitHubFeedbackResources() if feedback else None
+            github = (
+                GitHubFeedbackResources() if feedback and not configured_host else None
+            )
             if github is not None:
                 resources.callback(github.close)
+            host = HostServiceFixture() if configured_host else None
+            if host is not None:
+                resources.callback(host.close)
+                host.open()
             directory = resources.enter_context(
                 tempfile.TemporaryDirectory(prefix="laomedo-provider-container-")
             )
@@ -184,7 +201,7 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 ),
             )
             resources.callback(controllers.close)
-            owner = github.connections.owner if feedback else uuid4()
+            owner = github.connections.owner if github is not None else uuid4()
             flow, job_id = uuid4(), uuid4()
             account = ConnectionRecord(
                 provider="codex",
@@ -256,7 +273,9 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
             if feedback:
                 pr = deepcopy(catalog._registry["laomedo"]["LaomedoGitHubPR"])
                 for name, value in {
-                    "github_connection": str(github.connections.connection),
+                    "github_connection": (
+                        "" if configured_host else str(github.connections.connection)
+                    ),
                     "repository_url": "https://github.com/owner/repo",
                     "labels": [],
                     "state": "open",
@@ -353,7 +372,7 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 connections,
                 catalog.admission,
                 skill_store=controllers.skill_store,
-                github_authority=github.authority if feedback else None,
+                github_authority=github.authority if github is not None else None,
             ).prepare(owner, "lease", flow, job_id, graph, timeout_seconds=60.0)
             if registration is not None:
                 self.assertEqual(len(prepared.mcps), 1)
@@ -372,9 +391,10 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     update={"plan": prepared.plan.model_copy(update={"nodes": (node,)})}
                 )
             capability = controllers.graph_runs.admit(prepared.plan)
-            private = None
+            private = configured = None
+            host_reservation = None
             admission = Mock(check=AsyncMock())
-            if feedback:
+            if github is not None:
                 admission = ProviderRunAdmission(
                     github.connections.scope(),
                     prepared.plan,
@@ -397,6 +417,10 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     prepared.github_nodes,
                 )
                 await private.open(approval)
+            if configured_host:
+                configured = HostGitHubRun(
+                    prepared, admission, feedbacks=prepared.feedbacks
+                )
             dispatcher = ProviderGraphDispatcher(
                 controllers,
                 capability,
@@ -404,6 +428,7 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 worker_graph_digest=prepared.job.graph_digest,
                 admission=admission,
                 private_github=private,
+                host_github=configured,
             )
             if feedback:
                 before = await asyncio.to_thread(
@@ -444,6 +469,12 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     if private is not None:
                         private.close()
                         await private.drain()
+                    if configured is not None:
+                        host_reservation = configured.feedback_reservations.get(
+                            "pr-fixture"
+                        )
+                        configured.close()
+                        await configured.drain()
             diagnostics = await trace.diagnostics()
             self.assertEqual(result.event, "completed", diagnostics)
             self.assertIn(
@@ -506,7 +537,11 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     set(controllers.slots), {(owner, account.connection_id, 1, "graph")}
                 )
                 self.assertEqual(
-                    github.provider.writes,
+                    (
+                        host.cases["pr"].provider.writes
+                        if configured_host
+                        else github.provider.writes
+                    ),
                     [
                         (
                             "PATCH",
@@ -515,13 +550,19 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                         )
                     ],
                 )
-                reservation = private.feedback_reservations["pr-fixture"]
+                reservation = (
+                    host_reservation
+                    if configured_host
+                    else private.feedback_reservations["pr-fixture"]
+                )
                 self.assertEqual(reservation.request.job_id, job_id)
                 self.assertNotIn(
                     reservation.ticket.get_secret_value(), result.model_dump_json()
                 )
                 self.assertNotIn("grant_ref", result.model_dump_json())
-                self.assertEqual(private.pending, set())
+                self.assertEqual(
+                    (configured if configured_host else private).pending, set()
+                )
                 return
 
             # Exercise accountless text composition in the same real native

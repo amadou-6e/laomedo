@@ -2,7 +2,7 @@
 
 This package owns the isolated execution path shared by saved-account canvas
 runs and the assistant. The credential broker admits and supervises each job;
-its fresh worker receives no account IDs, credentials, grants, host mounts,
+its fresh worker receives no account IDs, credentials, grant tokens, host mounts,
 network access or Docker socket. Adoption alone does not activate the private
 canvas or install a native Langflow application inside the credential broker.
 
@@ -144,6 +144,13 @@ executor keeps one job index; `cleanup_confirmed` requires every resource to
 settle, and `finished` additionally requires execution and evidence persistence
 to end. Active jobs remain protected from reconciliation through final storage.
 Settled jobs retire from the index only after all three conditions hold.
+
+The job also retains its actual host dispatcher observation journal. Final storage
+refreshes node outcomes and failures after backend draining, including during a
+later cleanup retry. A late possible effect must reach history without replaying
+work or changing the original native completion. Malformed late diagnostics do
+not replace an already retained safe fallback. The journal is excluded from
+serialization and representations and is released with the settled job.
 
 Native preparation, gateway calls, MCP teardown and final evidence writes retain
 actual tasks through repeated cancellation. Failed cleanup remains retryable;

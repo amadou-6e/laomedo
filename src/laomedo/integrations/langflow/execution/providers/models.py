@@ -284,6 +284,12 @@ class ProviderJobResources(BaseModel):
         repr=False,
         description="Configured-host run retained until all backend threads and possible effects settle.",
     )
+    dispatcher: object | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Actual host observation journal retained through cleanup and final evidence retries, never worker authority.",
+    )
     mcp: object | None = Field(
         default=None,
         exclude=True,

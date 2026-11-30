@@ -41,6 +41,7 @@ from laomedo.integrations.langflow.execution.providers.container import (
 )
 from laomedo.integrations.langflow.execution.providers.models import (
     ProviderJobResources,
+    ProviderOperationFailure,
 )
 from laomedo.integrations.langflow.provider_connections.bindings import (
     ProviderGraphBindings,
@@ -48,6 +49,56 @@ from laomedo.integrations.langflow.provider_connections.bindings import (
 
 
 class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
+    async def register_late_host_resource(self, job):
+        self.executor.jobs[self.job_id].host_github = self.host_resource
+        return self.worker.run.return_value
+
+    async def publish_late_host_outcome(self):
+        self.dispatcher.failures["host-write"] = ProviderOperationFailure(
+            node_id="host-pr",
+            operation="host_operate",
+            code="pr_write_unknown",
+        ).to_metadata()
+
+    async def test_host_outcome_settling_during_cleanup_reaches_final_history(self):
+        self.host_resource = Mock(
+            close=Mock(), drain=AsyncMock(side_effect=self.publish_late_host_outcome)
+        )
+        self.worker.run.side_effect = self.register_late_host_resource
+        await self.execute()
+        metadata = self.jobs.update_job_metadata.await_args.args[1]
+        self.assertEqual(
+            metadata["isolated_provider_failures"][0]["code"], "pr_write_unknown"
+        )
+        self.assertTrue(metadata["native_cleanup_confirmed"])
+        self.worker.run.assert_awaited_once()
+
+    async def test_cleanup_retry_refreshes_late_host_outcome_without_replaying_work(
+        self,
+    ):
+        self.host_resource = Mock(
+            close=Mock(),
+            drain=AsyncMock(
+                side_effect=[RuntimeError("synthetic pending host call"), None]
+            ),
+        )
+        self.worker.run.side_effect = self.register_late_host_resource
+        await self.execute()
+        self.assertIn(self.job_id, self.executor.jobs)
+        self.assertFalse(
+            self.jobs.update_job_metadata.await_args.args[1]["native_cleanup_confirmed"]
+        )
+        await self.publish_late_host_outcome()
+        await self.executor.reconcile()
+        metadata = self.jobs.update_job_metadata.await_args.args[1]
+        self.assertEqual(
+            metadata["isolated_provider_failures"][0]["code"], "pr_write_unknown"
+        )
+        self.assertTrue(metadata["native_cleanup_confirmed"])
+        self.assertNotIn(self.job_id, self.executor.jobs)
+        self.assertEqual(self.host_resource.drain.await_count, 2)
+        self.worker.run.assert_awaited_once()
+
     """Only a verified owner can reach one durable job and its isolated worker."""
 
     def setUp(self):
