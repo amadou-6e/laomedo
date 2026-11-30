@@ -31,12 +31,33 @@ Neither database is mounted into a graph worker.
   so it cannot silently reset routing to the identity database.
 - `errors.py` owns fixed storage refusals, existing-data and cross-store-write
   categories. They expose machine codes without SQL, data or private paths.
+- `models.py` owns `ProfileUserCreate`, an internal extension of native
+  `UserCreate` with a broker-generated UUID. Its password is excluded from dumps
+  and representations. It adapts native registration to pre-provisioned storage;
+  it does not replace the public profile request or native User model.
+- `OperationalStorage.preflight` inspects existing identity storage read-only,
+  before native migrations or cleanup. Missing files stay missing; existing
+  operational rows refuse activation without changing their bytes.
+- `provision_owner` creates the canonical default Folder in its own operational
+  transaction and verifies its exact owner. Profile registration invokes it
+  inside the existing creation lock, after uniqueness and system-actor checks.
+  Native `add_user` subsequently finds that Folder and retains ownership of
+  password hashing, authorization, audit and the identity commit. A failed or
+  uncertain identity creation does not delete the pre-provisioned Folder or
+  replay registration.
 
-This is an inactive storage building block. Broker startup, profile creation and
-cleanup wiring are unfinished: native profile creation currently writes a User
-and default Folder in one transaction, which this boundary deliberately refuses.
-Those operations must be separated safely before installation in a running app.
+This remains inactive until explicitly composed by the broker. The optional
+profile provisioner separates the native User and Folder writes; ordinary profile
+creation without it is unchanged. Broker startup and cleanup wiring remain
+unfinished and must install routing before any operational writes. Native raw
+SQL and mixed-store cleanup remain refused. Project mutation and deployment
+tables are not admitted; native project authentication settings must not be
+persisted in the operational store.
 Existing operational history needs an explicit preservation/migration path; it
 is detected and refused here rather than silently hidden behind an empty store.
 No launcher, preview, profile or existing database is changed by importing this
 package. Public deployments retain their existing native database service.
+
+If another installer replaces the owned hooks, `restore` and `close` refuse.
+The engine remains retained because the replacement may still reference its
+factory; disposing it beneath that owner would conceal the ownership failure.

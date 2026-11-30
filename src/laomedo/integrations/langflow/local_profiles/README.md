@@ -54,6 +54,15 @@ registration, switching, restoration or recovery user stories.
   the application accepts requests.
 - `LocalProfileRegistry.list_profiles` projects safe identities; `create_profile`
   serializes local registration and delegates the upstream committed transaction.
+  Its optional `provision_owner` callback supports the separately installed
+  operational store. It runs only after name uniqueness and internal-actor
+  admission, inside the creation lock. The storage adapter prepares a UUID and
+  default Folder before native identity creation, then verifies the returned
+  identity matches. Native hashing, authorization and audit remain authoritative;
+  an uncertain result is not retried or deleted. With no callback, registration
+  retains its existing native transaction. The native-only request adapter lives
+  in `operational_storage/models.py`, keeping these public boundary models usable
+  without the optional Langflow runtime.
 - `LocalProfileBoundary` validates exact browser entry origin/host and refuses
   unsupported direct identity mutations. `routes.py` is function-only composition.
 

@@ -1,6 +1,8 @@
 """Local profile registration delegates the upstream identity transaction."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from uuid import UUID
 
 from fastapi import HTTPException
 from langflow.api.v1.users import add_user
@@ -23,8 +25,11 @@ class LocalProfileRegistry:
     identity mutation remain unavailable, preventing bypass of this policy.
     """
 
-    def __init__(self):
+    def __init__(
+        self, *, provision_owner: Callable[[UUID], Awaitable[None]] | None = None
+    ):
         self._creation_lock = asyncio.Lock()
+        self._provision_owner = provision_owner
 
     async def list_profiles(self) -> ProfileIndex:
         """Project only active ordinary identities, excluding the reserved name."""
@@ -70,15 +75,32 @@ class LocalProfileRegistry:
                     )
                     if actor is None or not actor.is_superuser or not actor.is_active:
                         raise ProfileError("profile_setup_unavailable")
-                    created = await add_user(
-                        user=UserCreate(
+                    user = UserCreate(
+                        username=request.name,
+                        password=request.pin.get_secret_value(),
+                    )
+                    prepared_id = None
+                    if self._provision_owner is not None:
+                        from laomedo.integrations.langflow.operational_storage.models import (
+                            ProfileUserCreate,
+                        )
+
+                        user = ProfileUserCreate(
                             username=request.name,
                             password=request.pin.get_secret_value(),
-                        ),
+                        )
+                        prepared_id = user.id
+                        await self._provision_owner(prepared_id)
+                    created = await add_user(
+                        user=user,
                         session=db,
                         current_user=actor,
                     )
-                    if created.is_superuser or not created.is_active:
+                    if (
+                        created.is_superuser
+                        or not created.is_active
+                        or (prepared_id is not None and created.id != prepared_id)
+                    ):
                         raise ProfileError("profile_creation_unconfirmed")
                     return ProfileSummary(id=created.id, name=created.username)
             except ProfileError:

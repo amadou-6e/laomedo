@@ -1,9 +1,13 @@
 """Own installation and restoration of native-compatible separate SQLite sessions."""
 
+import sqlite3
+from functools import partial
 from pathlib import Path
+from uuid import UUID
 
-from sqlalchemy import event
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from laomedo.integrations.langflow.operational_storage.errors import (
@@ -25,6 +29,48 @@ class OperationalStorage:
         self.original_factory = self.original_reload = None
         self.identity_engine = None
         self._reload_hook = self.refuse_reload
+
+    def preflight(self):
+        """Refuse existing history read-only, before any native migration or cleanup."""
+        engine = None
+        try:
+            self.settings.validate_files()
+            if not self.settings.identity_database.exists():
+                return
+            OperationalSchema.build()
+            engine = create_engine(
+                "sqlite://",
+                creator=partial(
+                    sqlite3.connect,
+                    self.settings.identity_database.as_uri() + "?mode=ro",
+                    uri=True,
+                ),
+                poolclass=NullPool,
+            )
+            with engine.connect() as connection:
+                OperationalSchema.detect_existing(connection)
+            self.settings.validate_files()
+        except OperationalStorageError:
+            raise
+        except Exception:
+            raise OperationalStorageError() from None
+        finally:
+            if engine is not None:
+                engine.dispose()
+
+    async def provision_owner(self, owner_id: UUID):
+        """Commit the native default Folder independently of its future identity."""
+        from langflow.initial_setup.setup import get_or_create_default_folder
+        from langflow.services.database.models.folder.model import Folder
+
+        if not isinstance(owner_id, UUID):
+            raise OperationalStorageError()
+        async with self.session() as session:
+            prepared = await get_or_create_default_folder(session, owner_id)
+            folder = await session.get(Folder, prepared.id)
+            if folder is None or folder.user_id != owner_id or folder.auth_settings:
+                raise OperationalStorageError()
+            await session.commit()
 
     def _admit(self, service):
         try:
