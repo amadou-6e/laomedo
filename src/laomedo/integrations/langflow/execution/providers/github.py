@@ -398,6 +398,14 @@ class ProviderGitHubRun:
             )
             return receipt.with_failure(code)
 
+    def check_feedback_start(self, vertex_id):
+        """Require the host reservation before its original Agent can start."""
+        for binding in self.feedback_bindings.values():
+            if binding.agent_vertex == vertex_id and (
+                self.closed or binding.pr_vertex not in self.feedback_reservations
+            ):
+                raise GitHubNodeOperationNotApproved()
+
     async def reserve_feedback(self, request):
         """Retain one stable host ticket before the original Agent can start."""
         await self.check()

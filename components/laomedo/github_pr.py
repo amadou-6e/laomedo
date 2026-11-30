@@ -204,8 +204,8 @@ class LaomedoGitHubPR(Component):
                 await asyncio.to_thread(
                     channel.reserve_feedback,
                     self._vertex.id,
-                    self.labels,
-                    self.state,
+                    labels,
+                    state,
                     original["number"],
                     initial["content_digest"],
                 )

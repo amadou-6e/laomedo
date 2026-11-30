@@ -240,6 +240,8 @@ class ProviderGraphDispatcher:
     def _start(self, call, node):
         """Dispatch one approved native node without exposing its gateway or grant."""
         alias = self._alias(call.body)
+        if self.private_github is not None:
+            self.private_github.check_feedback_start(call.vertex_id)
         if self.mcp_resources is not None:
             self.mcp_resources.check_dispatch()
         if node.review_source is None:

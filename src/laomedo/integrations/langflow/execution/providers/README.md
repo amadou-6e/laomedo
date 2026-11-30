@@ -101,17 +101,19 @@ and must complete. The native scheduler's single-feedback-controller limit is
 preserved. Feedback Agents accept independent read-only Skills; MCP inputs and
 other consumers are not supported by this feedback topology.
 
-The feedback pipe being integrated has two finite calls: `reserve_feedback`
+The feedback pipe has two finite calls: `reserve_feedback`
 checks the fresh PR digest before the Agent starts, and `apply_feedback` accepts
 only its proposal. `ProviderGitHubRun` keeps the reservation request and ticket
 in a host-only `ProviderFeedbackReservation`. The worker receives only a prepared
-status. The dispatcher resolves the original Agent's actual completed native run
+status. The host refuses to start a bound feedback Agent before its PR reservation
+is retained. The dispatcher resolves the original Agent's actual completed native run
 under the admitted account; its answer must equal the proposed operation before
 the existing grant session and PR gateway may apply it. Ordinary operation calls
 refuse feedback vertices. Reservation and effect use the same stable identity;
 lost replies cannot authorize another write. Saved-account reservations follow
 the approved job deadline and still require current admission, custody and grant.
-This path remains inactive until its native-Graph and confinement checks pass.
+Normal launcher activation remains unfinished. Native-Graph and confinement
+checks use synthetic inference and HTTP; they do not establish live acceptance.
 
 ## Cleanup and deployment limits
 
@@ -140,6 +142,6 @@ actual retirement before cancellation or retry can propagate.
 Use a clean tracked source subdirectory inside a Git tree for native runners.
 The broker supplies one host-owned `McpSettings` to registry/controllers; worker
 requests cannot choose its private rendezvous directory. The normal private-write
-launcher, matching approval/permission-upgrade UI, complete feedback execution
-and real integration acceptance are not yet complete. Internal fixtures and
+launcher, matching approval/permission-upgrade UI and real integration acceptance
+are not yet complete. Internal fixtures and
 metadata checks do not establish container or model-backed acceptance.

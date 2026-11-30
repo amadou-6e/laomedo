@@ -250,11 +250,11 @@ class ProviderFeedbackFixture(GitHubFeedbackResources):
         await self.bridge.drain()
         super().close()
 
-    async def request(self, action, body, *, vertex="pr"):
+    async def request(self, action, body, *, vertex="pr", path=""):
         return await asyncio.to_thread(
             self.dispatcher.request,
             ProviderWorkerCall(
-                request_id=1, action=action, vertex_id=vertex, body=body
+                request_id=1, action=action, vertex_id=vertex, body=body, path=path
             ),
         )
 

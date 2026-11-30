@@ -40,6 +40,30 @@ class ProviderFeedbackTests(unittest.IsolatedAsyncioTestCase):
             "native-agent-run"
         )
 
+    async def test_agent_start_requires_host_reservation_before_native_dispatch(self):
+        case = self.fixture
+        body = {"request_id": "e4d43388-6063-43dd-9c01-3909bc22fef0"}
+        before = await case.request("http", body, vertex="agent", path="/v1/runs/async")
+        self.assertEqual(before.status, 409)
+        self.assertEqual(
+            before.payload["error_category"], "github_node_operation_not_approved"
+        )
+        case.controllers.start_graph_node.assert_not_called()
+        self.assertEqual(case.bridge.feedback_reservations, {})
+        await case.reserve()
+        case.controllers.start_graph_node.return_value = {
+            **case.record,
+            "run_id": "native-agent-run",
+        }
+        after = await case.request("http", body, vertex="agent", path="/v1/runs/async")
+        self.assertEqual(after.status, 202)
+        case.controllers.start_graph_node.assert_called_once_with(
+            "synthetic-provider-capability", case.plan.graph_digest, "agent", body
+        )
+        case.bridge.close()
+        with self.assertRaises(GitHubNodeOperationNotApproved):
+            case.bridge.check_feedback_start("agent")
+
     async def test_direct_operation_cannot_bypass_feedback_acknowledgement(self):
         case = self.fixture
         reply = await case.request(

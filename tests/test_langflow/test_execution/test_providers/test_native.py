@@ -33,6 +33,7 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
     ProviderGraphDispatcher,
 )
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.skills.registry.store import SkillStore
 from support.docker import DockerTestContainer
@@ -404,6 +405,24 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 admission=admission,
                 private_github=private,
             )
+            if feedback:
+                before = await asyncio.to_thread(
+                    dispatcher.request,
+                    ProviderWorkerCall(
+                        request_id=1,
+                        action="http",
+                        vertex_id="codex-fixture",
+                        method="POST",
+                        path="/v1/runs/async",
+                        body={"request_id": str(uuid4())},
+                    ),
+                )
+                self.assertEqual(before.status, 409)
+                self.assertEqual(
+                    before.payload["error_category"],
+                    "github_node_operation_not_approved",
+                )
+                self.assertEqual(controllers.slots, {})
             lease = resources.enter_context(LeaseServiceProcess())
             worker = DockerProviderGraphWorker(
                 GraphWorkerSettings(
