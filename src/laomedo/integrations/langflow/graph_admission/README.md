@@ -67,7 +67,7 @@ come from the GitHub contracts (`laomedo.github.contract`,
 `laomedo.github.issues.contract`, `laomedo.github.pull_requests.contract`), which
 the components also use to declare their inputs. The saved-account selector
 field (`GITHUB_CONNECTION_FIELD`) is declared by both components. The projection
-refuses a missing selection rather than treating it as host authentication.
+keeps a blank selection on the host/public path, as does the explicit host option.
 A selected saved account also refuses execution outside its isolated worker;
 it never falls back to the configured host service.
 
@@ -77,6 +77,9 @@ rather than accepting a browser-supplied target list. Edges use current native
 Static requests are also write-capable; earlier PR operation outcomes never
 become requests. Saved-account Issue/PR components have no Agent tool interface,
 so Tool Mode is refused rather than bypassing graph approval.
+Saved-account static PR inputs use the same credential-free context parser as
+the isolated component. Host grant references are refused on that boundary;
+the configured-host parser retains its separate mandatory grant contract.
 
 `selection` projects one already catalog-validated node using its authenticated
 owner and actual effective edges. Shared execution uses this same projection

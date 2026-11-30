@@ -76,7 +76,6 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 "operation": {
                     "action": "close",
                     "request_id": "chosen",
-                    "grant_ref": "host",
                 },
             }
         }
@@ -143,7 +142,7 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 await self.admission.prepare(self.scope, self.flow, graph)
         self.assertEqual(self.authority.pending, {})
 
-    async def test_all_saved_nodes_are_listed_and_host_is_only_an_explicit_option(self):
+    async def test_all_saved_nodes_are_listed_and_blank_keeps_host_public_path(self):
         other = deepcopy(self.graph["nodes"][0])
         other["id"] = "issue-2"
         other["data"]["type"] = "LaomedoGitHubIssue"
@@ -164,8 +163,9 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.graph["nodes"][0]["data"]["node"]["template"]["github_connection"][
             "value"
         ] = ""
-        with self.assertRaises(GitHubNodeAuthorizationError):
+        self.assertIsNone(
             await self.admission.prepare(self.scope, self.flow, self.graph)
+        )
 
     def test_canvas_moves_preserve_digest_but_parameter_and_edge_changes_do_not(self):
         normalized = self.admission.executable_graph(self.graph)
@@ -193,7 +193,6 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
             "value": {
                 "action": "close",
                 "request_id": "effect",
-                "grant_ref": "reference",
             }
         }
         _, nodes = await self.admission.prepare(self.scope, self.flow, self.graph)
@@ -206,6 +205,19 @@ class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         _, nodes = await self.admission.prepare(self.scope, self.flow, self.graph)
         self.assertEqual(nodes[0].selection.operations, ())
+
+    async def test_saved_pr_static_input_refuses_host_grant_material(self):
+        template = self.graph["nodes"][0]["data"]["node"]["template"]
+        template["pr_context"] = {
+            "value": {
+                "action": "close",
+                "request_id": "intent",
+                "grant_ref": "not-worker-authority",
+            }
+        }
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            await self.admission.prepare(self.scope, self.flow, self.graph)
+        self.assertEqual(self.authority.pending, {})
 
     async def test_static_issue_operation_is_write_capable_and_tool_mode_is_refused(
         self,

@@ -138,6 +138,10 @@ class ProviderGitHubRun:
     async def run_in_thread(self, operation, *args):
         """Retain the inner gateway thread independently of cancelled callers."""
         await self.check()
+        return await self._retained_thread(operation, *args)
+
+    async def _retained_thread(self, operation, *args):
+        """Retain host work, including local classification after authority is lost."""
         pending = asyncio.create_task(asyncio.to_thread(operation, *args))
         self.pending.add(pending)
         try:
@@ -287,7 +291,7 @@ class ProviderGitHubRun:
             async with lock:
                 await self.check()
                 if self.renewal_failure is not None:
-                    self._refused_intent(request, attempt)
+                    await self._retained_thread(self._refused_intent, request, attempt)
                     return receipt.with_failure(self.renewal_failure)
                 grant = await self.grant_for(session)
                 executing = True
@@ -299,7 +303,7 @@ class ProviderGitHubRun:
                 return receipt
         except Exception as error:
             if not executing or session.refused_before_dispatch(error):
-                self._refused_intent(request, attempt)
+                await self._retained_thread(self._refused_intent, request, attempt)
             code = self.renewal_failure or session.failure_code(error)
             return receipt.with_failure(code)
         finally:

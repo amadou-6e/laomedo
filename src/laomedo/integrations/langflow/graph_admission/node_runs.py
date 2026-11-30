@@ -6,6 +6,7 @@ from uuid import UUID
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubNodeSelection
+from laomedo.github.models import GitHubNodeOperation
 from laomedo.github.contract import (
     GITHUB_CONNECTION_FIELD,
     HOST_CONNECTION,
@@ -15,7 +16,6 @@ from laomedo.github.contract import (
 from laomedo.github.issues.contract import ISSUE_CHOICE_FIELD, ISSUE_OPERATION_FIELD
 from laomedo.github.pull_requests.contract import PR_CHOICE_FIELD, PR_CONTEXT_FIELD
 from laomedo.github.pull_requests.context import context_value
-from laomedo.github.pull_requests.models import PRContextOperation
 from laomedo.integrations.langflow.graph_admission.settings import (
     GITHUB_NODE_TEMPLATE_FIELDS,
 )
@@ -97,7 +97,7 @@ class GitHubNodeRunAdmission:
             resource, choice_field, operation_field = self.NODE_FIELDS[kind]
             template = data["node"]["template"]
             connection = template.get(GITHUB_CONNECTION_FIELD, {}).get("value", "")
-            if connection == HOST_CONNECTION:
+            if connection is None or connection in ("", HOST_CONNECTION):
                 return None
             if (
                 set(template) - GITHUB_NODE_TEMPLATE_FIELDS[kind]
@@ -138,8 +138,8 @@ class GitHubNodeRunAdmission:
                         else ("modify", "close")
                     )
                 else:
-                    context = context_value(static_operation)
-                    if isinstance(context.operation, PRContextOperation):
+                    context = context_value(static_operation, private=True)
+                    if isinstance(context.operation, GitHubNodeOperation):
                         operations = (context.operation.action,)
             for edge in edges:
                 if edge.get("target") != node["id"]:

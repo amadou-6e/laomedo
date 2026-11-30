@@ -63,6 +63,9 @@ Operation waits use the actual job deadline so multi-step PR effects can settle;
 the pipe remains occupied until settlement or that deadline. Credential and HTTP
 suboperations keep their existing finite bounds. Timeout is uncertainty, never
 permission to retry. Unexpected post-check exceptions also mask the receipt.
+Local journal classification uses the same retained-thread owner when called
+from the event loop. That private helper can settle a read after revocation;
+normal gateway calls still require live admission before entering it.
 
 `ProviderOperationFailure` in `models.py` projects host-observed failures into
 the existing three-field job metadata. The dispatcher records masked unknown

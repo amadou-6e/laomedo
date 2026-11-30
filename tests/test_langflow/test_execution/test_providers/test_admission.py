@@ -182,6 +182,36 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertEqual(prepared.plan.nodes, ())
         self.assertEqual(prepared.job.providers, ())
 
+    def test_private_static_pr_intent_reaches_approval_without_host_grant(self):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner
+        self.admission.github_authority = GitHubRunAuthority(connections)
+        graph = deepcopy(self.graph)
+        node = {
+            "id": "private",
+            "data": {
+                "type": "LaomedoGitHubPR",
+                "node": {
+                    "template": {
+                        name: {"value": value}
+                        for name, value in {
+                            "code": self.source,
+                            "github_connection": str(connections.connection),
+                            "repository_url": "https://github.com/synthetic/private",
+                            "pr_choice": "#12",
+                            "pr_context": {"action": "close", "request_id": "intent"},
+                        }.items()
+                    }
+                },
+            },
+        }
+        graph["nodes"].append(node)
+        prepared = self.prepare(graph)
+        self.assertEqual(prepared.github_nodes[0].operations, ("close",))
+        self.assertEqual(prepared.job.private_github, ("private",))
+        self.assertNotIn(str(connections.connection), prepared.job.model_dump_json())
+        self.assertNotIn("grant_ref", prepared.job.model_dump_json())
+
     def test_foreign_owner_stale_epoch_and_unsupported_authority_refuse(self):
         with self.assertRaises(ProviderConnectionError):
             self.prepare(owner=uuid4())

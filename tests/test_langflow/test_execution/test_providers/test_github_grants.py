@@ -446,6 +446,35 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["operation"]["status"], "unknown")
         self.assertEqual(self.effects.patch_count, 1)
 
+    async def test_refusal_journal_read_does_not_block_loop_and_is_retained(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        original = self.nodes.mediation.effect
+
+        def hold_read(*args):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("fixture journal read was not released")
+            return original(*args)
+
+        self.bridge.renewal_failure = GitHubRepositoryAccessError.code
+        with patch.object(self.nodes.mediation, "effect", side_effect=hold_read):
+            operation = asyncio.create_task(self.operation_result())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                self.assertTrue(self.bridge.pending)
+                self.bridge.close()
+                drain = asyncio.create_task(self.bridge.drain())
+                await asyncio.sleep(0)
+                self.assertFalse(drain.done())
+            finally:
+                release.set()
+            result = await operation
+            await drain
+        self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(self.bridge.pending, set())
+        self.assertEqual(self.effect_requests, [])
+
     async def test_actual_app_permission_denial_and_upgrade_compose_through_owner(self):
         await self.browser_connection()
         self.nodes.transport = self.effect_transport
