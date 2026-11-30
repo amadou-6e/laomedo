@@ -13,6 +13,11 @@ if find_spec("langflow") is None:
 from httpx import ASGITransport, AsyncClient
 
 from laomedo.integrations.langflow.authentication.broker import PrivateBrokerRuntime
+from laomedo.integrations.langflow.operational_storage.errors import (
+    OperationalDataPresent,
+    OperationalStorageError,
+)
+from laomedo.integrations.langflow.operational_storage.service import OperationalStorage
 from laomedo.integrations.langflow.authentication.settings import PrivateBrowserSettings
 from laomedo.integrations.langflow.local_profiles.runtime import LocalProfileRuntime
 
@@ -116,3 +121,70 @@ class PrivateBrokerRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 async with self.runtime.lifespan(self.app):
                     self.fail("failed initialization entered the serving state")
             teardown.assert_not_awaited()
+
+    async def test_retained_history_prevents_native_initialization(self):
+        storage = Mock(spec=OperationalStorage)
+        storage.preflight.side_effect = OperationalDataPresent()
+        self.runtime.operational_storage = storage
+        with patch(
+            "laomedo.integrations.langflow.authentication.broker.initialize_services",
+            new_callable=AsyncMock,
+        ) as initialize:
+            with self.assertRaises(OperationalDataPresent):
+                async with self.runtime.lifespan(self.app):
+                    self.fail("Retained history must prevent serving")
+            initialize.assert_not_awaited()
+        storage.install.assert_not_awaited()
+        storage.close.assert_not_awaited()
+
+    async def test_partial_initialization_closes_services_without_identity_cleanup(
+        self,
+    ):
+        storage = Mock(spec=OperationalStorage)
+        self.runtime.operational_storage = storage
+        manager = Mock()
+        manager.teardown = AsyncMock()
+        with (
+            patch("langflow.services.deps.get_db_service", return_value=object()),
+            patch("lfx.services.manager.get_service_manager", return_value=manager),
+            patch(
+                "laomedo.integrations.langflow.authentication.broker.initialize_services",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError("synthetic migration failure"),
+            ),
+            patch(
+                "laomedo.integrations.langflow.authentication.broker.teardown_services",
+                new_callable=AsyncMock,
+            ) as teardown,
+        ):
+            with self.assertRaises(RuntimeError):
+                async with self.runtime.lifespan(self.app):
+                    self.fail("Partial initialization must prevent serving")
+            manager.teardown.assert_awaited_once_with()
+            teardown.assert_not_awaited()
+            storage.close.assert_awaited_once_with()
+            storage.install.assert_not_awaited()
+
+    async def test_replaced_database_is_refused_before_routing(self):
+        storage = Mock(spec=OperationalStorage)
+        self.runtime.operational_storage = storage
+        with (
+            patch(
+                "langflow.services.deps.get_db_service",
+                side_effect=[object(), object()],
+            ),
+            patch(
+                "laomedo.integrations.langflow.authentication.broker.initialize_services",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "laomedo.integrations.langflow.authentication.broker.teardown_services",
+                new_callable=AsyncMock,
+            ) as teardown,
+        ):
+            with self.assertRaises(OperationalStorageError):
+                async with self.runtime.lifespan(self.app):
+                    self.fail("A replacement identity database must not be used")
+            storage.install.assert_not_awaited()
+            storage.close.assert_awaited_once_with()
+            teardown.assert_awaited_once_with()

@@ -29,6 +29,10 @@ from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_GRAPH_BODY_BYTES,
     ProviderAppSettings,
 )
+from laomedo.integrations.langflow.operational_storage.service import OperationalStorage
+from laomedo.integrations.langflow.operational_storage.settings import (
+    OperationalStorageSettings,
+)
 
 
 class ProviderBrowserRoutes:
@@ -167,6 +171,14 @@ class ProviderBrowserRoutes:
             update_flow,
         )
         from langflow.api.v1.folders import router as folders
+        from langflow.api.v1.projects import read_projects, read_project
+        from langflow.services.database.models.folder.model import (
+            FolderListRead,
+            FolderReadWithFlows,
+        )
+        from langflow.services.database.models.folder.pagination_model import (
+            FolderWithPaginatedFlows,
+        )
 
         app.add_exception_handler(RequestValidationError, self.validation_failure)
         app.add_api_route("/api/v1/all", self.components, methods=["GET"])
@@ -208,6 +220,18 @@ class ProviderBrowserRoutes:
                 and getattr(route, "path", None) == "/folders/"
             ):
                 app.add_api_route("/api/v1/folders/", route.endpoint, methods=["GET"])
+        app.add_api_route(
+            "/api/v1/projects/",
+            read_projects,
+            methods=["GET"],
+            response_model=list[FolderListRead],
+        )
+        app.add_api_route(
+            "/api/v1/projects/{project_id}",
+            read_project,
+            methods=["GET"],
+            response_model=FolderWithPaginatedFlows | FolderReadWithFlows,
+        )
 
     def install_fallback(self, app):
         """Install only after every trusted API and before the SPA catch-all."""
@@ -229,7 +253,16 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
     def __init__(
         self, profile_runtime, private_settings, settings: ProviderAppSettings
     ):
-        super().__init__(profile_runtime, private_settings)
+        super().__init__(
+            profile_runtime,
+            private_settings,
+            operational_storage=OperationalStorage(
+                OperationalStorageSettings(
+                    identity_database=profile_runtime.admission.database,
+                    database=profile_runtime.admission.root / "operations" / "flow.db",
+                )
+            ),
+        )
         self.settings = settings
         self.ready = False
         self.executor = self.canvas = None
@@ -318,6 +351,26 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
     def create_app(self):
         self.admit_public_roots()
         source = self.profile_runtime.provider_source
+        roots = (
+            *self.private_runtime.settings.public_roots,
+            *self.private_runtime.settings.agent_mounts,
+            self.settings.components,
+            self.settings.frontend,
+        )
+        if source is not None:
+            roots += (source,)
+        for database in (
+            self.operational_storage.settings.identity_database,
+            self.operational_storage.settings.database,
+        ):
+            if any(
+                database.resolve().is_relative_to(root.resolve())
+                or root.resolve().is_relative_to(database.resolve())
+                for root in roots
+            ):
+                raise ValueError(
+                    "Provider databases must be separate from public and Agent roots."
+                )
         if source is not None:
             source = source.resolve()
             for private in (

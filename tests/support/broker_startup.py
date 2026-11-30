@@ -1,8 +1,10 @@
 """Exercise real native broker identity services in a disposable child runtime."""
 
 import asyncio
+from contextlib import closing
 from pathlib import Path
 import os
+import sqlite3
 import json
 import sys
 
@@ -152,8 +154,8 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
         )
 
         frontend = root.parent / "frontend"
-        frontend.mkdir()
-        (frontend / "assets").mkdir()
+        frontend.mkdir(exist_ok=True)
+        (frontend / "assets").mkdir(exist_ok=True)
         (frontend / "index.html").write_text(
             "<html>Broker fixture</html>", encoding="utf-8"
         )
@@ -186,6 +188,8 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
             "/api/v1/flows/",
             "/api/v1/flows/{flow_id}",
             "/api/v1/folders/",
+            "/api/v1/projects/",
+            "/api/v1/projects/{project_id}",
             "/api/v2/workflows",
             "/api/v2/workflows/prepare",
             "/api/v2/workflows/stop",
@@ -253,6 +257,21 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
                 self.phase = "native_flow_admission_refused"
             raise AssertionError("native flow creation failed")
         identifier = response.json()["id"]
+        self.flow_id = identifier
+        self.phase = "native_project_list"
+        response = await client.get("/api/v1/folders/", follow_redirects=True)
+        assert response.status_code == 200 and len(response.json()) == 1
+        project = response.json()[0]["id"]
+        assert response.json()[0].get("auth_settings") is None
+        self.phase = "native_project_detail"
+        response = await client.get("/api/v1/projects/" + project)
+        assert (
+            response.status_code == 200 and response.json().get("auth_settings") is None
+        )
+        self.phase = "native_project_mutation_refusal"
+        assert (
+            await client.post("/api/v1/projects/", headers=proof, json={})
+        ).status_code == 404
         self.phase = "native_flow_read_update"
         assert (await client.get("/api/v1/flows/" + identifier)).status_code == 200
         response = await client.patch(
@@ -279,6 +298,51 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
         assert (
             await client.get("/api/v1/flows/" + identifier)
         ).status_code == 404, "foreign profile read another owner's flow"
+        assert (await client.get("/api/v1/projects/" + project)).status_code == 404
+
+    async def run(self):
+        """Verify native migrations/HTTP behavior, physical persistence and restart."""
+        await super().run()
+        root = Path(os.environ["LAOMEDO_LOCAL_PROFILE_RUNTIME"])
+        self.phase = "physical_storage_separation"
+        with (
+            closing(sqlite3.connect(root / "langflow" / "flow.db")) as identity,
+            closing(sqlite3.connect(root / "operations" / "flow.db")) as operations,
+        ):
+            assert identity.execute("SELECT COUNT(*) FROM flow").fetchone()[0] == 0
+            assert identity.execute("SELECT COUNT(*) FROM folder").fetchone()[0] == 0
+            tables = {
+                row[0]
+                for row in operations.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table'"
+                )
+            }
+            assert "user" not in tables and "apikey" not in tables
+            assert "authz_audit_log" not in tables
+            assert (
+                operations.execute("SELECT name FROM flow").fetchone()[0]
+                == "Updated native fixture"
+            )
+        self.phase = "same_storage_restart"
+        origin = "http://127.0.0.1:27889"
+        app = self.create_app(root, origin)
+        async with app.router.lifespan_context(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url=origin,
+                headers={"origin": origin, "sec-fetch-site": "same-origin"},
+            ) as client:
+                response = await client.post(
+                    "/api/v1/login",
+                    data={"username": "Broker fixture", "password": "123456"},
+                )
+                assert response.status_code == 200, "persisted profile could not log in"
+                response = await client.get("/api/v1/flows/" + self.flow_id)
+                assert (
+                    response.status_code == 200
+                    and response.json()["name"] == "Updated native fixture"
+                )
+                assert (await client.get("/api/v1/projects/")).status_code == 200
 
 
 if __name__ == "__main__":

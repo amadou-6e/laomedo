@@ -1,5 +1,27 @@
 # Private browser session admission
 
+The catalog-only `ProviderBrokerRuntime` composes `OperationalStorage` using the
+admitted profile identity file and a distinct `operations/flow.db` under the
+broker's private profile root. `PrivateBrokerRuntime.lifespan` checks existing
+data read-only before native initialization, pins the native database instance,
+initializes with superuser setup deferred, installs routing and then runs native
+superuser setup. Native configured transaction/build retention runs in a separate
+operational session; native identity audit cleanup remains in initialization.
+The profile registry receives `provision_owner` before serving.
+No existing flow/history data is moved: preflight refuses it for explicit
+maintenance. Partial startup closes native services without schema-dependent
+identity cleanup. Normal shutdown retains routing through native teardown and
+then restores the original bindings and closes the operations engine, after the
+outer graph lifespan has drained its work. Credential-only brokers without this
+composition retain their native single-store lifecycle.
+
+`ProviderBrowserRoutes.install` exposes native authorized project reads with
+their canonical response models, so the existing folder-list redirect works.
+Project mutation and project authentication settings remain unavailable. Both
+database files are excluded from declared public roots and Agent mounts. This
+composition does not itself select a normal launcher or migrate an existing
+runtime; real startup/HTTP checks cover fresh synthetic state only.
+
 `connections.connection_capability` publishes deployment booleans only: saved
 account support and whether each explicit host Issue/PR service URL is configured.
 It never tests a credential, exposes a URL, or grants access. Connection selectors

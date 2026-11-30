@@ -70,6 +70,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         profile = Mock()
         profile.provider_source = None
         profile.admission.root = root / "profile-state"
+        profile.admission.database = profile.admission.root / "langflow" / "flow.db"
         profile.admission.marker.port = 17885
         profile.configure.side_effect = self.configure_profile
         self.catalog = Mock()
@@ -166,14 +167,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.executor.close = AsyncMock(side_effect=self.registry_still_active)
         self.runtime.executor.reconcile = AsyncMock()
         with (
-            patch(
-                "laomedo.integrations.langflow.authentication.broker.initialize_services",
-                new=AsyncMock(),
-            ),
-            patch(
-                "laomedo.integrations.langflow.authentication.broker.teardown_services",
-                new=AsyncMock(),
-            ),
+            patch.object(self.runtime, "storage_lifespan", self.empty_private_upstream),
         ):
             self.assertFalse(self.runtime.ready)
             async with self.app.router.lifespan_context(self.app):
@@ -186,7 +180,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.executor.start.assert_awaited_once()
 
     @asynccontextmanager
-    async def empty_private_upstream(self, app):
+    async def empty_private_upstream(self, app=None):
         yield None
 
     async def assert_exclusive_start(self):
@@ -269,6 +263,7 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
     def test_source_workspace_cannot_include_private_runtime_or_account_state(self):
         profile = Mock()
         profile.admission.root = self.root / "profile-state"
+        profile.admission.database = profile.admission.root / "langflow" / "flow.db"
         private = self.stack[0].return_value.settings
         settings = ProviderAppSettings(
             components=self.components,
@@ -299,6 +294,23 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.runtime.settings = original
         self.assertEqual(self.stack[2].call_count, before)
+
+    def test_agent_mounts_and_declared_public_roots_cannot_expose_databases(self):
+        original = self.runtime.private_runtime.settings
+        try:
+            for file in (
+                self.runtime.operational_storage.settings.identity_database,
+                self.runtime.operational_storage.settings.database,
+            ):
+                for field in ("agent_mounts", "public_roots"):
+                    with self.subTest(file=file.name, field=field):
+                        self.runtime.private_runtime.settings = original.model_copy(
+                            update={field: (file.parent,)}
+                        )
+                        with self.assertRaises(ValueError):
+                            self.runtime.create_app()
+        finally:
+            self.runtime.private_runtime.settings = original
 
     def test_static_build_cannot_contain_environment_or_repository_files(self):
         for name in (".env", ".env.local", ".git"):

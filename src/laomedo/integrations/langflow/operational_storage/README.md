@@ -54,10 +54,12 @@ Read-only preflight handles live and cleanly closed WAL databases. Unreadable
 storage or a journal requiring recovery refuses activation; journal repair and
 native migrations are separate maintenance operations, not preflight authority.
 
-This remains inactive until explicitly composed by the broker. The optional
+The catalog-only broker explicitly composes this storage. The optional
 profile provisioner separates the native User and Folder writes; ordinary profile
-creation without it is unchanged. Broker startup and cleanup wiring remain
-unfinished and must install routing before any operational writes. Native raw
+creation without it is unchanged. Its startup preflights before native migrations,
+defers native superuser setup until routing is installed, and closes storage after
+native teardown and the outer graph drain. Normal launch selection and existing
+data migration remain unfinished. Native raw
 SQL and mixed-store cleanup remain refused. Project mutation and deployment
 tables are not admitted; native project authentication settings must not be
 persisted in the operational store.
