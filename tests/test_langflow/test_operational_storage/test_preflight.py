@@ -1,5 +1,8 @@
 """Read-only preflight never migrates, prunes or creates operational state."""
 
+from contextlib import closing
+from pathlib import Path
+import sqlite3
 import unittest
 from uuid import uuid4
 
@@ -50,3 +53,41 @@ class StoragePreflightTests(unittest.IsolatedAsyncioTestCase):
         self.resources.storage.preflight()
         self.assertEqual(self.resources.settings.identity_database.read_bytes(), before)
         self.assertFalse(self.resources.settings.database.exists())
+
+    async def test_live_and_clean_closed_wal_identity_files_remain_unchanged(self):
+        identity = self.resources.settings.identity_database
+        wal = Path(f"{identity}-wal")
+        await self.resources.engine.dispose()
+        with closing(sqlite3.connect(identity)) as writer:
+            self.assertEqual(
+                writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal"
+            )
+            async with self.resources.async_session_maker() as session:
+                session.add(User(username="WAL identity", password="synthetic-hash"))
+                await session.commit()
+            before = identity.read_bytes(), wal.read_bytes()
+            self.resources.storage.preflight()
+            self.assertEqual((identity.read_bytes(), wal.read_bytes()), before)
+            await self.resources.engine.dispose()
+        self.assertFalse(wal.exists())
+        before = identity.read_bytes()
+        self.resources.storage.preflight()
+        self.assertEqual(identity.read_bytes(), before)
+        self.assertFalse(self.resources.settings.database.exists())
+
+    async def test_uncheckpointed_wal_history_is_refused_without_checkpointing(self):
+        identity = self.resources.settings.identity_database
+        wal = Path(f"{identity}-wal")
+        await self.resources.engine.dispose()
+        with closing(sqlite3.connect(identity)) as writer:
+            self.assertEqual(
+                writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal"
+            )
+            async with self.resources.async_session_maker() as session:
+                session.add(Flow(name="Uncheckpointed history", user_id=uuid4()))
+                await session.commit()
+            before = identity.read_bytes(), wal.read_bytes()
+            with self.assertRaises(OperationalDataPresent):
+                self.resources.storage.preflight()
+            self.assertEqual((identity.read_bytes(), wal.read_bytes()), before)
+            self.assertFalse(self.resources.settings.database.exists())

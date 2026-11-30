@@ -46,6 +46,14 @@ Neither database is mounted into a graph worker.
   uncertain identity creation does not delete the pre-provisioned Folder or
   replay registration.
 
+Registration retains the existing recovery through the unique profile name and
+profile picker. A creation error does not return the prepared UUID; this package
+does not provide an exact-UUID recovery API. The prepared UUID binds one internal
+attempt, and an unconfirmed outcome is never automatically retried or deleted.
+Read-only preflight handles live and cleanly closed WAL databases. Unreadable
+storage or a journal requiring recovery refuses activation; journal repair and
+native migrations are separate maintenance operations, not preflight authority.
+
 This remains inactive until explicitly composed by the broker. The optional
 profile provisioner separates the native User and Folder writes; ordinary profile
 creation without it is unchanged. Broker startup and cleanup wiring remain

@@ -15,6 +15,9 @@ authentication through the optional provisioner and inspects real persisted
 identity, audit and Folder rows. It checks duplicate/actor refusals and failures
 on both sides of the separate commits. `test_preflight.py` verifies existing
 history is refused without changing the source file or creating missing files.
+It also checks live, uncheckpointed WAL data and cleanly closed WAL storage,
+including byte-preserving refusal of history visible only in the WAL. Preflight
+does not gain journal-repair authority.
 Temporary configuration and native event listeners are restored after each case.
 
 These daemon-free checks do not activate the broker or establish rendered profile
