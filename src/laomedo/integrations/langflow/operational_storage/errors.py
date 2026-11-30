@@ -13,6 +13,10 @@ class OperationalStorageError(RuntimeError):
     def __init__(self):
         super().__init__(self.code)
 
+    def __reduce__(self):
+        """Preserve the fixed refusal category across native process boundaries."""
+        return type(self), ()
+
 
 class OperationalDataPresent(OperationalStorageError):
     """Identity storage still contains operational rows; preserve them and refuse.
