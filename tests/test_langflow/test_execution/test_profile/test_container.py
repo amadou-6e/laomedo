@@ -9,7 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from support.leases import LeaseServiceProcess
@@ -18,6 +18,7 @@ from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.integrations.langflow.execution.profile.container import (
     DockerProfileRuntime,
 )
+from laomedo.integrations.langflow.execution.profile.errors import NativeProfileError
 from laomedo.integrations.langflow.execution.profile.settings import (
     NativeProfileDeploymentSettings,
     NATIVE_PROFILE_DEPLOYMENT_LABEL,
@@ -26,34 +27,99 @@ from laomedo.integrations.langflow.execution.profile.settings import (
 
 
 class ProfileInstanceRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    """Daemon-free lifecycle control: an ended container must not block its owner."""
+    """Daemon-free lifecycle control retains ownership until cleanup succeeds."""
+
+    async def asyncSetUp(self):
+        self.state = tempfile.TemporaryDirectory(prefix="laomedo-profile-lease-")
+        self.addCleanup(self.state.cleanup)
+        self.owner = uuid4()
+        self.runtime = DockerProfileRuntime(
+            NativeProfileDeploymentSettings(
+                image_id="sha256:" + "0" * 64,
+                lease_state=Path(self.state.name),
+                deployment_id=uuid4(),
+            )
+        )
+        self.ended = SimpleNamespace(
+            cancelled=threading.Event(), identity=object(), lease=Mock()
+        )
+        self.ended.cancelled.set()
+        self.fresh = SimpleNamespace(cancelled=threading.Event())
+        self.runtime.instances[self.owner] = self.ended
+        self.runtime._remove = AsyncMock()
+        self.runtime._start = AsyncMock(return_value=self.fresh)
+        self.scope = GitHubConnectionScope(
+            owner_id=self.owner,
+            lease_binding="synthetic-lease",
+            check=self.revalidate,
+        )
 
     async def revalidate(self):
         """Synthetic host admission only."""
 
     async def test_ended_instance_is_removed_and_replaced_on_acquire(self):
-        owner = uuid4()
-        with tempfile.TemporaryDirectory(prefix="laomedo-profile-lease-") as state:
-            runtime = DockerProfileRuntime(
-                NativeProfileDeploymentSettings(
-                    image_id="sha256:" + "0" * 64,
-                    lease_state=Path(state),
-                    deployment_id=uuid4(),
+        self.assertIs(await self.runtime.acquire(self.scope), self.fresh)
+        self.runtime._remove.assert_awaited_once_with(
+            self.ended.identity, self.runtime._environment()
+        )
+        self.ended.lease.finish.assert_called_once_with()
+        self.runtime._start.assert_awaited_once_with(self.owner)
+        self.assertIs(self.runtime.instances[self.owner], self.fresh)
+
+    async def test_failed_cleanup_retains_owner_and_blocks_replacement_until_retry(
+        self,
+    ):
+        for stage in ("remove", "lease"):
+            with self.subTest(stage=stage):
+                self.runtime.instances[self.owner] = self.ended
+                self.runtime._start.reset_mock()
+                failing = (
+                    self.runtime._remove
+                    if stage == "remove"
+                    else self.ended.lease.finish
                 )
-            )
-            ended = SimpleNamespace(cancelled=threading.Event())
-            ended.cancelled.set()
-            fresh = SimpleNamespace(cancelled=threading.Event())
-            runtime.instances[owner] = ended
-            runtime._end = AsyncMock()
-            runtime._start = AsyncMock(return_value=fresh)
-            scope = GitHubConnectionScope(
-                owner_id=owner, lease_binding="synthetic-lease", check=self.revalidate
-            )
-            self.assertIs(await runtime.acquire(scope), fresh)
-            runtime._end.assert_awaited_once_with(ended)
-            runtime._start.assert_awaited_once_with(owner)
-            self.assertIs(runtime.instances[owner], fresh)
+                failing.side_effect = NativeProfileError()
+                for attempt in range(2):
+                    with self.subTest(attempt=attempt):
+                        with self.assertRaises(NativeProfileError):
+                            await self.runtime.acquire(self.scope)
+                        self.assertIs(self.runtime.instances[self.owner], self.ended)
+                        self.runtime._start.assert_not_awaited()
+                failing.side_effect = None
+                self.assertIs(await self.runtime.acquire(self.scope), self.fresh)
+                self.runtime._start.assert_awaited_once_with(self.owner)
+
+    async def test_stop_and_close_keep_failed_instances_for_cleanup_retry(self):
+        for action in ("stop", "close"):
+            for stage in ("remove", "lease"):
+                with self.subTest(action=action, stage=stage):
+                    self.runtime.instances[self.owner] = self.ended
+                    failing = (
+                        self.runtime._remove
+                        if stage == "remove"
+                        else self.ended.lease.finish
+                    )
+                    failing.side_effect = NativeProfileError()
+                    with self.assertRaises(NativeProfileError):
+                        if action == "stop":
+                            await self.runtime.stop(self.owner)
+                        else:
+                            await self.runtime.close()
+                    self.assertIs(self.runtime.instances[self.owner], self.ended)
+                    self.runtime._start.assert_not_awaited()
+                    failing.side_effect = None
+                    await self.runtime.close()
+                    self.assertNotIn(self.owner, self.runtime.instances)
+
+    async def test_cancelled_cleanup_keeps_instance_for_subsequent_stop(self):
+        self.runtime._remove.side_effect = asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            await self.runtime.stop(self.owner)
+        self.assertIs(self.runtime.instances[self.owner], self.ended)
+        self.runtime._start.assert_not_awaited()
+        self.runtime._remove.side_effect = None
+        await self.runtime.stop(self.owner)
+        self.assertNotIn(self.owner, self.runtime.instances)
 
 
 @unittest.skipUnless(

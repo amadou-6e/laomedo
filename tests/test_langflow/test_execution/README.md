@@ -20,6 +20,11 @@ Docker cases require an explicitly built `LAOMEDO_TEST_GRAPH_WORKER_IMAGE` and
 otherwise skip explicitly; subprocess checks do not establish container isolation.
 Shared setup stays beside its concern. Tests retain their behavioral assertions;
 no fixture borrows another TestCase's setup.
+`test_profile/test_container.py` also exercises daemon-free cleanup failures and
+cancellation: acquire, stop and close retain the cancelled instance until both
+container removal and lease release succeed, preventing a replacement from
+sharing a still-live operational store. These tests do not claim live Docker
+failure injection; native profile integration needs its separately built image.
 The shared lease-service fixture waits for the service's ready publication,
 which follows both initial heartbeats; a partial heartbeat is not readiness.
 

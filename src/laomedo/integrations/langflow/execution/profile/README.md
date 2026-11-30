@@ -22,8 +22,11 @@ profile/
 `container.py` owns `DockerProfileRuntime`. `acquire` admits a current owner and
 returns its running instance, starting one if needed; an instance whose lease was
 lost or that was stopped is removed and replaced rather than refusing the owner
-indefinitely. `stop` removes only that owner's exact container, and `close` ends
-this broker's instances. A named local volume is scoped to the explicit
+indefinitely, but replacement requires confirmed container removal and lease
+release. `stop` removes only that owner's exact container, and `close` ends
+this broker's instances. Failed or cancelled cleanup retains the cancelled
+instance under its owner so subsequent acquisition retries cleanup before
+starting anything on the same volume. A named local volume is scoped to the explicit
 deployment UUID and owner UUID; container cleanup never deletes persisted
 operational history. Volume labels, driver and mount identity are verified, and
 no host directory is mounted. The native API's loopback readiness check is not

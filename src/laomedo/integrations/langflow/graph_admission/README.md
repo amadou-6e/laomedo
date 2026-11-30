@@ -23,7 +23,7 @@ graph_admission/
   node_runs.py  GitHubNodeRunAdmission
 ```
 
-The isolated worker (`../execution/worker/`) imports `GitHubCatalogSnapshot` for
+The isolated provider worker (`../execution/providers/`) imports `GitHubCatalogSnapshot` for
 its bootstrap and re-runs `GitHubGraphCatalog` and
 `GitHubNodeRunAdmission.executable_graph` on the actual parsed graph.
 `ResourceBinding` is the canonical data-only Skill revision or registered-MCP

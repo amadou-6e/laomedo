@@ -137,10 +137,10 @@ class DockerProfileRuntime(BaseDockerRuntime):
         async with lock:
             instance = self.instances.get(scope.owner_id)
             if instance is not None and instance.cancelled.is_set():
-                # A lost lease or stop ended this container; remove it so the
-                # owner is not refused forever, then start a fresh one.
-                del self.instances[scope.owner_id]
+                # Retain ownership until cleanup is confirmed; otherwise a
+                # retry could start a second writer on the same volume.
                 await self._end(instance)
+                del self.instances[scope.owner_id]
                 instance = None
             if instance is None:
                 instance = await self._start(scope.owner_id)
@@ -221,14 +221,15 @@ class DockerProfileRuntime(BaseDockerRuntime):
         """End only this owner's exact container; preserve its operational volume."""
         lock = self._locks.setdefault(owner_id, asyncio.Lock())
         async with lock:
-            instance = self.instances.pop(owner_id, None)
+            instance = self.instances.get(owner_id)
             if instance is not None:
                 await self._end(instance)
+                del self.instances[owner_id]
 
     async def _end(self, instance):
         """Remove one exact container and release its lease; keep its volume.
 
-        Callers hold the owner's lock and have already unregistered the instance.
+        Callers hold the owner's lock and retain registration until this succeeds.
         """
         instance.cancelled.set()
         try:
