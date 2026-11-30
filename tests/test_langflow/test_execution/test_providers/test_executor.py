@@ -1,7 +1,9 @@
 """Broker dispatch/replay tests with synthetic worker replies, never model acceptance."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from copy import deepcopy
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 import asyncio
@@ -14,6 +16,8 @@ from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubNodeSelection
+from laomedo.github.node_runs.settings import GITHUB_NODE_LEASE_SCOPE
+from laomedo.host.mediation.store import MediationStore
 from test_github.test_node_runs.test_authority import NodeConnectionFixture
 from test_github.test_node_runs.test_worker_access import WorkerReadFixture
 
@@ -121,6 +125,69 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.snapshot = SimpleNamespace(id=self.flow, user_id=self.owner, data={})
         self.actor = SimpleNamespace(id=self.owner)
         self.request = SimpleNamespace(input_value="", output_component=None)
+
+    async def test_startup_retires_only_its_scope_and_cannot_revoke_active_jobs_on_repeat(
+        self,
+    ):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        store = MediationStore(Path(directory.name) / "effects.sqlite")
+        self.executor.github_nodes = SimpleNamespace(mediation=store)
+        common = dict(
+            invocation_id="private",
+            repository="owner/repo",
+            operations={"issue_update"},
+            target_issues={1},
+            ttl_seconds=60,
+        )
+        old, _ = store.issue(
+            **common,
+            run_id="previous-job",
+            lease_token="previous-lease",
+            lease_scope=GITHUB_NODE_LEASE_SCOPE,
+            service_instance="previous-broker",
+        )
+        unrelated, _ = store.issue(
+            **common,
+            run_id="other-feature",
+            lease_token="other-lease",
+            lease_scope="another-feature",
+            service_instance="another-owner",
+        )
+        await self.executor.start()
+        identity = self.executor.github_instance
+        self.assertIsNotNone(identity)
+        active, _ = store.issue(
+            **common,
+            run_id="current-job",
+            lease_token="current-lease",
+            lease_scope=GITHUB_NODE_LEASE_SCOPE,
+            service_instance=identity,
+        )
+        await self.executor.start()
+        self.assertEqual(identity, self.executor.github_instance)
+        with closing(store._connect()) as db:
+            revoked = {
+                row["grant_id"]: row["revoked_at"]
+                for row in db.execute("SELECT grant_id,revoked_at FROM grants")
+            }
+        self.assertIsNotNone(revoked[old])
+        self.assertIsNone(revoked[unrelated])
+        self.assertIsNone(revoked[active])
+        self.jobs.create_job.assert_not_awaited()
+
+    async def test_failed_startup_cannot_create_a_broker_instance(self):
+        store = SimpleNamespace(
+            revoke_lease_scope=Mock(side_effect=OSError("synthetic journal failure"))
+        )
+        self.executor.github_nodes = SimpleNamespace(mediation=store)
+        with self.assertRaises(OSError):
+            await self.executor.start()
+        self.assertIsNone(self.executor.github_instance)
+        store.revoke_lease_scope.side_effect = None
+        await self.executor.start()
+        self.assertIsNotNone(self.executor.github_instance)
+        self.jobs.create_job.assert_not_awaited()
 
     async def test_native_job_barrier_precedes_worker_and_keeps_existing_response_shape(
         self,

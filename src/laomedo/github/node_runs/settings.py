@@ -12,3 +12,5 @@ GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS = 15
 
 # Mediation's fixed maximum lease; each renewal is also capped by the actual job.
 GITHUB_NODE_GRANT_SECONDS = 60
+GITHUB_NODE_GRANT_RENEW_SECONDS = 20
+GITHUB_NODE_LEASE_SCOPE = "laomedo-github-node-runs"

@@ -25,6 +25,8 @@ from laomedo.integrations.langflow.authentication.provider import (
 )
 from laomedo.integrations.langflow.authentication.settings import PrivateBrowserSettings
 from laomedo.integrations.langflow.authentication.errors import PrivateRequestRefused
+from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
+from laomedo.integrations.langflow.authentication.runtime import PrivateBrowserRuntime
 from laomedo.integrations.langflow.execution.providers.settings import (
     ProviderAppSettings,
 )
@@ -95,6 +97,9 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.observed = Mock()
         self.stack[0].return_value.configure.side_effect = self.configure_private
         self.stack[2].return_value = self.catalog
+        self.stack[3].return_value.start = AsyncMock()
+        self.stack[3].return_value.close = AsyncMock()
+        self.stack[3].return_value.reconcile = AsyncMock()
         self.stack[4].return_value.settings.config_dir = str(
             root / "profile-state" / "langflow"
         )
@@ -177,6 +182,56 @@ class ProviderBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.cleaned.is_set())
         self.runtime.executor.close.assert_awaited_once()
         self.runtime.executor.reconcile.assert_awaited_once()
+        self.runtime.executor.start.assert_awaited_once()
+
+    @asynccontextmanager
+    async def empty_private_upstream(self, app):
+        yield None
+
+    async def assert_exclusive_start(self):
+        self.assertFalse(self.runtime.ready)
+        self.assertIsNotNone(self.private_fixture._owner_file)
+        rival = PrivateBrowserRuntime(self.private_fixture.settings)
+        with self.assertRaises(PrivateSessionError):
+            rival._claim_process()
+
+    async def test_stale_grants_are_retired_only_under_exclusive_broker_ownership(self):
+        self.private_fixture = PrivateBrowserRuntime(
+            PrivateBrowserSettings(
+                origin="http://127.0.0.1:17885",
+                runtime_root=self.root / "native-private-lock",
+            )
+        )
+        self.private_fixture._admit_directory()
+        self.private_fixture.policy = SimpleNamespace(verify_runtime=Mock())
+        self.private_fixture._upstream_lifespan = self.empty_private_upstream
+        self.runtime.upstream = self.private_fixture.lifespan
+        self.runtime.executor.start.side_effect = self.assert_exclusive_start
+        async with self.runtime.graph_lifespan(self.app):
+            self.assertTrue(self.runtime.ready)
+            self.assertIsNotNone(self.private_fixture._owner_file)
+        self.assertFalse(self.runtime.ready)
+        self.assertIsNone(self.private_fixture._owner_file)
+
+    async def test_failed_grant_startup_never_exposes_readiness_or_keeps_process_lock(
+        self,
+    ):
+        self.private_fixture = PrivateBrowserRuntime(
+            PrivateBrowserSettings(
+                origin="http://127.0.0.1:17885",
+                runtime_root=self.root / "failed-native-lock",
+            )
+        )
+        self.private_fixture._admit_directory()
+        self.private_fixture.policy = SimpleNamespace(verify_runtime=Mock())
+        self.private_fixture._upstream_lifespan = self.empty_private_upstream
+        self.runtime.upstream = self.private_fixture.lifespan
+        self.runtime.executor.start.side_effect = OSError("synthetic journal failure")
+        with self.assertRaises(OSError):
+            async with self.runtime.graph_lifespan(self.app):
+                self.fail("Failed grant startup must not yield readiness")
+        self.assertFalse(self.runtime.ready)
+        self.assertIsNone(self.private_fixture._owner_file)
 
     def configure_profile(self, app):
         app.state.provider_connections = SimpleNamespace(controllers=Mock())

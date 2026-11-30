@@ -30,6 +30,9 @@ completed application lifespan, including its MCP registry. It owns readiness,
 cancels/drains its canvas tasks and closes/reconciles revoked worker resources
 before native service teardown. An inactive launcher cannot select this app
 implicitly; normal custom-code deployments remain separate.
+After the upstream lifespan claims the exclusive broker process lock,
+`graph_lifespan` awaits the executor's stale grant-scope revocation before exposing
+readiness. No graph job is admitted as a consequence of startup or cleanup.
 `admit_public_roots` requires absolute installed component/frontend directories,
 disjoint from profile and private state. The compiled frontend must contain its
 index and no repository metadata, environment files, links or reparse points.

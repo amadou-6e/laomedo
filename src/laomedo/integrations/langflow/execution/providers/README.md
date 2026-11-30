@@ -29,6 +29,18 @@ failed teardown remains a receipt for `reconcile`. Job cleanup is confirmed only
 after provider workers, MCP resources and these GitHub tasks have all settled.
 Reconciliation never reopens authority or repeats a provider request.
 
+`ProviderGraphExecutor.start` revokes the fixed node-grant lease scope before
+creating this broker instance's identity. The application calls it only after
+entering the exclusive broker lifespan, before marking itself ready. Repeated
+startup on the same executor is idempotent and cannot revoke an active job.
+`ProviderGitHubRun.grant_for` registers the actual write attempt, lazily owns one
+`GitHubNodeGrantIssuer`, and starts its bounded-lease renewal task. It is a
+host-only method, not a worker route. `close` inactivates all attempts and the
+issuer before cancelling renewal and revoking job authority. `drain` settles
+renewal and every retained inner thread before revoking all run grants on its
+own retained cleanup task. Failed or cancelled cleanup stays retryable through
+the existing executor receipt; it never confirms cleanup while revocation fails.
+
 `ProviderNativeCleanup` in `models.py` retains a host-only capability and the
 actual native `finish_graph` task when preparation fails before a worker exists.
 `_close_native` drains that task through cancellation and retains failed or
@@ -45,9 +57,11 @@ Final evidence is validated only after resource cleanup, so malformed diagnostic
 cannot bypass revocation. A final storage failure retains valid evidence for retry
 and preserves an already-propagating run failure or cancellation.
 Invalid final diagnostic shapes retain a minimal failed terminal receipt after
-cleanup instead of stranding the job in progress. The original validation error
-still propagates when no earlier run error exists; failed persistence retains the
-safe fallback for reconciliation without replaying work or storing invalid data.
+cleanup instead of stranding the job in progress. The validation error propagates
+when finalization otherwise succeeds; a storage or activity failure can take
+precedence when there was no earlier run error. An existing run error remains
+primary. Failed persistence retains the safe fallback for reconciliation without
+replaying work or storing invalid data.
 The worker receives vertex routes only, never a saved account ID or capability.
 This intermediate path can bind an explicitly prepared write plan but still
 does not issue mediation grants or dispatch writes. The combined approval UI and

@@ -396,6 +396,8 @@ class ProviderBrokerRuntime(PrivateBrokerRuntime):
     async def graph_lifespan(self, app):
         """Drain this app's work before account controllers and native services close."""
         async with self.upstream(app) as state:
+            if self.executor is not None:
+                await self.executor.start()
             self.ready = True
             try:
                 yield state

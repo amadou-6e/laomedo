@@ -12,6 +12,7 @@ from laomedo.github.contract import repository_from_url
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubRunApproval
+from laomedo.github.node_runs.settings import GITHUB_NODE_LEASE_SCOPE
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.host.mediation.store import MediationStore
@@ -62,6 +63,19 @@ class ProviderGraphExecutor:
         self.github_resources = {}
         self.native_cleanups = {}
         self.final_evidence = {}
+        self.github_instance = None
+        self.start_lock = asyncio.Lock()
+
+    async def start(self):
+        """Retire old broker grants under the caller's exclusive process ownership."""
+        async with self.start_lock:
+            if self.github_nodes is None or self.github_instance is not None:
+                return
+            await asyncio.to_thread(
+                self.github_nodes.mediation.revoke_lease_scope,
+                GITHUB_NODE_LEASE_SCOPE,
+            )
+            self.github_instance = str(uuid4())
 
     def browser(self, owner):
         """Require the real verified browser context, not graph or MCP selectors."""
@@ -198,7 +212,11 @@ class ProviderGraphExecutor:
             await jobs.update_job_status(job_id, JobStatus.IN_PROGRESS)
             if prepared.github_nodes:
                 private_github = ProviderGitHubRun(
-                    self.github_authority, self.github_nodes, prepared, admission
+                    self.github_authority,
+                    self.github_nodes,
+                    prepared,
+                    admission,
+                    service_instance=self.github_instance,
                 )
                 self.github_resources[job_id] = private_github
                 try:

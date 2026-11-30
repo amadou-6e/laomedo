@@ -9,6 +9,11 @@ from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubWorkerReadRequest
 from laomedo.github.node_runs.worker_access import GitHubWorkerAccess
+from laomedo.github.node_runs.operations import GitHubNodeGrantIssuer
+from laomedo.github.node_runs.settings import (
+    GITHUB_NODE_GRANT_RENEW_SECONDS,
+    GITHUB_NODE_LEASE_SCOPE,
+)
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_AUTHORIZATION_TIMEOUT_SECONDS,
 )
@@ -17,7 +22,9 @@ from laomedo.integrations.langflow.execution.providers.settings import (
 class ProviderGitHubRun:
     """Reuse canonical GitHub authority without exposing it to native graph code."""
 
-    def __init__(self, authority, reader, prepared, admission):
+    def __init__(
+        self, authority, reader, prepared, admission, *, service_instance=None
+    ):
         self.authority, self.reader = authority, reader
         self.prepared, self.admission = prepared, admission
         self.loop = asyncio.get_running_loop()
@@ -25,6 +32,11 @@ class ProviderGitHubRun:
         self.reference = None
         self.closed = False
         self.pending = set()
+        self.service_instance = service_instance
+        self.issuer = None
+        self.renewal = None
+        self.revocation = None
+        self.attempts = set()
         self.scope = GitHubConnectionScope(
             owner_id=admission.scope.owner_id,
             lease_binding=admission.scope.lease_binding,
@@ -125,10 +137,60 @@ class ProviderGitHubRun:
         """Release a revoked run only after every retained gateway thread settles."""
         if not self.closed:
             raise GitHubNodeAuthorizationError()
+        if self.renewal is not None:
+            await asyncio.shield(asyncio.gather(self.renewal, return_exceptions=True))
         pending = tuple(self.pending)
         if pending:
             await asyncio.shield(asyncio.gather(*pending, return_exceptions=True))
             self.pending.difference_update(pending)
+        if self.issuer is not None:
+            if self.revocation is None or (
+                self.revocation.done()
+                and (
+                    self.revocation.cancelled()
+                    or self.revocation.exception() is not None
+                )
+            ):
+                self.revocation = asyncio.create_task(
+                    asyncio.to_thread(self.issuer.revoke)
+                )
+            await asyncio.shield(self.revocation)
+
+    async def grant_for(self, session):
+        """Register an actual host attempt and retain its issuer until revocation."""
+        self.attempts.add(session.attempt)
+        if self.closed:
+            session.attempt.deactivate()
+        await self.check()
+        if self.capability is None or not self.service_instance:
+            raise GitHubNodeAuthorizationError()
+        if self.issuer is None:
+            self.issuer = GitHubNodeGrantIssuer(
+                self.authority,
+                self.reader,
+                self.capability,
+                self.prepared.job.job_id,
+                lease_scope=GITHUB_NODE_LEASE_SCOPE,
+                service_instance=self.service_instance,
+            )
+        grant = await self.issuer.issue(session, run_in_thread=self.run_in_thread)
+        await self.check()
+        if self.renewal is None:
+            self.renewal = asyncio.create_task(self._renew_grants())
+        return grant
+
+    async def _renew_grants(self):
+        """Renew within live browser/worker authority; failure stops further writes."""
+        try:
+            while True:
+                await asyncio.sleep(GITHUB_NODE_GRANT_RENEW_SECONDS)
+                await self.check()
+                await self.issuer.renew(run_in_thread=self.run_in_thread)
+        except asyncio.CancelledError:
+            self.issuer.close()
+            raise
+        except Exception:
+            self.issuer.close()
 
     def inspect_dispatch(self, call):
         """Bound a dispatcher-thread call to this run's owning event loop."""
@@ -157,6 +219,12 @@ class ProviderGitHubRun:
     def close(self):
         """Revoke before draining; acquired profile history is not erased."""
         self.closed = True
+        for attempt in self.attempts:
+            attempt.deactivate()
+        if self.issuer is not None:
+            self.issuer.close()
+        if self.renewal is not None:
+            self.renewal.cancel()
         if self.reference is not None:
             self.authority.finish(self.reference)
             self.reference = None
