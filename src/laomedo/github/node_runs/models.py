@@ -116,6 +116,30 @@ class GitHubWorkerOperationRequest(GitHubWorkerReadRequest):
         return sha256(identity.encode("utf-8")).hexdigest()
 
 
+class GitHubWorkerFeedbackRequest(GitHubWorkerReadRequest):
+    """Reserve before proposal without manufacturing a concrete write intent."""
+
+    number: int = Field(
+        strict=True,
+        gt=0,
+        le=2**53 - 1,
+        description="Exact PR picker target admitted for this feedback roundtrip.",
+    )
+    expected: str = Field(
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description="Digest of the private PR context the Agent will receive.",
+    )
+
+    def reservation_id(self):
+        """Bind the existing single roundtrip to its actual job and PR vertex."""
+        identity = json.dumps(
+            [str(self.job_id), self.vertex_id, "pr-feedback"],
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return sha256(identity.encode("utf-8")).hexdigest()
+
+
 class GitHubNodeReadResult(BaseModel):
     """Buffered browser read and its exact host-only response release fence."""
 

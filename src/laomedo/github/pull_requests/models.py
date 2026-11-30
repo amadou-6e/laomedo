@@ -59,6 +59,32 @@ class GitHubPullRequest(GitHubIssue):
         }
 
 
+class PullRequestFeedbackGrant(BaseModel):
+    """Host-only proof from the canonical exact-target grant check."""
+
+    model_config = ConfigDict(
+        strict=True, frozen=True, extra="forbid", hide_input_in_errors=True
+    )
+    binding_digest: str = Field(
+        exclude=True,
+        repr=False,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description="Existing digest of exact grant/run/token binding, never a worker capability.",
+    )
+    expires_at: float = Field(
+        exclude=True,
+        repr=False,
+        allow_inf_nan=False,
+        description="Current grant expiry in the mediation wall-clock domain, in seconds.",
+    )
+    expires_monotonic: float = Field(
+        exclude=True,
+        repr=False,
+        allow_inf_nan=False,
+        description="Current grant expiry in the mediation monotonic-clock domain, in seconds.",
+    )
+
+
 class PullRequestFeedbackContext(BaseModel):
     """New ticket snapshot; historical readers and grant checks stay unchanged."""
 
@@ -83,7 +109,7 @@ class PullRequestFeedbackContext(BaseModel):
         description="Observed issuance marker in the mediator clock domain."
     )
     expires_monotonic: int | float = Field(
-        description="Existing five-minute deadline in the same clock domain."
+        description="Ticket deadline in the same clock domain; host-bound reservations also cap it by the current grant and job."
     )
 
     def to_payload(self) -> dict:

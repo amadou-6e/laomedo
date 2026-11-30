@@ -257,3 +257,9 @@ can be reported failed. The callback and private result cannot serialize.
 gateway results. `mask_unknown` inactivates atomically and observes both states.
 Injected write-session guards must use the same authority clock and a deadline
 no later than the session's actual job bound; `require_bound` enforces that.
+
+`GitHubWorkerFeedbackRequest` describes a PR feedback reservation before an Agent
+has proposed any operation. It requires an exact target and prior content digest,
+accepts no operation or credential fields, and derives one stable host reservation
+identity from job/vertex and the existing one-roundtrip lifecycle. This data
+contract alone does not admit feedback topology or expose a worker action.

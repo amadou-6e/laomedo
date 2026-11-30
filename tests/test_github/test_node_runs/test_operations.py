@@ -24,6 +24,7 @@ from laomedo.github.node_runs.operations import GitHubNodeGrantIssuer
 from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubNodeSelection
 from laomedo.github.node_runs.models import GitHubNodeOperationReceipt
 from laomedo.github.node_runs.models import GitHubWorkerOperationRequest
+from laomedo.github.node_runs.models import GitHubWorkerFeedbackRequest
 from laomedo.github.pull_requests.models import PRContextOperation
 from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.errors import KnownRejected
@@ -91,6 +92,45 @@ class GitHubWorkerOperationRequestTests(unittest.TestCase):
         )
         with self.assertRaises(ValidationError):
             GitHubWorkerOperationRequest(**{**self.fields, "operation": operation})
+
+
+class GitHubWorkerFeedbackRequestTests(unittest.TestCase):
+    """A reservation has no proposal or credential authority to manufacture."""
+
+    def test_reservation_identity_is_stable_and_scoped_before_any_proposal(self):
+        values = dict(
+            job_id=uuid4(),
+            vertex_id="pr",
+            labels=[],
+            state="all",
+            number=1,
+            expected="sha256:" + "a" * 64,
+        )
+        request = GitHubWorkerFeedbackRequest(**values)
+        self.assertEqual(
+            request.reservation_id(),
+            GitHubWorkerFeedbackRequest(**values).reservation_id(),
+        )
+        self.assertNotEqual(
+            request.reservation_id(),
+            GitHubWorkerFeedbackRequest(
+                **{**values, "job_id": uuid4()}
+            ).reservation_id(),
+        )
+        self.assertNotEqual(
+            request.reservation_id(),
+            GitHubWorkerFeedbackRequest(
+                **{**values, "vertex_id": "another"}
+            ).reservation_id(),
+        )
+        for change in (
+            {"operation": {"action": "close"}},
+            {"grant_ref": "host"},
+            {"number": None},
+            {"expected": None},
+        ):
+            with self.subTest(fields=tuple(change)), self.assertRaises(ValidationError):
+                GitHubWorkerFeedbackRequest(**{**values, **change})
 
 
 class GitHubWriteAttemptTests(unittest.TestCase):
