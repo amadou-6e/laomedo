@@ -8,6 +8,26 @@ canvas or install a native Langflow application inside the credential broker.
 
 ## Owners and operations
 
+The configured-host bridge described here remains under implementation.
+It uses the existing operator-owned Issue/PR services.
+`HostGitHubRun` in `host.py` pins each `HostGitHubSelection`, exposes only finite
+inspect/operate/reserve/apply calls and retains backend threads until `drain`.
+`close` fences new dispatch; it does not replay a write or discard pending work.
+Normal input can carry its existing opaque `grant_ref`; the service resolves and
+validates it. The broker never mints, replaces or broadens that reference. Actual
+tokens, service URLs and feedback tickets stay outside the worker. Host and saved
+vertices have distinct routes, with no error-triggered fallback. Configured-host
+feedback keeps its existing five-minute backend expiry and uses the original
+Agent's completed proposal, after a broker-retained reservation.
+
+`base.py` owns `BaseGitHubRun`, the shared abstract loop/thread lifecycle for
+saved and configured runs. `_retained_thread` shields and retains actual work;
+`_dispatch_read` bounds the bridge into its owning loop; `drain_calls` awaits
+retained calls. Each concrete `check` keeps its own admission policy. This base
+does not issue grants, resolve credentials or select a backend. The existing
+`GitHubWriteAttempt` and `GitHubNodeOperationReceipt` retain effect uncertainty
+and masked delivery; no second grant or operation-outcome model is introduced.
+
 | Module | Objects and outcomes |
 | --- | --- |
 | `catalog.py` | `ProviderComponentCatalog.for_owner` returns native filtered metadata; assistant compilation stays with the assistant. |

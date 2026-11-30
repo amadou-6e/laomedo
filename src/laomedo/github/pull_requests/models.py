@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from laomedo.github.issues.models import GitHubIssue
 from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.models import HostGitHubOperation
 
 
 class PullRequestHead(BaseModel):
@@ -117,13 +118,8 @@ class PRContextOutcome(BaseModel):
     )
 
 
-class PRContextOperation(GitHubNodeOperation):
+class PRContextOperation(HostGitHubOperation):
     """An explicit normal-input request; host grants remain mandatory."""
-
-    grant_ref: str = Field(
-        min_length=1,
-        description="Opaque existing host grant reference, never a provider token.",
-    )
 
 
 class PRContext(BaseModel):

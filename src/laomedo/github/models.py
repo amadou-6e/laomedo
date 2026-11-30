@@ -23,6 +23,15 @@ class GitHubNodeOperation(BaseModel):
     )
 
 
+class HostGitHubOperation(GitHubNodeOperation):
+    """Existing normal-input host request; the gateway alone resolves authority."""
+
+    grant_ref: str = Field(
+        min_length=1,
+        description="Existing opaque operator grant reference; never a provider token or a newly issued permission.",
+    )
+
+
 class GitHubGrantBinding(BaseModel):
     """Safe grant/run identities already authenticated by the host gateway."""
 

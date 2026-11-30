@@ -25,6 +25,14 @@ github/
 
 ## Object and method nomenclature
 
+`models.py` owns `GitHubNodeOperation` for credential-free requested changes and
+`HostGitHubOperation`, its existing configured-host input variant carrying an
+opaque `grant_ref`. That reference is graph data resolved by the host gateway,
+never a provider credential or a newly issued grant. `PRContextOperation` inherits
+the shared host variant while preserving its existing PR input schema and type.
+Saved-account operations retain the exact credential-free base model and reject
+host-operation subclasses; the two paths never substitute for each other.
+
 | Concern / owner | Vocabulary and responsibility |
 | --- | --- |
 | `issues/` | `GitHubIssueGateway`: `discover`, `execute`; `GitHubIssue`: canonical normalized value. The gateway admits effects and reconciles durable outcomes. |
