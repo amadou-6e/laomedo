@@ -13,8 +13,8 @@ from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubNodeSelection
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
-from test_github.test_node_runs.test_worker_access import WorkerReadFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import WorkerReadFixture
 
 
 class ProviderGitHubRunTests(unittest.IsolatedAsyncioTestCase):

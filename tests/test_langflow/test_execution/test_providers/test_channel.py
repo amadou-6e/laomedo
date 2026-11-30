@@ -155,8 +155,43 @@ class ProviderChannelTests(unittest.TestCase):
             ProviderWorkerJob.model_validate_json(job.model_dump_json()), job
         )
 
-    def test_provider_channel_does_not_inherit_a_github_worker_binding(self):
+    def test_channel_is_one_job_only_and_requires_the_native_run_identity(self):
         from unittest.mock import patch
 
-        with patch.object(GraphWorkerChannel, "_active", self.channel()):
+        job_id = uuid4()
+        channel = self.channel()
+        channel.job.job_id = job_id
+        with patch.object(ProviderWorkerChannel, "_active", None):
             self.assertIsNone(ProviderWorkerChannel.for_graph(None))
+            with patch.object(ProviderWorkerChannel, "_active", channel):
+                self.assertIs(
+                    ProviderWorkerChannel.for_graph(SimpleNamespace(run_id=job_id)),
+                    channel,
+                )
+                with self.assertRaises(GraphWorkerError):
+                    ProviderWorkerChannel.install(channel.job, BytesIO(), BytesIO())
+                for run_id in (uuid4(), "malformed", None):
+                    with (
+                        self.subTest(run_id=run_id),
+                        self.assertRaises(GraphWorkerError),
+                    ):
+                        ProviderWorkerChannel.for_graph(SimpleNamespace(run_id=run_id))
+
+    def test_missing_payload_and_refused_private_calls_never_fall_back(self):
+        from pydantic import ValidationError
+
+        for reply in (
+            {"version": 2, "request_id": 1, "status": 200},
+            {"version": 2, "request_id": 2, "status": 200, "payload": {}},
+            {"version": 2, "request_id": 1, "status": 403, "payload": {}},
+        ):
+            channel = self.channel()
+            incoming = BytesIO()
+            GraphWorkerChannel.write_message(incoming, reply)
+            incoming.seek(0)
+            channel.incoming = incoming
+            with (
+                self.subTest(reply=reply),
+                self.assertRaises((GraphWorkerError, ValidationError)),
+            ):
+                channel.inspect("private", [], "open", 1)

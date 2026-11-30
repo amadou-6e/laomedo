@@ -22,7 +22,7 @@ from laomedo.integrations.langflow.execution.providers.executor import (
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_GITHUB_APPROVAL_HEADER,
 )
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
 from laomedo.integrations.langflow.authentication.errors import (
     PrivateRequestRefused,
     PrivateSessionRequired,

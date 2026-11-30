@@ -18,8 +18,8 @@ from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubNodeSelection
 from laomedo.github.node_runs.settings import GITHUB_NODE_LEASE_SCOPE
 from laomedo.host.mediation.store import MediationStore
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
-from test_github.test_node_runs.test_worker_access import WorkerReadFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import WorkerReadFixture
 
 from langflow.services.auth.context import (
     AuthCredentialContext,
@@ -126,6 +126,17 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.actor = SimpleNamespace(id=self.owner)
         self.request = SimpleNamespace(input_value="", output_component=None)
 
+    async def execute(self, **options):
+        """Invoke this test's exact owner, snapshot, job and scope; keep policy explicit."""
+        return await self.executor.execute(
+            self.snapshot,
+            self.request,
+            self.actor,
+            str(self.job_id),
+            scope=self.scope,
+            **options,
+        )
+
     async def test_startup_retires_only_its_scope_and_cannot_revoke_active_jobs_on_repeat(
         self,
     ):
@@ -227,9 +238,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_job_barrier_precedes_worker_and_keeps_existing_response_shape(
         self,
     ):
-        response = await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
-        )
+        response = await self.execute()
         self.assertEqual(response.session_id, str(self.job_id))
         self.jobs.create_job.assert_awaited_once()
         self.assertEqual(self.jobs.create_job.call_args.kwargs["user_id"], self.owner)
@@ -306,14 +315,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
     ):
         _, authority = self.private_selection()
         approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
-        await self.executor.execute(
-            self.snapshot,
-            self.request,
-            self.actor,
-            str(self.job_id),
-            scope=self.scope,
-            github_approval=approval.reference,
-        )
+        await self.execute(github_approval=approval.reference)
         self.worker.run.assert_awaited_once()
         self.assertEqual(authority.pending, {})
         self.assertEqual(authority.runs, {})
@@ -326,13 +328,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
 
         self.scope.check.side_effect = PrivateSessionRequired()
         with self.assertRaises(ProviderConnectionError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.jobs.create_job.assert_not_awaited()
         self.controllers.graph_runs.admit.assert_not_called()
         self.worker_factory.assert_not_called()
@@ -344,13 +340,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
 
         self.scope.check.side_effect = [None, None, PrivateSessionRequired()]
         with self.assertRaises(ProviderConnectionError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.worker.run.assert_awaited_once()
         self.assertEqual(self.executor.workers, {})
 
@@ -367,13 +357,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             event="failed", job_id=self.job_id, code="github_graph_runtime_unavailable"
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.assertEqual(
             self.jobs.update_job_metadata.call_args.args[1][
                 "isolated_provider_failures"
@@ -395,13 +379,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(
             ProviderConnectionError, "skill_revision_unavailable"
         ):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.assertEqual(
             self.jobs.update_job_status.call_args.args[1].value, "completed"
         )
@@ -424,13 +402,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "runner_model_catalog_unavailable_check_runner_connection"
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.worker_factory.assert_not_called()
         self.controllers.finish_graph.assert_called_once()
         self.assertEqual(self.executor.workers, {})
@@ -448,13 +420,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             return_value=resources,
         ):
             with self.assertRaises(McpError):
-                await self.executor.execute(
-                    self.snapshot,
-                    self.request,
-                    self.actor,
-                    str(self.job_id),
-                    scope=self.scope,
-                )
+                await self.execute()
         self.worker_factory.assert_not_called()
         self.controllers.graph_runs.admit.assert_not_called()
         self.controllers.prepare_graph.assert_not_called()
@@ -475,13 +441,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "laomedo.integrations.langflow.execution.providers.executor.RegisteredMcpTools",
             return_value=resources,
         ):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.assertIs(self.executor.mcp_resources[self.job_id], resources)
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
@@ -507,14 +467,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             new_callable=AsyncMock,
             side_effect=OSError("fixture gateway drain failed"),
         ):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            await self.execute(github_approval=approval.reference)
         receipt = self.executor.github_resources[self.job_id]
         self.assertTrue(receipt.closed)
         self.assertIsNone(authority.run_for_job(self.job_id))
@@ -564,14 +517,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "fixture metadata unavailable"
         )
         with self.assertRaises(OSError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            await self.execute(github_approval=approval.reference)
         self.assertEqual(self.executor.github_resources, {})
         self.assertTrue(self.executor.final_evidence[self.job_id].completed)
         self.assertEqual(
@@ -609,14 +555,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             side_effect=OSError("fixture drain unavailable"),
         ) as drain:
             execution = asyncio.create_task(
-                self.executor.execute(
-                    self.snapshot,
-                    self.request,
-                    self.actor,
-                    str(self.job_id),
-                    scope=self.scope,
-                    github_approval=approval.reference,
-                )
+                self.execute(github_approval=approval.reference)
             )
             try:
                 await entered.wait()
@@ -637,14 +576,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         approval = await self.executor.prepare_github(self.prepared, scope=self.scope)
         self.dispatcher.failures = {"malformed": {"operation": "fixture", "code": 123}}
         with self.assertRaises(ValidationError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            await self.execute(github_approval=approval.reference)
         self.assertIsNone(authority.run_for_job(self.job_id))
         self.assertEqual(self.executor.github_resources, {})
         self.assertEqual(self.executor.workers, {})
@@ -673,13 +605,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "fixture storage unavailable"
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         receipt = self.executor.final_evidence[self.job_id]
         self.assertFalse(receipt.completed)
         self.assertEqual(receipt.nodes, [])
@@ -709,14 +635,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "fixture storage unavailable"
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            await self.execute(github_approval=approval.reference)
         self.assertFalse(self.executor.final_evidence[self.job_id].completed)
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
@@ -738,14 +657,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             "fixture native finish failed"
         )
         with self.assertRaises(RunnerError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            await self.execute(github_approval=approval.reference)
         self.assertIn(self.job_id, self.executor.native_cleanups)
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
@@ -791,14 +703,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
 
         self.controllers.finish_graph.side_effect = finish
         execution = asyncio.create_task(
-            self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-                github_approval=approval.reference,
-            )
+            self.execute(github_approval=approval.reference)
         )
         try:
             self.assertTrue(await asyncio.to_thread(entered.wait, 5))
@@ -830,15 +735,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("control timed out")
 
         self.controllers.prepare_graph.side_effect = prepare
-        task = asyncio.create_task(
-            self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
-        )
+        task = asyncio.create_task(self.execute())
         self.assertTrue(await asyncio.to_thread(entered.wait, 2))
         task.cancel()
         await asyncio.sleep(0.01)
@@ -877,9 +774,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.snapshot.data = graph
         self.request.input_value = "Approved text"
         self.request.input_type = "text"
-        await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
-        )
+        await self.execute()
         admitted = self.executor.admission.prepare.call_args.args[-1]
         self.assertEqual(
             admitted["nodes"][0]["data"]["node"]["template"]["input_value"]["value"],
@@ -890,13 +785,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_job_is_not_replayed_or_admitted_to_provider_authority(self):
         self.jobs.create_job.side_effect = RuntimeError("duplicate job UUID")
         with self.assertRaises(RuntimeError):
-            await self.executor.execute(
-                self.snapshot,
-                self.request,
-                self.actor,
-                str(self.job_id),
-                scope=self.scope,
-            )
+            await self.execute()
         self.worker_factory.assert_not_called()
         self.controllers.graph_runs.admit.assert_not_called()
         self.assertEqual(self.executor.workers, {})
@@ -925,9 +814,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unconfirmed_cleanup_is_retained_and_never_reported_confirmed(self):
         self.worker.stops = None
-        await self.executor.execute(
-            self.snapshot, self.request, self.actor, str(self.job_id), scope=self.scope
-        )
+        await self.execute()
         self.assertIs(self.executor.uncertain[self.job_id], self.worker)
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]

@@ -11,7 +11,7 @@ from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.connections.service import ProviderConnections
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.authority import GitHubRunAuthority
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
 from laomedo.integrations.langflow.graph_admission.catalog import GitHubGraphCatalog
 from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,

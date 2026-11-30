@@ -21,28 +21,9 @@ from laomedo.github.node_runs.worker_access import (
     GitHubWorkerReadSession,
     GitHubWorkerWriteSession,
 )
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
 
-
-class WorkerReadFixture:
-    """Observe derived provider inputs and optionally revoke before response release."""
-
-    def __init__(self, authority):
-        self.authority = authority
-        self.calls = []
-        self.revoke_job = None
-
-    async def read(self, scope, connection_id, **values):
-        await scope.revalidate()
-        authorization = await self.authority.connections.authorize_read(
-            scope, connection_id, 12
-        )
-        self.calls.append((scope.owner_id, connection_id, values))
-        if self.revoke_job is not None:
-            self.authority.revoke_worker(self.revoke_job)
-        return GitHubNodeReadResult(
-            authorization=authorization, payload={"synthetic": "private issue text"}
-        )
+from test_github.test_node_runs.fixtures import WorkerReadFixture
 
 
 class GitHubWorkerAccessTests(unittest.IsolatedAsyncioTestCase):

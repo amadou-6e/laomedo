@@ -4,15 +4,8 @@ import json
 import threading
 from uuid import UUID
 
-from pydantic import ValidationError
-
-from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
-from laomedo.github.node_runs.models import GitHubWorkerReadRequest
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
-from laomedo.integrations.langflow.execution.worker.models import (
-    GraphWorkerCall,
-    GraphWorkerReply,
-)
+
 from laomedo.integrations.langflow.execution.worker.settings import (
     GRAPH_WORKER_MESSAGE_BYTES,
     GRAPH_WORKER_PREFIX,
@@ -104,33 +97,3 @@ class GraphWorkerChannel:
             outgoing.flush()
         except (OSError, ValueError, TypeError, RecursionError):
             raise GraphWorkerError() from None
-
-    def inspect(self, vertex_id, labels, state, number=None):
-        """Request only this graph vertex's broker-derived repository and target."""
-        with self._lock:
-            self._request_id += 1
-            try:
-                call = GraphWorkerCall(
-                    request_id=self._request_id,
-                    capability=self.job.capability,
-                    request=GitHubWorkerReadRequest(
-                        job_id=self.job.job_id,
-                        vertex_id=vertex_id,
-                        labels=labels,
-                        state=state,
-                        number=number,
-                    ),
-                )
-                self.write_message(self.outgoing, call.private_payload())
-                reply = GraphWorkerReply.model_validate(
-                    self.read_message(self.incoming)
-                )
-            except ValidationError:
-                raise GraphWorkerError() from None
-            if reply.request_id != self._request_id:
-                raise GraphWorkerError()
-            if reply.code == "github_graph_runtime_unavailable":
-                raise GraphWorkerError()
-            if reply.code is not None:
-                raise GitHubNodeAuthorizationError()
-            return reply.payload

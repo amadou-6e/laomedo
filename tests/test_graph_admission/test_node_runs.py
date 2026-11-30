@@ -14,7 +14,7 @@ from laomedo.integrations.langflow.graph_admission.catalog import GitHubGraphCat
 from laomedo.integrations.langflow.graph_admission.node_runs import (
     GitHubNodeRunAdmission,
 )
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
 
 
 class GitHubNodeRunAdmissionTests(unittest.IsolatedAsyncioTestCase):

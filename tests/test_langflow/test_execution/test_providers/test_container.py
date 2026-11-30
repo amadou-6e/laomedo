@@ -7,9 +7,8 @@ import threading
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from test_langflow.test_execution.provider_fixtures import ProviderWorkerFixture
 
-from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.integrations.langflow.execution.providers.container import (
     DockerProviderGraphWorker,
@@ -23,48 +22,8 @@ class ProviderSupervisorTests(unittest.IsolatedAsyncioTestCase):
     """Cancellation drains admitted starts; worker terminal text proves no model run."""
 
     def worker(self):
-        graph = {"nodes": [], "edges": []}
-        digest = GitHubRunAuthority.digest_graph(graph)
-        node = SimpleNamespace(vertex_id="codex")
-        plan = SimpleNamespace(
-            profile_id=uuid4(),
-            flow_id=uuid4(),
-            graph_digest="sha256:" + digest,
-            nodes=(node,),
-            deadline=time.monotonic() + 60,
-        )
-        runs = SimpleNamespace(
-            settle=Mock(),
-            plan=Mock(return_value=plan),
-            finish=Mock(return_value=object()),
-            resolve=Mock(),
-            run_for_vertex=Mock(),
-        )
-        controllers = SimpleNamespace(
-            graph_runs=runs, stop_graph=Mock(return_value=()), graph_native=Mock()
-        )
-        job = SimpleNamespace(
-            job_id=uuid4(),
-            flow_id=plan.flow_id,
-            graph_digest=digest,
-            graph=graph,
-            providers=(SimpleNamespace(vertex_id="codex"),),
-            public_issues=(),
-            private_github=(),
-            private_payload=lambda: {},
-        )
-        dispatcher = SimpleNamespace(
-            observe_node=Mock(),
-            admission=SimpleNamespace(check=AsyncMock()),
-            plan=plan,
-            controllers=controllers,
-            capability="host-only",
-            graph_digest=plan.graph_digest,
-            worker_graph_digest=digest,
-            issues={},
-            private_github=None,
-        )
-        return DockerProviderGraphWorker(None, job, dispatcher), job
+        fixture = ProviderWorkerFixture()
+        return fixture.worker, fixture.job
 
     async def test_cancelled_wait_does_not_abandon_a_native_start_thread(self):
         worker, job = self.worker()

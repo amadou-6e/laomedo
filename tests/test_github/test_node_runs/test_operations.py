@@ -30,7 +30,7 @@ from laomedo.github.pull_requests.models import PRContextOperation
 from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.errors import KnownRejected
 from laomedo.host.mediation.store import MediationStore
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
 
 
 class GitHubWorkerOperationRequestTests(unittest.TestCase):

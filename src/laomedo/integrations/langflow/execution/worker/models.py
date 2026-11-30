@@ -3,9 +3,8 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from laomedo.github.node_runs.models import GitHubWorkerReadRequest
 from laomedo.integrations.langflow.graph_admission.models import GitHubCatalogSnapshot
 
 
@@ -54,86 +53,6 @@ class NativeGraphJob(BaseModel):
     def private_payload(self):
         """Project only this job's graph data and immutable execution metadata."""
         return self.model_dump(mode="json")
-
-
-class GraphWorkerJob(NativeGraphJob):
-    """GitHub job bootstrap with one narrowly scoped private read capability."""
-
-    capability: SecretStr = Field(
-        exclude=True,
-        repr=False,
-        min_length=43,
-        max_length=43,
-        description="Job-only broker capability on the private pipe, not graph data.",
-    )
-
-    def private_payload(self):
-        """Project the clear capability only for direct injection into this worker."""
-        return {
-            **self.model_dump(mode="json"),
-            "capability": self.capability.get_secret_value(),
-        }
-
-
-class GraphWorkerCall(BaseModel):
-    """One read-only broker request from an isolated graph process."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
-    version: Literal[1] = Field(default=1, description="Private pipe protocol version.")
-    action: Literal["inspect"] = Field(
-        default="inspect", description="Only the implemented read dispatcher."
-    )
-    request_id: int = Field(
-        strict=True, gt=0, description="Serial per-channel reply correlation."
-    )
-    capability: SecretStr = Field(
-        exclude=True,
-        repr=False,
-        min_length=43,
-        max_length=43,
-        description="Job-only authentication, never a GitHub credential.",
-    )
-    request: GitHubWorkerReadRequest = Field(
-        description="Job/vertex selectors and read filters only."
-    )
-
-    def private_payload(self):
-        """Project worker authentication only onto its private process channel."""
-        return {
-            **self.model_dump(mode="json"),
-            "capability": self.capability.get_secret_value(),
-        }
-
-
-class GraphWorkerReply(BaseModel):
-    """One correlated broker payload or fixed authorization failure."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
-    version: Literal[1] = Field(default=1, description="Private pipe protocol version.")
-    request_id: int = Field(
-        strict=True, gt=0, description="Request receiving this reply."
-    )
-    payload: dict | None = Field(
-        default=None,
-        repr=False,
-        description="Authorized buffered node data, without tokens.",
-    )
-    code: (
-        Literal[
-            "github_node_authorization_unavailable", "github_graph_runtime_unavailable"
-        ]
-        | None
-    ) = Field(
-        default=None,
-        description="Fixed safe failure; no provider or private-input diagnostics.",
-    )
-
-    @model_validator(mode="after")
-    def one_outcome(self):
-        """Refuse ambiguous success/error envelopes."""
-        if (self.payload is None) == (self.code is None):
-            raise ValueError("graph_worker_reply_invalid")
-        return self
 
 
 class GraphWorkerResult(BaseModel):

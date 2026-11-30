@@ -19,7 +19,6 @@ from laomedo.github.contract import GITHUB_CONNECTION_FIELD, HOST_CONNECTION
 from laomedo.github.issues.contract import ISSUE_CHOICE_FIELD, ISSUE_OPERATION_FIELD
 from laomedo.github.issues.contract import PRE_DISPATCH_ERRORS
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
-from laomedo.integrations.langflow.execution.worker.channel import GraphWorkerChannel
 from laomedo.integrations.langflow.execution.providers.channel import (
     ProviderWorkerChannel,
 )
@@ -151,7 +150,6 @@ class LaomedoGitHubIssue(Component):
                 number = reference["number"]
             if number is None:
                 raise ValueError("selected_issue_required")
-            channel = GraphWorkerChannel.for_graph(getattr(self, "graph", None))
             provider_channel = ProviderWorkerChannel.for_graph(
                 getattr(self, "graph", None)
             )
@@ -172,12 +170,7 @@ class LaomedoGitHubIssue(Component):
                         result = provider_channel.inspect(
                             self._vertex.id, self.labels, self.state, number
                         )
-            elif channel is not None:
-                if operation or self._public_service_only():
-                    raise GitHubNodeAuthorizationError()
-                result = channel.inspect(
-                    self._vertex.id, self.labels, self.state, number
-                )
+
             else:
                 if account and account != HOST_CONNECTION:
                     raise GitHubNodeAuthorizationError()

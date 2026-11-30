@@ -1,0 +1,22 @@
+# Isolated execution controls
+
+Run this optional-runtime suite with the installed Langflow environment:
+`python -m pytest tests/test_langflow/test_execution -q`, with this checkout's
+`src` and `tests` on `PYTHONPATH`.
+
+`test_providers` owns the single current job protocol, provider dispatch, native
+completion, GitHub custody, cancellation and cleanup. `test_worker` protects
+shared framing, deployment confinement and native constructor admission using
+that same provider protocol. It does not retain a second GitHub-only executor.
+The cold-process tests use synthetic broker replies, never model submissions.
+
+Docker cases require an explicitly built `LAOMEDO_TEST_GRAPH_WORKER_IMAGE` and
+otherwise skip explicitly; subprocess checks do not establish container isolation.
+Shared setup stays beside its concern. Tests retain their behavioral assertions;
+no fixture borrows another TestCase's setup.
+
+Consolidation preserves bounded/duplicate-key framing, reply correlation, one-job
+identity, private-read refusal, pinned code and constructor checks, sandbox limits,
+revocation before cleanup, retained in-flight effects and host-observed completion.
+Equivalent invalid values use named subtests; distinct lifecycle failures keep
+their own tests. Fixture and support lines count toward the suite's total size.

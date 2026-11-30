@@ -33,6 +33,7 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.skills.registry.store import SkillStore
 from support.docker import DockerTestContainer
+from support.leases import LeaseServiceProcess
 from support.paths import repository_root
 from test_agents.test_connections.test_controllers import FakeNativeAgent
 
@@ -288,116 +289,87 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 worker_graph_digest=prepared.job.graph_digest,
                 admission=Mock(check=AsyncMock()),
             )
+            lease = resources.enter_context(LeaseServiceProcess())
             worker = DockerProviderGraphWorker(
                 GraphWorkerSettings(
                     image_id=os.environ["LAOMEDO_TEST_GRAPH_WORKER_IMAGE"],
-                    lease_state=state / "leases",
+                    lease_state=lease.state,
                 ),
                 prepared.job,
                 dispatcher,
             )
-            environment = worker._environment()
-            environment["PYTHONPATH"] = str(root / "src")
-            lease = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "laomedo.host.leases.service_cli",
-                    "serve",
-                    "--state",
-                    str(state / "leases"),
-                ],
-                env=environment,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            trace = SyntheticWorkerTrace()
+            events = []
+            worker.on_event = events.append
+            with patch("asyncio.create_subprocess_exec", new=trace.start):
+                try:
+                    result = await asyncio.wait_for(worker.run(prepared.job), 65)
+                except Exception:
+                    self.fail(await trace.diagnostics())
+            diagnostics = await trace.diagnostics()
+            self.assertEqual(result.event, "completed", diagnostics)
+            self.assertIn(
+                "synthetic model reply through actual private pipe",
+                result.model_dump_json(),
             )
-            try:
-                deadline = time.monotonic() + 15
-                while not (state / "leases" / "service.json").exists():
-                    self.assertIsNone(lease.poll(), "Lease supervisor failed to start")
-                    self.assertLess(time.monotonic(), deadline)
-                    await asyncio.sleep(0.05)
-                trace = SyntheticWorkerTrace()
-                events = []
-                worker.on_event = events.append
-                with patch("asyncio.create_subprocess_exec", new=trace.start):
-                    try:
-                        result = await asyncio.wait_for(worker.run(prepared.job), 65)
-                    except Exception:
-                        self.fail(await trace.diagnostics())
-                diagnostics = await trace.diagnostics()
-                self.assertEqual(result.event, "completed", diagnostics)
-                self.assertIn(
-                    "synthetic model reply through actual private pipe",
-                    result.model_dump_json(),
+            self.assertEqual(
+                dispatcher.node_outcomes["codex-fixture"]["state"], "succeeded"
+            )
+            native = next(iter(controllers.slots.values())).runner
+            records = list((native.state / "runs").glob("*/record.json"))
+            self.assertEqual(len(records), 1)
+            self.assertEqual(
+                json.loads(records[0].read_text())["offered_skill"],
+                {
+                    key: reference[key]
+                    for key in ("skill_id", "revision_id", "tree_hash")
+                },
+            )
+            self.assertNotIn("PRIVATE_HOST_SKILL_BYTES", prepared.job.model_dump_json())
+            if registration is not None:
+                record = json.loads(records[0].read_text())
+                self.assertEqual(
+                    record["offered_mcp"],
+                    registration.manifest.model_dump(mode="json"),
                 )
                 self.assertEqual(
-                    dispatcher.node_outcomes["codex-fixture"]["state"], "succeeded"
-                )
-                native = next(iter(controllers.slots.values())).runner
-                records = list((native.state / "runs").glob("*/record.json"))
-                self.assertEqual(len(records), 1)
-                self.assertEqual(
-                    json.loads(records[0].read_text())["offered_skill"],
-                    {
-                        key: reference[key]
-                        for key in ("skill_id", "revision_id", "tree_hash")
-                    },
+                    record["offered_mcp_registration"],
+                    str(registration.registration_id),
                 )
                 self.assertNotIn(
-                    "PRIVATE_HOST_SKILL_BYTES", prepared.job.model_dump_json()
+                    str(registration.registration_id), result.model_dump_json()
                 )
-                if registration is not None:
-                    record = json.loads(records[0].read_text())
-                    self.assertEqual(
-                        record["offered_mcp"],
-                        registration.manifest.model_dump(mode="json"),
-                    )
-                    self.assertEqual(
-                        record["offered_mcp_registration"],
-                        str(registration.registration_id),
-                    )
-                    self.assertNotIn(
-                        str(registration.registration_id), result.model_dump_json()
-                    )
-                self.assertEqual(worker._jobs, {})
-                self.assertTrue(all(stop.settled for stop in worker.stops))
-                self.assertFalse(any(stop.cancel_confirmed for stop in worker.stops))
-                self.assertIsNone(controllers.graph_runs.finish(capability))
-                self.assertEqual(
-                    {event.event for event in events}, {"build_start", "end_vertex"}
-                )
+            self.assertEqual(worker._jobs, {})
+            self.assertTrue(all(stop.settled for stop in worker.stops))
+            self.assertFalse(any(stop.cancel_confirmed for stop in worker.stops))
+            self.assertIsNone(controllers.graph_runs.finish(capability))
+            self.assertEqual(
+                {event.event for event in events}, {"build_start", "end_vertex"}
+            )
 
-                # Exercise accountless text composition in the same real native
-                # sandbox. Only the first transport fixture used an inert Agent.
-                graph = self.text_graph(catalog)
-                text = ProviderGraphAdmission(connections, catalog.admission).prepare(
-                    owner, "lease", flow, uuid4(), graph, timeout_seconds=60.0
-                )
-                self.assertEqual(text.plan.nodes, ())
-                text_capability = controllers.graph_runs.admit(text.plan)
-                text_dispatcher = ProviderGraphDispatcher(
-                    controllers,
-                    text_capability,
-                    text.plan.graph_digest,
-                    admission=Mock(check=AsyncMock()),
-                )
-                text_worker = DockerProviderGraphWorker(
-                    worker.settings, text.job, text_dispatcher
-                )
-                trace = SyntheticWorkerTrace()
-                with patch("asyncio.create_subprocess_exec", new=trace.start):
-                    text_result = await asyncio.wait_for(text_worker.run(text.job), 65)
-                self.assertEqual(
-                    text_result.event, "completed", await trace.diagnostics()
-                )
-                self.assertIn("Clean text workflow", text_result.model_dump_json())
-                self.assertEqual(text_worker.stops, ())
-            finally:
-                if lease.poll() is None:
-                    lease.terminate()
-                await asyncio.to_thread(lease.wait, timeout=10)
+            # Exercise accountless text composition in the same real native
+            # sandbox. Only the first transport fixture used an inert Agent.
+            graph = self.text_graph(catalog)
+            text = ProviderGraphAdmission(connections, catalog.admission).prepare(
+                owner, "lease", flow, uuid4(), graph, timeout_seconds=60.0
+            )
+            self.assertEqual(text.plan.nodes, ())
+            text_capability = controllers.graph_runs.admit(text.plan)
+            text_dispatcher = ProviderGraphDispatcher(
+                controllers,
+                text_capability,
+                text.plan.graph_digest,
+                admission=Mock(check=AsyncMock()),
+            )
+            text_worker = DockerProviderGraphWorker(
+                worker.settings, text.job, text_dispatcher
+            )
+            trace = SyntheticWorkerTrace()
+            with patch("asyncio.create_subprocess_exec", new=trace.start):
+                text_result = await asyncio.wait_for(text_worker.run(text.job), 65)
+            self.assertEqual(text_result.event, "completed", await trace.diagnostics())
+            self.assertIn("Clean text workflow", text_result.model_dump_json())
+            self.assertEqual(text_worker.stops, ())
 
     def text_graph(self, catalog):
         """Use literal installed node metadata, independent of assistant authoring."""

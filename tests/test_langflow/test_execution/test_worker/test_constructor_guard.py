@@ -19,8 +19,10 @@ from laomedo.integrations.langflow.graph_admission.node_runs import (
     GitHubNodeRunAdmission,
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
-from laomedo.integrations.langflow.execution.worker.models import GraphWorkerJob
-from laomedo.integrations.langflow.execution.worker.native import NativeGraphWorker
+from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerJob
+from laomedo.integrations.langflow.execution.providers.native import (
+    NativeProviderGraphWorker,
+)
 
 
 class ConstructorGuardTests(unittest.IsolatedAsyncioTestCase):
@@ -32,13 +34,13 @@ class ConstructorGuardTests(unittest.IsolatedAsyncioTestCase):
             {"io": {node["data"]["type"]: node["data"]["node"]}}
         )
         graph = GitHubNodeRunAdmission.executable_graph({"nodes": [node], "edges": []})
-        job = GraphWorkerJob(
+        job = ProviderWorkerJob(
             job_id=uuid4(),
             flow_id=uuid4(),
             graph=graph,
             graph_digest=GitHubRunAuthority.digest_graph(graph),
             catalog=catalog.snapshot,
-            capability="w" * 43,
+            providers=(),
             timeout_seconds=30.0,
         )
         original = Graph.from_payload
@@ -64,5 +66,5 @@ class ConstructorGuardTests(unittest.IsolatedAsyncioTestCase):
                 patch("lfx.utils.flow_validation.validate_flow_for_current_settings"),
             ):
                 with self.assertRaises(GraphWorkerError):
-                    await NativeGraphWorker()._execute(job)
+                    await NativeProviderGraphWorker()._execute(job)
             self.assertFalse(marker.exists())

@@ -29,9 +29,10 @@ class ProviderWorkerChannel(GraphWorkerChannel):
             {route.port for route in routes}
         ) != len(routes):
             raise GraphWorkerError()
-        from laomedo.agents.interface.langflow.component import AgentComponent
+        if routes:
+            from laomedo.agents.interface.langflow.component import AgentComponent
 
-        AgentComponent.install_worker_transport(ProviderWorkerHttp(channel))
+            AgentComponent.install_worker_transport(ProviderWorkerHttp(channel))
         return channel
 
     def endpoint(self, vertex_id):

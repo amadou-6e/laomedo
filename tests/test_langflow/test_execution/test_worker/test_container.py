@@ -5,8 +5,6 @@ import asyncio
 import os
 from pathlib import Path
 import tempfile
-import subprocess
-import sys
 import time
 import threading
 from types import SimpleNamespace
@@ -17,7 +15,9 @@ from support.docker import DockerTestContainer
 
 from pydantic import ValidationError
 
-from laomedo.integrations.langflow.execution.worker.container import DockerGraphWorker
+from laomedo.integrations.langflow.execution.providers.container import (
+    DockerProviderGraphWorker,
+)
 from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
@@ -27,12 +27,15 @@ from laomedo.github.node_runs.models import (
     GitHubNodeSelection,
 )
 from laomedo.github.node_runs.authority import GitHubRunAuthority
-from laomedo.github.node_runs.worker_access import GitHubWorkerAccess
-from laomedo.integrations.langflow.execution.worker.models import (
-    GraphWorkerCall,
-    GraphWorkerJob,
+from test_github.test_node_runs.fixtures import NodeConnectionFixture
+from test_langflow.test_execution.provider_fixtures import ProviderWorkerFixture
+from test_langflow.test_execution.worker_fixtures import NativeWorkerFixture
+from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
+from laomedo.integrations.langflow.execution.providers.dispatcher import (
+    ProviderGraphDispatcher,
 )
-from test_github.test_node_runs.test_authority import NodeConnectionFixture
+from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
+from support.leases import LeaseServiceProcess
 
 
 class DockerDeploymentTests(unittest.TestCase):
@@ -45,7 +48,7 @@ class DockerDeploymentTests(unittest.TestCase):
             image_id="sha256:" + "a" * 64,
             lease_state=Path(self.directory.name),
         )
-        self.worker = DockerGraphWorker(self.settings, None, None)
+        self.worker = ProviderWorkerFixture(self.settings).worker
 
     def sandbox(self):
         """A daemon inspection with the required independent isolation controls."""
@@ -137,9 +140,9 @@ class SyntheticContainerReader:
             authorization=authorization,
             payload={
                 "issue": {
-                    "repository": "synthetic/private",
+                    "repository": "owner/repo",
                     "number": 1,
-                    "url": "https://github.com/synthetic/private/issues/1",
+                    "url": "https://github.com/owner/repo/issues/1",
                     "title": "Synthetic supervisor read",
                     "body": "Private pipe result",
                     "state": "open",
@@ -151,43 +154,37 @@ class SyntheticContainerReader:
 
 
 class WorkerCancellationTests(unittest.IsolatedAsyncioTestCase):
-    """Revocation interrupts an in-flight provider read rather than waiting for it."""
+    """Revocation interrupts delivery while retaining the actual host thread."""
 
-    async def test_revocation_cancels_pending_read_without_releasing_output(self):
-        started, stopped = asyncio.Event(), asyncio.Event()
+    async def test_revocation_stops_pending_reply_and_drains_the_host_call(self):
+        fixture = ProviderWorkerFixture()
+        worker = fixture.worker
+        started, release, stopped = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
 
-        async def blocked_read(*arguments):
+        def blocked_request(call):
             started.set()
-            try:
-                await asyncio.Future()
-            finally:
-                stopped.set()
+            release.wait(3)
+            stopped.set()
 
-        job_id = uuid4()
-        live = {job_id: time.monotonic() + 60}
-        authority = SimpleNamespace(
-            worker_remaining=lambda key: (
-                None if key not in live else live[key] - time.monotonic()
-            ),
-        )
-        worker = DockerGraphWorker(
-            None, authority, SimpleNamespace(inspect=blocked_read)
-        )
-        call = GraphWorkerCall(
-            request_id=1,
-            capability="w" * 43,
-            request={
-                "job_id": job_id,
-                "vertex_id": "issue-1",
-                "labels": [],
-                "state": "open",
-            },
-        )
-        pending = asyncio.create_task(worker._read(call, threading.Event()))
-        await asyncio.wait_for(started.wait(), 1.0)
-        live.clear()
-        with self.assertRaises(GraphWorkerError):
-            await asyncio.wait_for(pending, 1.0)
+        fixture.dispatcher.request = blocked_request
+        pending = asyncio.create_task(worker._request(object(), threading.Event()))
+        try:
+            self.assertTrue(await asyncio.to_thread(started.wait, 1))
+            fixture.plan.deadline = time.monotonic() - 1
+            with self.assertRaises(GraphWorkerError):
+                await asyncio.wait_for(pending, 1)
+            self.assertFalse(stopped.is_set())
+            self.assertEqual(len(worker._pending), 1)
+        finally:
+            release.set()
+            await worker._finish_job(fixture.job.job_id)
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
         self.assertTrue(stopped.is_set())
 
 
@@ -253,18 +250,14 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
     """
 
     async def test_admitted_read_revokes_authority_and_removes_its_container(self):
-        from test_langflow.test_execution.test_worker.test_native import (
-            NativeGraphWorkerTests,
-        )
-
-        native = NativeGraphWorkerTests()
-        self.addCleanup(native.doCleanups)
+        native = NativeWorkerFixture()
+        self.addCleanup(native.close)
         native.github_graph("issue")
-        template = native.graph["nodes"][0]["data"]["node"]["template"]
-        template["repository_url"]["value"] = "https://github.com/synthetic/private"
         connections = NodeConnectionFixture()
         authority = GitHubRunAuthority(connections)
-        job_id, flow_id = uuid4(), uuid4()
+        job = native.job(native.graph, private=True)
+        fixture = ProviderWorkerFixture(job=job)
+        fixture.plan.profile_id = connections.owner
         selection = GitHubNodeSelection(
             vertex_id=native.node["id"],
             kind="issue",
@@ -272,65 +265,37 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
             repository=connections.repository,
             number=1,
         )
-        reference, _ = await authority.prepare(
-            connections.scope(), flow_id, native.graph, [selection]
-        )
-        await authority.admit(
-            reference,
-            connections.scope(),
-            flow_id=flow_id,
-            graph=native.graph,
-            selections=(selection,),
-            job_id=job_id,
-            approved=False,
-        )
-        capability = authority.issue_worker(job_id, deadline=authority.clock() + 60.0)
         reader = SyntheticContainerReader(connections)
-        with tempfile.TemporaryDirectory(prefix="laomedo-worker-lease-") as directory:
-            environment = dict(os.environ, DOCKER_CONTEXT="desktop-linux")
-            service = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "laomedo.host.leases.service_cli",
-                    "serve",
-                    "--state",
-                    directory,
-                ],
-                env=environment,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            try:
-                deadline = time.monotonic() + 15.0
-                while not (Path(directory) / "service.alive").exists():
-                    self.assertIsNone(service.poll(), "Lease service failed to start")
-                    self.assertLess(time.monotonic(), deadline)
-                    await asyncio.sleep(0.05)
-                settings = GraphWorkerSettings(
+        prepared = SimpleNamespace(
+            github_nodes=(selection,), plan=fixture.plan, job=job
+        )
+        scope = connections.scope()
+        admission = SimpleNamespace(scope=scope, check=scope.revalidate)
+        bridge = ProviderGitHubRun(authority, reader, prepared, admission)
+        await bridge.open()
+        self.addAsyncCleanup(bridge.drain)
+        self.addCleanup(bridge.close)
+        dispatcher = ProviderGraphDispatcher(
+            fixture.controllers,
+            "host-only",
+            fixture.plan.graph_digest,
+            admission=admission,
+            private_github=bridge,
+        )
+        with LeaseServiceProcess() as lease:
+            worker = DockerProviderGraphWorker(
+                GraphWorkerSettings(
                     image_id=os.environ["LAOMEDO_TEST_GRAPH_WORKER_IMAGE"],
-                    lease_state=Path(directory),
-                )
-                worker = DockerGraphWorker(
-                    settings, authority, GitHubWorkerAccess(authority, reader)
-                )
-                result = await worker.run(
-                    GraphWorkerJob(
-                        job_id=job_id,
-                        flow_id=flow_id,
-                        graph=native.graph,
-                        graph_digest=authority.digest_graph(native.graph),
-                        catalog=native.catalog,
-                        capability=capability,
-                        timeout_seconds=30.0,
-                    )
-                )
-                self.assertEqual(result.event, "completed")
-                self.assertIn("Private pipe result", result.model_dump_json())
-                self.assertEqual(len(reader.calls), 1)
-                self.assertNotIn(job_id, authority.workers)
-                self.assertNotIn(job_id, authority.jobs)
-                self.assertEqual(worker._jobs, {})
-            finally:
-                service.terminate()
-                await asyncio.to_thread(service.wait, timeout=10)
+                    lease_state=lease.state,
+                ),
+                job,
+                dispatcher,
+            )
+            result = await worker.run(job)
+            await bridge.drain()
+        self.assertEqual(result.event, "completed")
+        self.assertIn("Private pipe result", result.model_dump_json())
+        self.assertEqual(len(reader.calls), 1)
+        self.assertNotIn(job.job_id, authority.workers)
+        self.assertNotIn(job.job_id, authority.jobs)
+        self.assertEqual(worker._jobs, {})

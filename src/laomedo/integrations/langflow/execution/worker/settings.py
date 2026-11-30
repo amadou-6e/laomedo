@@ -4,8 +4,6 @@ from laomedo.integrations.langflow.execution.settings import BaseDockerRuntimeSe
 
 GRAPH_WORKER_PREFIX = b"LAOMEDO_GRAPH_V1 "
 GRAPH_WORKER_MESSAGE_BYTES = 16 * 1024 * 1024
-# Module the worker image runs; the supervisor and image entry point must agree.
-GRAPH_WORKER_MODULE = "laomedo.integrations.langflow.execution.worker"
 
 
 class GraphWorkerSettings(BaseDockerRuntimeSettings):
