@@ -44,6 +44,24 @@ renewal and every retained inner thread before revoking all run grants on its
 own retained cleanup task. Failed or cancelled cleanup stays retryable through
 the existing executor receipt; it never confirms cleanup while revocation fails.
 
+The finite `private_github_operation` pipe action carries only labels, state,
+number, a credential-free intent and an optional PR digest. `operate_dispatch`
+derives the actual job/vertex and registers the same guard before queueing;
+timeout inactivates it before cancelling its future. `operate` serializes each
+vertex's full intent, reuses `grant_for` and the retained gateway thread, and
+buffers its result behind the last canonical credential proof. The dispatcher
+checks native/browser admission and the receipt repeats exact private release
+authorization before delivering any private bytes. Loss of either fence yields
+the existing minimal masked unknown/failed envelope rather than a generic lost
+reply. No grant, account, repository URL or retry authority is accepted from the
+worker. Renewal failures retain only a safe code for this result path.
+
+`ProviderOperationFailure` in `models.py` projects host-observed failures into
+the existing three-field job metadata. The dispatcher records masked unknown
+effects even when cancellation prevents the worker receiving its reply; later
+failures cannot overwrite an unknown effect. This is diagnostic evidence, never
+permission to retry or a substitute for the durable mediation journal.
+
 `ProviderNativeCleanup` in `models.py` retains a host-only capability and the
 actual native `finish_graph` task when preparation fails before a worker exists.
 `_close_native` drains that task through cancellation and retains failed or
@@ -66,9 +84,10 @@ precedence when there was no earlier run error. An existing run error remains
 primary. Failed persistence retains the safe fallback for reconciliation without
 replaying work or storing invalid data.
 The worker receives vertex routes only, never a saved account ID or capability.
-This intermediate path can bind an explicitly prepared write plan but still
-does not issue mediation grants or dispatch writes. The combined approval UI and
-mediated-effect path must be installed before activation.
+This intermediate path can bind an explicitly prepared write plan and deliver
+its finite effects through host-only mediation grants. Matching approval UI,
+remaining feedback integration and live acceptance must be completed before
+normal launch activation.
 
 `ProviderCanvasRoutes.prepare` and `run` share `handle`: the same authenticated,
 CSRF-protected, bounded native request, owned snapshot, full catalog validation,
@@ -263,7 +282,8 @@ Worker progress and output text are observations, not proof of workspace changes
 Before worker startup, the executor drains a zero-turn native catalog preflight
 for every selected account, including on cancellation. No Agent can start before
 all pinned model/effort choices pass. `ProviderGraphDispatcher.failures` retains
-only the first sanitized host machine code for each vertex/action; the existing
+only sanitized host machine codes for each vertex/action; an unknown effect
+supersedes an earlier refusal and cannot be overwritten. The existing
 Job metadata records these refusals without task text, exception strings or paths.
 If the worker fails, the graph reports the code from the last retained refusal;
 metadata preserves the first refusal for each distinct vertex/action pair.

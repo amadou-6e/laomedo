@@ -1,13 +1,13 @@
 """Saved-account wire contracts and explicitly excluded host-only authority."""
 
-from typing import Literal
+from typing import Callable, Literal
 from hashlib import sha256
 from hmac import compare_digest
 import json
 import re
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
 
 from laomedo.github.connections.models import (
     GitHubConnectionScope,
@@ -16,7 +16,10 @@ from laomedo.github.connections.models import (
     GitHubRepositoryIdentity,
 )
 from laomedo.github.models import GitHubNodeOperation, GitHubGrantBinding
-from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
+from laomedo.github.node_runs.errors import (
+    GitHubNodeAuthorizationError,
+    GitHubNodeOperationNotApproved,
+)
 
 
 class GitHubNodeReadRequest(BaseModel):
@@ -261,6 +264,98 @@ class GitHubNodeGrant(BaseModel):
             "token": self.token.get_secret_value(),
             "run_id": self.binding.run_id,
             "repository": self.admission.selection.repository.full_name,
+        }
+
+
+class GitHubNodeOperationReceipt(BaseModel):
+    """Host-only result; masked delivery cannot disclose private target data."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    kind: Literal["issue", "pr"] = Field(
+        exclude=True,
+        repr=False,
+        description="Host-derived gateway envelope kind, never a route selector.",
+    )
+    value: dict[str, JsonValue] | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Buffered canonical gateway result, released only after private authority checks.",
+    )
+    mask_unknown: Callable[[], bool] = Field(
+        exclude=True,
+        repr=False,
+        description="Host guard callback that inactivates dispatch and reports unresolved/possible effect.",
+    )
+    release_private: Callable[[], bool] | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Actual host credential-proof release fence, never a worker-supplied verdict.",
+    )
+    failure_code: str = Field(
+        default="github_node_authorization_unavailable",
+        exclude=True,
+        repr=False,
+        pattern=r"^[a-z][a-z0-9_]{1,127}$",
+        description="Safe host-classified refusal code; never provider text, URLs or exception arguments.",
+    )
+
+    @model_validator(mode="after")
+    def matches_kind(self):
+        """Refuse a wrong gateway envelope without duplicating its domain models."""
+        if self.value is not None and (
+            self.value.get("schema_version") != "laomedo.github-" + self.kind + ".v1"
+            or self.kind not in self.value
+        ):
+            raise ValueError("github_node_authorization_unavailable")
+        return self
+
+    def with_result(self, value):
+        """Keep a canonical gateway result behind the same host-only release guard."""
+        return type(self)(
+            kind=self.kind,
+            value=value,
+            mask_unknown=self.mask_unknown,
+            release_private=self.release_private,
+            failure_code=self.failure_code,
+        )
+
+    def with_failure(self, code):
+        """Retain only an already classified safe refusal, never a raw exception."""
+        return type(self)(
+            kind=self.kind,
+            mask_unknown=self.mask_unknown,
+            release_private=self.release_private,
+            failure_code=code,
+        )
+
+    def response(self, *, private_allowed):
+        """Project a proven allowed payload or an inactivated, private-free receipt."""
+        if type(private_allowed) is not bool:
+            raise GitHubNodeAuthorizationError()
+        if (
+            private_allowed
+            and self.value is not None
+            and self.release_private is not None
+        ):
+            try:
+                if self.release_private() is True:
+                    return self.value
+            except Exception:
+                # Release failure can only reduce the response, never expose it.
+                pass
+        unknown = self.mask_unknown()
+        envelope = "issue" if self.kind == "issue" else "pr"
+        return {
+            "schema_version": "laomedo.github-" + envelope + ".v1",
+            envelope: None,
+            "operation": {
+                "status": "unknown" if unknown else "failed",
+                "error_category": (
+                    envelope + "_write_unknown" if unknown else self.failure_code
+                ),
+            },
         }
 
 

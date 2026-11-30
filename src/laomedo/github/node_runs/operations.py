@@ -10,6 +10,11 @@ from time import monotonic
 
 from pydantic import SecretStr
 
+from laomedo.github.connections.errors import GitHubConnectionError
+from laomedo.github.issues.contract import ERROR_CODES as ISSUE_ERROR_CODES
+from laomedo.github.issues.contract import (
+    PRE_DISPATCH_ERRORS as ISSUE_PRE_DISPATCH_ERRORS,
+)
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.github.models import GitHubGrantBinding
 from laomedo.github.node_runs.access import GitHubNodeReadSession
@@ -27,6 +32,10 @@ from laomedo.github.node_runs.worker_access import (
     GitHubWorkerWriteSession,
 )
 from laomedo.github.pull_requests.gateway import GitHubPRGateway
+from laomedo.github.pull_requests.contract import ERROR_CODES as PR_ERROR_CODES
+from laomedo.github.pull_requests.contract import (
+    PRE_DISPATCH_ERRORS as PR_PRE_DISPATCH_ERRORS,
+)
 from laomedo.host.mediation.store import MediationStore
 
 
@@ -41,6 +50,7 @@ class GitHubWriteAttempt:
         self._lock = Lock()
         self._active = True
         self._possible = False
+        self._unsettled = False
         self._deadline = deadline
         self._clock = clock
 
@@ -55,6 +65,39 @@ class GitHubWriteAttempt:
         """Refuse inactive preparation; readiness is not a later dispatch permit."""
         with self._lock:
             self._require_active()
+
+    def require_bound(self, deadline, *, clock):
+        """Refuse an injected guard whose clock or expiry can exceed this job."""
+        with self._lock:
+            if (
+                type(deadline) not in (int, float)
+                or not isfinite(deadline)
+                or self._deadline is None
+                or self._deadline > deadline
+                or self._clock != clock
+            ):
+                raise GitHubNodeAuthorizationError()
+            self._require_active()
+
+    def waiting(self):
+        """Retain uncertainty before queueing, including a possible cached prior effect."""
+        with self._lock:
+            self._require_active()
+            self._unsettled = True
+
+    def observe_outcome(self, status):
+        """A trusted cached result can prove a possible effect without new HTTP."""
+        if status not in {"succeeded", "failed", "unknown"}:
+            raise GitHubNodeAuthorizationError()
+        with self._lock:
+            self._unsettled = False
+            self._possible = self._possible or status in {"succeeded", "unknown"}
+
+    def mask_unknown(self):
+        """Inactivate atomically; uncertainty is not evidence of safe non-dispatch."""
+        with self._lock:
+            self._active = False
+            return self._possible or self._unsettled
 
     def before_dispatch(self):
         """Commit possible dispatch atomically with the cancellation fence."""
@@ -72,14 +115,25 @@ class GitHubWriteAttempt:
 class GitHubWriteSession(GitHubWorkerWriteSession):
     """One host effect intent; the caller owns its retained thread and grant lease."""
 
-    def __init__(self, authority, reader, capability, request, *, deadline):
+    def __init__(
+        self, authority, reader, capability, request, *, deadline, attempt=None
+    ):
         super().__init__(authority, capability, request)
         self.reader = reader
         self.loop = asyncio.get_running_loop()
         self.clock = authority.monotonic_time
         self.deadline = deadline
-        self.attempt = GitHubWriteAttempt(deadline=deadline, clock=self.clock)
+        self.attempt = (
+            attempt
+            if attempt is not None
+            else GitHubWriteAttempt(deadline=deadline, clock=self.clock)
+        )
+        if not isinstance(self.attempt, GitHubWriteAttempt):
+            raise GitHubNodeAuthorizationError()
+        self.attempt.require_bound(deadline, clock=self.clock)
         self.admission = None
+        self.release_authorization = None
+        self.release_scope = None
 
     async def prepare(self):
         """Retain the original admission only after the current worker proof passes."""
@@ -114,6 +168,8 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         )
         await self.revalidate()
         self.attempt.check_active()
+        self.release_authorization = authorization
+        self.release_scope = access.scope
         return GitHubNodeReadSession(
             self.reader.connections,
             access.scope,
@@ -121,6 +177,64 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
             loop=self.loop,
             clock=self.clock,
         )
+
+    async def release_authorized(self):
+        """Fence buffered private data with its last actual custody proof."""
+        proof = self.release_authorization
+        if proof is None or self.release_scope is None:
+            return False
+        try:
+            return await self.reader.connections.confirm_read(
+                self.release_scope,
+                proof,
+                lambda: self.clock() < min(self.deadline, proof.deadline),
+            )
+        except Exception:
+            return False
+
+    def release_dispatch(self):
+        """Repeat the exact private release check from the dispatcher thread."""
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        remaining = min(
+            GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS, self.deadline - self.clock()
+        )
+        if current_loop is self.loop or not self.loop.is_running() or remaining <= 0:
+            return False
+        pending = asyncio.run_coroutine_threadsafe(self.release_authorized(), self.loop)
+        try:
+            return pending.result(timeout=remaining) is True
+        except Exception:
+            pending.cancel()
+            return False
+
+    def failure_code(self, error):
+        """Classify existing domain failures without publishing raw provider details."""
+        if isinstance(error, GitHubConnectionError):
+            return error.code
+        if self.admission is None:
+            return GitHubNodeAuthorizationError.code
+        known = (
+            ISSUE_ERROR_CODES
+            if self.admission.selection.kind == "issue"
+            else PR_ERROR_CODES
+        )
+        return str(error) if str(error) in known else GitHubNodeAuthorizationError.code
+
+    def refused_before_dispatch(self, error):
+        """Recognize explicit refusals, never infer non-dispatch from a fallback code."""
+        if isinstance(error, GitHubConnectionError):
+            return True
+        if self.admission is None or not isinstance(error, ValueError):
+            return False
+        known = (
+            ISSUE_PRE_DISPATCH_ERRORS
+            if self.admission.selection.kind == "issue"
+            else PR_PRE_DISPATCH_ERRORS
+        )
+        return str(error) in known
 
     def token(self, connection_id=None, connection_generation=None):
         """Validate the original grant binding, then reuse current-proof custody."""
@@ -185,7 +299,7 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
             grant_ref=grant.reference.get_secret_value(),
         )
         kwargs = {"expected": self.request.expected} if selection.kind == "pr" else {}
-        return gateway.execute(
+        result = gateway.execute(
             "https://github.com/" + repository,
             self.request.labels,
             self.request.state,
@@ -193,6 +307,8 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
             operation=operation,
             **kwargs,
         )
+        self.attempt.observe_outcome(result["operation"]["status"])
+        return result
 
 
 class GitHubNodeGrantIssuer:

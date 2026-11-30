@@ -59,7 +59,9 @@ class ProviderWorkerCall(BaseModel):
     request_id: int = Field(
         gt=0, description="Serial correlation ID within this one job pipe."
     )
-    action: Literal["http", "review", "issue", "private_github", "event"] = Field(
+    action: Literal[
+        "http", "review", "issue", "private_github", "private_github_operation", "event"
+    ] = Field(
         description="Bounded host operation; never an arbitrary transport command."
     )
     vertex_id: str = Field(
@@ -100,6 +102,35 @@ class ProviderWorkerReply(BaseModel):
         repr=False,
         description="Application result after host release checks; contains no credentials.",
     )
+
+
+class ProviderOperationFailure(BaseModel):
+    """Safe host-observed operation failure, without private output or authority."""
+
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
+    )
+    node_id: str = Field(
+        min_length=1, max_length=512, description="Already admitted graph vertex ID."
+    )
+    operation: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Finite private-pipe operation observed by the host.",
+    )
+    code: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{1,127}$",
+        description="Classified safe machine outcome, never provider exception text.",
+    )
+
+    @classmethod
+    def from_call(cls, call, code):
+        """Project only the existing three-field diagnostic contract from a host call."""
+        return cls(node_id=call.vertex_id, operation=call.action, code=code)
+
+    def to_metadata(self):
+        """Preserve the existing native job metadata shape without private fields."""
+        return self.model_dump()
 
 
 class ProviderWorkerEvent(BaseModel):

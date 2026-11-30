@@ -22,6 +22,7 @@ from laomedo.integrations.langflow.feedback.pr import exclude_feedback_agent
 from laomedo.github.pull_requests.context import context_value
 from laomedo.github.pull_requests.context import task_text
 from laomedo.github.pull_requests.models import PRContextOperation
+from laomedo.github.models import GitHubNodeOperation
 from laomedo.github.contract import REPOSITORY_URL_FIELD
 from laomedo.github.pull_requests.contract import PR_CHOICE_FIELD, PR_CONTEXT_FIELD
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
@@ -266,6 +267,14 @@ class LaomedoGitHubPR(Component):
         incoming = getattr(self, "pr_context", None)
         context = None
         try:
+            provider_channel = ProviderWorkerChannel.for_graph(
+                getattr(self, "graph", None)
+            )
+            vertex_id = getattr(getattr(self, "_vertex", None), "id", None)
+            private = (
+                provider_channel is not None
+                and vertex_id in provider_channel.job.private_github
+            )
             account = getattr(self, "github_connection", "")
             if not account and getattr(self, "_vertex", None) is not None:
                 account = (
@@ -277,9 +286,13 @@ class LaomedoGitHubPR(Component):
                 operation = None
             elif incoming is not None and incoming != "":
                 context = context_value(
-                    incoming.text if isinstance(incoming, Message) else incoming
+                    incoming.text if isinstance(incoming, Message) else incoming,
+                    private=private,
                 )
-                if isinstance(context.operation, PRContextOperation):
+                if isinstance(
+                    context.operation,
+                    GitHubNodeOperation if private else PRContextOperation,
+                ):
                     operation = context.operation.model_dump(exclude_unset=True)
             repository = repository_from_url(self.repository_url)
             if account and repository.endswith(".git"):
@@ -297,15 +310,24 @@ class LaomedoGitHubPR(Component):
             if number is None:
                 raise ValueError("selected_pr_required")
             channel = GraphWorkerChannel.for_graph(getattr(self, "graph", None))
-            provider_channel = ProviderWorkerChannel.for_graph(
-                getattr(self, "graph", None)
-            )
             if provider_channel is not None:
-                if operation or feedback_edge(self) is not None:
+                if feedback_edge(self) is not None:
                     raise GitHubNodeAuthorizationError()
-                result = provider_channel.inspect(
-                    self._vertex.id, self.labels, self.state, number
-                )
+                if operation:
+                    result = provider_channel.operate(
+                        self._vertex.id,
+                        self.labels,
+                        self.state,
+                        number,
+                        operation,
+                        expected=(
+                            context.content_digest if context is not None else None
+                        ),
+                    )
+                else:
+                    result = provider_channel.inspect(
+                        self._vertex.id, self.labels, self.state, number
+                    )
             elif channel is not None:
                 if operation or feedback_edge(self) is not None:
                     raise GitHubNodeAuthorizationError()

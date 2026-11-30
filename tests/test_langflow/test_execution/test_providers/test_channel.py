@@ -55,6 +55,28 @@ class ProviderChannelTests(unittest.TestCase):
         with self.assertRaises(GraphWorkerError):
             channel.inspect("unadmitted", [], "all", 12)
 
+    def test_operation_preserves_structured_unknown_without_authority_fields(self):
+        payload = {
+            "issue": None,
+            "operation": {"status": "unknown", "error_category": "issue_write_unknown"},
+        }
+        channel = self.channel(payload)
+        operation = {
+            "action": "modify",
+            "request_id": "intent",
+            "changes": {"title": "Scoped"},
+        }
+        self.assertEqual(channel.operate("private", [], "all", 1, operation), payload)
+        channel.outgoing.seek(0)
+        call = GraphWorkerChannel.read_message(channel.outgoing)
+        self.assertEqual(call["action"], "private_github_operation")
+        self.assertEqual(
+            call["body"],
+            {"labels": [], "state": "all", "number": 1, "operation": operation},
+        )
+        with self.assertRaises(GraphWorkerError):
+            channel.operate("unadmitted", [], "all", 1, operation)
+
     def test_adapter_forwards_only_virtual_vertex_path_and_json_body(self):
         channel = self.channel()
         response = ProviderWorkerHttp(channel).open(

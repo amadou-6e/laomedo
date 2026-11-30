@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from importlib.util import find_spec
 from pathlib import Path
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 if find_spec("httpx2") is None or find_spec("authlib") is None:
     raise unittest.SkipTest(
@@ -34,9 +36,15 @@ from laomedo.github.node_runs.models import (
     GitHubWorkerOperationRequest,
 )
 from laomedo.github.node_runs.operations import GitHubWriteSession
+from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.store import MediationStore
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
-from test_github.test_connections.fixtures import ConnectionVaultFixture
+from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
+from test_github.test_connections.fixtures import (
+    ConnectionOAuthFactory,
+    ConnectionVaultFixture,
+)
+from test_github.test_issues.provider import FakeGitHub
 
 
 class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -49,6 +57,14 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.owner, self.job, self.flow = uuid4(), uuid4(), uuid4()
         self.active = True
         self.requests = []
+        self.installation_permissions = {
+            "issues": "write",
+            "pull_requests": "write",
+            "contents": "read",
+        }
+        self.effects = FakeGitHub()
+        self.effect_requests = []
+        self.effect_hook = None
         self.scope = GitHubConnectionScope(
             owner_id=self.owner,
             lease_binding=SecretStr("synthetic-lease"),
@@ -60,6 +76,7 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
             callback_uri="http://127.0.0.1:17885" + GITHUB_CALLBACK_PATH,
             commit_lock=asyncio.Lock(),
             read_client=self.reader,
+            clock=lambda: 1000.0,
         )
         pending = await self.connections.begin_token(
             self.scope, SecretStr("github_pat_synthetic")
@@ -147,8 +164,296 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "/user/repos": [repository],
             "/repos/owner/repo": repository,
             "/repos/owner/repo/branches": [],
+            "/user/installations": {
+                "total_count": 1,
+                "installations": [
+                    {
+                        "id": 12,
+                        "app_slug": "synthetic-app",
+                        "suspended_at": None,
+                        "permissions": self.installation_permissions,
+                    }
+                ],
+            },
+            "/user/installations/12/repositories": {
+                "total_count": 1,
+                "repositories": [repository],
+            },
         }
         return Response(200, json=data[request.url.path])
+
+    def effect_transport(self, repository, token, *, before_dispatch=None):
+        return GitHubRestTransport(
+            repository, token, opener=self, before_dispatch=before_dispatch
+        )
+
+    def open(self, request, timeout=15):
+        self.effect_requests.append((request.get_method(), request.full_url))
+        if self.effect_hook is not None:
+            self.effect_hook(request)
+        return self.effects.open(request, timeout=timeout)
+
+    def operation_call(self, *, changes=None, request_id="intent"):
+        return ProviderWorkerCall(
+            request_id=1,
+            action="private_github_operation",
+            vertex_id="private",
+            body={
+                "labels": [],
+                "state": "all",
+                "number": 1,
+                "operation": {
+                    "action": "modify",
+                    "request_id": request_id,
+                    "changes": changes or {"title": "Approved change"},
+                },
+            },
+        )
+
+    async def operation_result(self, call=None, *, private_allowed=True):
+        receipt = await asyncio.to_thread(
+            self.bridge.operate_dispatch, call or self.operation_call()
+        )
+        return await asyncio.to_thread(
+            receipt.response, private_allowed=private_allowed
+        )
+
+    async def browser_connection(self):
+        """Use the real connection lifecycle with synthetic OAuth and App GETs."""
+        self.bridge.close()
+        await self.bridge.drain()
+        prior = self.connections.journal.get(self.owner, self.connection)
+        await self.connections.disconnect(self.scope, self.connection, prior.generation)
+        self.connections.oauth_client = ConnectionOAuthFactory()
+        await self.connections.configure_app(
+            self.scope,
+            client_id="Iv1.synthetic",
+            slug="synthetic-app",
+            secret=SecretStr("synthetic-client-secret"),
+        )
+        app = self.connections.journal.app(self.owner)
+        pending = await self.connections.begin(self.scope, app_id=app.id)
+        state = parse_qs(urlsplit(pending["authorization_url"]).query)["state"][0]
+        callback = SecretStr(
+            self.connections.callback_uri
+            + "?"
+            + urlencode({"code": "synthetic", "state": state})
+        )
+        pending = await self.connections.complete(self.scope, callback)
+        record = await self.connections.confirm(
+            self.scope, UUID(pending["request_id"]), (456,)
+        )
+        self.connection = UUID(record["id"])
+        self.job = uuid4()
+        self.prepared.job.job_id = self.job
+        self.selection = self.selection.model_copy(
+            update={"connection_id": self.connection}
+        )
+        self.prepared.github_nodes = (self.selection,)
+        self.bridge = ProviderGitHubRun(
+            self.authority,
+            self.nodes,
+            self.prepared,
+            SimpleNamespace(scope=self.scope, check=self.check),
+            service_instance="synthetic-native-broker-instance",
+        )
+        approval, _ = await self.authority.prepare(
+            self.scope, self.flow, self.prepared.job.graph, self.prepared.github_nodes
+        )
+        await self.bridge.open(approval)
+
+    async def test_actual_owner_uses_canonical_custody_gateway_and_replay_journal(self):
+        self.nodes.transport = self.effect_transport
+        result = await self.operation_result()
+        self.assertEqual(result["operation"]["status"], "succeeded")
+        self.assertEqual(result["issue"]["title"], "Approved change")
+        self.assertEqual(await self.operation_result(), result)
+        self.assertEqual(self.effects.patch_count, 1)
+        refused = await self.operation_result(
+            self.operation_call(changes={"title": "Conflicting change"})
+        )
+        self.assertEqual(refused["operation"]["status"], "failed")
+        self.assertEqual(self.effects.patch_count, 1)
+
+    async def test_cached_prior_effect_is_masked_unknown_when_outer_release_is_lost(
+        self,
+    ):
+        self.nodes.transport = self.effect_transport
+        await self.operation_result()
+        masked = await self.operation_result(private_allowed=False)
+        self.assertIsNone(masked["issue"])
+        self.assertEqual(
+            masked["operation"],
+            {"status": "unknown", "error_category": "issue_write_unknown"},
+        )
+        self.assertEqual(self.effects.patch_count, 1)
+
+    async def test_disconnect_after_dispatch_masks_result_and_never_replays_the_write(
+        self,
+    ):
+        self.nodes.transport = self.effect_transport
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hold_patch(request):
+            if request.get_method() == "PATCH":
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("fixture PATCH was not released")
+
+        self.effect_hook = hold_patch
+        operation = asyncio.create_task(self.operation_result())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+            record = self.connections.journal.get(self.owner, self.connection)
+            await self.connections.disconnect(
+                self.scope, self.connection, record.generation
+            )
+        finally:
+            release.set()
+        result = await operation
+        self.assertIsNone(result["issue"])
+        self.assertEqual(result["operation"]["status"], "unknown")
+        self.assertEqual(self.effects.patch_count, 1)
+        again = await self.operation_result()
+        self.assertEqual(again["operation"]["status"], "failed")
+        self.assertEqual(self.effects.patch_count, 1)
+
+    async def test_actual_app_permission_denial_and_upgrade_compose_through_owner(self):
+        await self.browser_connection()
+        self.nodes.transport = self.effect_transport
+        self.installation_permissions["issues"] = "read"
+        denied = await self.operation_result()
+        self.assertEqual(
+            denied["operation"],
+            {"status": "failed", "error_category": "github_app_permissions_required"},
+        )
+        self.assertEqual(self.effect_requests, [])
+        self.installation_permissions["issues"] = "write"
+        accepted = await self.operation_result()
+        self.assertEqual(accepted["operation"]["status"], "succeeded")
+        self.assertEqual(self.effects.patch_count, 1)
+        self.assertIn(("GET", "/user/installations"), self.requests)
+
+    async def test_worker_cannot_supply_authority_or_widen_the_admitted_target(self):
+        self.nodes.transport = self.effect_transport
+        original = self.operation_call()
+        malformed = (
+            {**original.body, "connection_id": str(uuid4())},
+            {**original.body, "job_id": str(uuid4())},
+            {
+                **original.body,
+                "operation": {**original.body["operation"], "grant_ref": "forged"},
+            },
+        )
+        for body in malformed:
+            with self.subTest(body_keys=tuple(body)):
+                call = original.model_copy(update={"body": body})
+                with self.assertRaises(GitHubNodeAuthorizationError):
+                    await self.operation_result(call)
+        for update in (
+            {"number": 2},
+            {"operation": {"action": "close", "request_id": "other"}},
+        ):
+            result = await self.operation_result(
+                original.model_copy(update={"body": {**original.body, **update}})
+            )
+            self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(self.effect_requests, [])
+
+    async def test_dispatch_timeout_inactivates_guard_and_retains_actual_patch(self):
+        self.nodes.transport = self.effect_transport
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hold_patch(request):
+            if request.get_method() == "PATCH":
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("fixture PATCH was not released")
+
+        self.effect_hook = hold_patch
+        original = asyncio.run_coroutine_threadsafe
+
+        def expire_after_patch(coroutine, loop):
+            future = original(coroutine, loop)
+            if coroutine.cr_code.co_name != "operate":
+                return future
+            result = Mock()
+
+            def timeout(*, timeout):
+                if not entered.wait(3):
+                    raise AssertionError("fixture PATCH never started")
+                raise FutureTimeoutError()
+
+            result.result.side_effect = timeout
+            result.cancel.side_effect = future.cancel
+            return result
+
+        with patch(
+            "laomedo.integrations.langflow.execution.providers.github.asyncio.run_coroutine_threadsafe",
+            side_effect=expire_after_patch,
+        ):
+            result = await self.operation_result()
+        self.assertEqual(result["operation"]["status"], "unknown")
+        self.assertIsNone(result["issue"])
+        self.assertTrue(self.bridge.pending)
+        for attempt in self.bridge.attempts:
+            with self.assertRaises(GitHubNodeAuthorizationError):
+                attempt.before_dispatch()
+        self.bridge.close()
+        drain = asyncio.create_task(self.bridge.drain())
+        try:
+            await asyncio.sleep(0)
+            self.assertFalse(drain.done())
+        finally:
+            release.set()
+        await drain
+        self.assertEqual(self.effects.patch_count, 1)
+        self.assertTrue(all(row["revoked_at"] is not None for row in self.grant_rows()))
+
+    async def test_dispatch_timeout_before_preparation_cannot_start_effect_http(self):
+        self.nodes.transport = self.effect_transport
+        entered = threading.Event()
+        original_operate = self.bridge.operate
+        attempts = []
+
+        async def before_preparation(request, attempt):
+            attempts.append(attempt)
+            entered.set()
+            await asyncio.Event().wait()
+            return await original_operate(request, attempt)
+
+        original = asyncio.run_coroutine_threadsafe
+
+        def expire_before_preparation(coroutine, loop):
+            future = original(coroutine, loop)
+            if coroutine.cr_code.co_name != "before_preparation":
+                return future
+            result = Mock()
+
+            def timeout(*, timeout):
+                if not entered.wait(3):
+                    raise AssertionError("fixture coroutine never started")
+                raise FutureTimeoutError()
+
+            result.result.side_effect = timeout
+            result.cancel.side_effect = future.cancel
+            return result
+
+        with (
+            patch.object(self.bridge, "operate", new=before_preparation),
+            patch(
+                "laomedo.integrations.langflow.execution.providers.github.asyncio.run_coroutine_threadsafe",
+                side_effect=expire_before_preparation,
+            ),
+        ):
+            result = await self.operation_result()
+        self.assertEqual(result["operation"]["status"], "unknown")
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            attempts[0].before_dispatch()
+        self.assertEqual(self.effect_requests, [])
+        self.assertIsNone(self.bridge.issuer)
 
     async def cleanup_run(self):
         self.bridge.close()
@@ -259,6 +564,12 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await asyncio.wait_for(self.bridge.renewal, timeout=2)
         self.assertTrue(self.bridge.issuer.closed)
+        self.assertEqual(self.bridge.renewal_failure, GitHubRepositoryAccessError.code)
+        result = await self.operation_result()
+        self.assertEqual(
+            result["operation"],
+            {"status": "failed", "error_category": GitHubRepositoryAccessError.code},
+        )
         with self.assertRaises(GitHubNodeAuthorizationError):
             self.session.attempt.before_dispatch()
         self.assertTrue(all(method == "GET" for method, _ in self.requests))

@@ -114,6 +114,29 @@ class NativeGitHubIssueTests(unittest.TestCase):
         channel.inspect.assert_called_once_with("private", [], "open", 1)
         self.mock.assert_not_called()
 
+    def test_private_worker_modify_uses_its_bound_pipe_without_host_fallback(self):
+        operation = {
+            "action": "modify",
+            "request_id": "intent",
+            "changes": {"title": "Scoped"},
+        }
+        self.component.set(
+            github_connection="", issue_choice="#1", operation=Data(data=operation)
+        )
+        self.component._vertex = SimpleNamespace(id="private", full_data={}, graph=None)
+        channel = Mock()
+        channel.operate.return_value = {
+            "issue": None,
+            "operation": {"status": "unknown", "error_category": "issue_write_unknown"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            result = self.component.result_output().data
+        self.assertEqual(result["operation"]["status"], "unknown")
+        channel.operate.assert_called_once_with("private", [], "open", 1, operation)
+        self.mock.assert_not_called()
+
     def test_saved_account_refresh_preserves_browser_choices_without_host_discovery(
         self,
     ):

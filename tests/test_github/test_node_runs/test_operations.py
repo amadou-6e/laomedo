@@ -22,6 +22,7 @@ from laomedo.github.node_runs.operations import GitHubWriteAttempt
 from laomedo.github.node_runs.operations import GitHubWriteSession
 from laomedo.github.node_runs.operations import GitHubNodeGrantIssuer
 from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubNodeSelection
+from laomedo.github.node_runs.models import GitHubNodeOperationReceipt
 from laomedo.github.node_runs.models import GitHubWorkerOperationRequest
 from laomedo.github.pull_requests.models import PRContextOperation
 from laomedo.github.transport.rest.transport import GitHubRestTransport
@@ -175,6 +176,99 @@ class RenewingNodeConnectionFixture(NodeConnectionFixture):
             and 1 <= generation <= self.generation
             and repository in self.repositories
         )
+
+
+class GitHubNodeOperationReceiptTests(unittest.TestCase):
+    """A lost release fence never leaks private bytes or invents safe non-dispatch."""
+
+    def test_unsettled_queued_operation_is_masked_unknown_without_http_evidence(self):
+        attempt = GitHubWriteAttempt()
+        attempt.waiting()
+        receipt = GitHubNodeOperationReceipt(
+            kind="issue", mask_unknown=attempt.mask_unknown
+        )
+        self.assertEqual(
+            receipt.response(private_allowed=False),
+            {
+                "schema_version": "laomedo.github-issue.v1",
+                "issue": None,
+                "operation": {
+                    "status": "unknown",
+                    "error_category": "issue_write_unknown",
+                },
+            },
+        )
+        with self.assertRaises(GitHubNodeAuthorizationError):
+            attempt.before_dispatch()
+
+    def test_cached_success_remains_unknown_when_private_release_is_lost(self):
+        attempt = GitHubWriteAttempt()
+        attempt.waiting()
+        attempt.observe_outcome("succeeded")
+        value = {
+            "schema_version": "laomedo.github-pr.v1",
+            "pr": {"body": "synthetic private body"},
+            "operation": {"status": "succeeded"},
+        }
+        receipt = GitHubNodeOperationReceipt(
+            kind="pr", mask_unknown=attempt.mask_unknown
+        ).with_result(value)
+        self.assertEqual(receipt.model_dump(), {})
+        self.assertNotIn("synthetic private body", repr(receipt))
+        masked = receipt.response(private_allowed=False)
+        self.assertIsNone(masked["pr"])
+        self.assertEqual(masked["operation"]["status"], "unknown")
+        self.assertNotIn("synthetic private body", json.dumps(masked))
+
+    def test_settled_refusal_is_failed_and_no_truthy_value_can_release_private_data(
+        self,
+    ):
+        attempt = GitHubWriteAttempt()
+        attempt.waiting()
+        attempt.observe_outcome("failed")
+        receipt = GitHubNodeOperationReceipt(
+            kind="issue", mask_unknown=attempt.mask_unknown
+        ).with_failure("github_node_operation_not_approved")
+        self.assertEqual(
+            receipt.response(private_allowed=False)["operation"],
+            {
+                "status": "failed",
+                "error_category": "github_node_operation_not_approved",
+            },
+        )
+        for allowed in ("true", 1, None):
+            with (
+                self.subTest(allowed=allowed),
+                self.assertRaises(GitHubNodeAuthorizationError),
+            ):
+                receipt.response(private_allowed=allowed)
+
+    def test_allowed_current_payload_preserves_the_existing_envelope(self):
+        attempt = GitHubWriteAttempt()
+        value = {
+            "schema_version": "laomedo.github-issue.v1",
+            "issue": {"body": "synthetic text"},
+            "operation": {"status": "succeeded"},
+        }
+        receipt = GitHubNodeOperationReceipt(
+            kind="issue",
+            mask_unknown=attempt.mask_unknown,
+            release_private=lambda: True,
+        ).with_result(value)
+        self.assertEqual(receipt.response(private_allowed=True), value)
+        with self.assertRaises(ValidationError):
+            receipt.with_result({**value, "schema_version": "laomedo.github-pr.v1"})
+
+    def test_injected_guard_cannot_change_the_job_clock_or_extend_its_deadline(self):
+        clock = lambda: 1.0
+        GitHubWriteAttempt(deadline=5.0, clock=clock).require_bound(5.0, clock=clock)
+        for attempt in (
+            GitHubWriteAttempt(clock=clock),
+            GitHubWriteAttempt(deadline=6.0, clock=clock),
+            GitHubWriteAttempt(deadline=5.0, clock=lambda: 1.0),
+        ):
+            with self.assertRaises(GitHubNodeAuthorizationError):
+                attempt.require_bound(5.0, clock=clock)
 
 
 class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
@@ -494,14 +588,14 @@ class GitHubWriteSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_worker_deadline_caps_preparation(self):
         await self.prepare()
         for deadline in (51.0, -1.0):
-            session = GitHubWriteSession(
-                self.authority,
-                self.reader,
-                self.session.capability,
-                self.session.request,
-                deadline=deadline,
-            )
             with self.assertRaises(GitHubNodeAuthorizationError):
+                session = GitHubWriteSession(
+                    self.authority,
+                    self.reader,
+                    self.session.capability,
+                    self.session.request,
+                    deadline=deadline,
+                )
                 await session.prepare()
         self.assertEqual(self.http, [])
 

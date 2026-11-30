@@ -98,6 +98,23 @@ class ProviderWorkerChannel(GraphWorkerChannel):
             raise GraphWorkerError()
         return reply.payload
 
+    def operate(self, vertex_id, labels, state, number, operation, *, expected=None):
+        """Send a credential-free intent on the existing job-bound private pipe."""
+        if vertex_id not in self.job.private_github:
+            raise GraphWorkerError()
+        body = {
+            "labels": labels,
+            "state": state,
+            "number": number,
+            "operation": operation,
+        }
+        if expected is not None:
+            body["expected"] = expected
+        reply = self.call("private_github_operation", vertex_id, body=body)
+        if reply.status != 200:
+            raise GraphWorkerError()
+        return reply.payload
+
 
 class ProviderWorkerHttp:
     """Translate virtual addresses to pipe calls; never forward a URL or header."""

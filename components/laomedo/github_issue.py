@@ -157,18 +157,21 @@ class LaomedoGitHubIssue(Component):
             )
             account = getattr(self, GITHUB_CONNECTION_FIELD, "")
             if provider_channel is not None:
-                if operation:
-                    raise GitHubNodeAuthorizationError()
                 if self._public_service_only():
-                    if account and account != HOST_CONNECTION:
+                    if operation or (account and account != HOST_CONNECTION):
                         raise GitHubNodeAuthorizationError()
                     result = provider_channel.issue(
                         self._vertex.id, self.labels, self.state, number
                     )
                 else:
-                    result = provider_channel.inspect(
-                        self._vertex.id, self.labels, self.state, number
-                    )
+                    if operation:
+                        result = provider_channel.operate(
+                            self._vertex.id, self.labels, self.state, number, operation
+                        )
+                    else:
+                        result = provider_channel.inspect(
+                            self._vertex.id, self.labels, self.state, number
+                        )
             elif channel is not None:
                 if operation or self._public_service_only():
                     raise GitHubNodeAuthorizationError()

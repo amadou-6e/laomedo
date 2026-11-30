@@ -22,3 +22,11 @@ inputs. `PullRequestFeedbackContext` in `models.py` groups a newly reserved PR
 snapshot and its two monotonic expiry markers. `to_payload()` preserves the
 existing ticket context; historical ticket readers and authorization stay in
 the gateway. These values neither create tickets nor perform an operation.
+
+`PrivatePRContext` reuses the canonical PR snapshot/outcome envelope for the
+isolated saved-account boundary. Its explicit requested operation is the
+credential-free `GitHubNodeOperation`; host grant references and host-operation
+model subclasses are refused. `context_value(..., private=True)` selects this
+boundary only for an actual admitted private worker vertex. Default parsing
+retains the configured-host `PRContextOperation` contract and required grant
+reference. Earlier outcomes still never become new operations.

@@ -22,6 +22,8 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
     ProviderGraphDispatcher,
 )
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
+from laomedo.github.node_runs.models import GitHubNodeOperationReceipt
+from laomedo.github.node_runs.operations import GitHubWriteAttempt
 from test_agents.test_connections.test_controllers import FakeNativeAgent
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.connections.errors import ProviderConnectionError
@@ -85,6 +87,48 @@ class ProviderDispatcherTests(unittest.TestCase):
             "effort": "low",
             "skill_refs": [],
         }
+
+    def test_final_outer_fence_masks_and_retains_possible_effect_in_job_metadata(self):
+        attempt = GitHubWriteAttempt()
+        attempt.observe_outcome("succeeded")
+        receipt = GitHubNodeOperationReceipt(
+            kind="issue",
+            mask_unknown=attempt.mask_unknown,
+            release_private=lambda: True,
+        ).with_result(
+            {
+                "schema_version": "laomedo.github-issue.v1",
+                "issue": {"body": "synthetic private body"},
+                "operation": {"status": "succeeded"},
+            }
+        )
+        self.dispatcher.private_github = SimpleNamespace(
+            operate_dispatch=Mock(return_value=receipt)
+        )
+        self.dispatcher.admission.check_dispatch.side_effect = [
+            None,
+            ProviderConnectionError("provider_session_required"),
+        ]
+        call = ProviderWorkerCall(
+            request_id=1, action="private_github_operation", vertex_id="private"
+        )
+        result = self.dispatcher.request(call)
+        self.assertEqual(result.status, 200)
+        self.assertIsNone(result.payload["issue"])
+        self.assertEqual(result.payload["operation"]["status"], "unknown")
+        key = ("private", "private_github_operation")
+        self.assertEqual(self.dispatcher.failures[key]["code"], "issue_write_unknown")
+        self.assertNotIn("synthetic private body", result.model_dump_json())
+        refused = GitHubWriteAttempt()
+        refused.observe_outcome("failed")
+        self.dispatcher.private_github.operate_dispatch.return_value = (
+            GitHubNodeOperationReceipt(kind="issue", mask_unknown=refused.mask_unknown)
+        )
+        self.dispatcher.admission.check_dispatch.side_effect = None
+        self.assertEqual(
+            self.dispatcher.request(call).payload["operation"]["status"], "failed"
+        )
+        self.assertEqual(self.dispatcher.failures[key]["code"], "issue_write_unknown")
 
     def call(self, path, *, body=None, method="POST", vertex="codex"):
         return self.dispatcher.request(

@@ -1,15 +1,26 @@
-"""Host-only private GitHub reads on the shared isolated graph's bound job pipe."""
+"""Host-only private GitHub access on the isolated graph's bound job pipe."""
 
 import asyncio
 import re
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import monotonic
 
+from pydantic import ValidationError
+
+from laomedo.github.connections.errors import GitHubConnectionError
 from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
-from laomedo.github.node_runs.models import GitHubWorkerReadRequest
+from laomedo.github.node_runs.models import (
+    GitHubNodeOperationReceipt,
+    GitHubWorkerOperationRequest,
+    GitHubWorkerReadRequest,
+)
 from laomedo.github.node_runs.worker_access import GitHubWorkerAccess
-from laomedo.github.node_runs.operations import GitHubNodeGrantIssuer
+from laomedo.github.node_runs.operations import (
+    GitHubNodeGrantIssuer,
+    GitHubWriteAttempt,
+    GitHubWriteSession,
+)
 from laomedo.github.node_runs.settings import (
     GITHUB_NODE_GRANT_RENEW_SECONDS,
     GITHUB_NODE_LEASE_SCOPE,
@@ -37,6 +48,8 @@ class ProviderGitHubRun:
         self.renewal = None
         self.revocation = None
         self.attempts = set()
+        self.operation_locks = {}
+        self.renewal_failure = None
         self.scope = GitHubConnectionScope(
             owner_id=admission.scope.owner_id,
             lease_binding=admission.scope.lease_binding,
@@ -189,8 +202,125 @@ class ProviderGitHubRun:
         except asyncio.CancelledError:
             self.issuer.close()
             raise
-        except Exception:
+        except Exception as error:
+            self.renewal_failure = (
+                error.code
+                if isinstance(error, GitHubConnectionError)
+                else GitHubNodeAuthorizationError.code
+            )
             self.issuer.close()
+
+    def _operation_request(self, call):
+        """Derive the job/vertex from this exact pipe, never its operation JSON."""
+        required = {"labels", "state", "number", "operation"}
+        if (
+            call.action != "private_github_operation"
+            or call.method != "POST"
+            or call.path
+            or call.vertex_id not in self.prepared.job.private_github
+            or not isinstance(call.body, dict)
+            or set(call.body) not in (required, required | {"expected"})
+        ):
+            raise GitHubNodeAuthorizationError()
+        try:
+            return GitHubWorkerOperationRequest(
+                job_id=self.prepared.job.job_id,
+                vertex_id=call.vertex_id,
+                **call.body,
+            )
+        except ValidationError:
+            raise GitHubNodeAuthorizationError() from None
+
+    def _operation_kind(self, vertex_id):
+        """Select only the already admitted host capability, never a worker route."""
+        for selected in self.prepared.github_nodes:
+            if selected.vertex_id == vertex_id:
+                return selected.kind
+        raise GitHubNodeAuthorizationError()
+
+    async def operate(self, request, attempt):
+        """Run one finite effect through existing custody, grant and retained owner."""
+        if (
+            type(request) is not GitHubWorkerOperationRequest
+            or request.job_id != self.prepared.job.job_id
+            or request.vertex_id not in self.prepared.job.private_github
+        ):
+            raise GitHubNodeAuthorizationError()
+        session = GitHubWriteSession(
+            self.authority,
+            self.reader,
+            self.capability,
+            request,
+            deadline=self.prepared.plan.deadline,
+            attempt=attempt,
+        )
+        self.attempts.add(attempt)
+        receipt = GitHubNodeOperationReceipt(
+            kind=self._operation_kind(request.vertex_id),
+            mask_unknown=attempt.mask_unknown,
+            release_private=session.release_dispatch,
+        )
+        executing = False
+        try:
+            await self.check()
+            lock = self.operation_locks.setdefault(request.vertex_id, asyncio.Lock())
+            async with lock:
+                await self.check()
+                if self.renewal_failure is not None:
+                    attempt.observe_outcome("failed")
+                    return receipt.with_failure(self.renewal_failure)
+                grant = await self.grant_for(session)
+                executing = True
+                result = await self.run_in_thread(
+                    session.execute, grant, self.issuer.mediation
+                )
+                receipt = receipt.with_result(result)
+                await self.check()
+                return receipt
+        except Exception as error:
+            if not executing or session.refused_before_dispatch(error):
+                attempt.observe_outcome("failed")
+            code = self.renewal_failure or session.failure_code(error)
+            return receipt.with_failure(code)
+        finally:
+            attempt.deactivate()
+
+    def operate_dispatch(self, call):
+        """Keep a private-free receipt even when the owning coroutine times out."""
+        request = self._operation_request(call)
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self.loop:
+            raise GitHubNodeAuthorizationError()
+        deadline = self.prepared.plan.deadline
+        attempt = GitHubWriteAttempt(
+            deadline=deadline, clock=self.authority.monotonic_time
+        )
+        attempt.waiting()
+        receipt = GitHubNodeOperationReceipt(
+            kind=self._operation_kind(request.vertex_id),
+            mask_unknown=attempt.mask_unknown,
+        )
+        remaining = deadline - self.authority.monotonic_time()
+        if self.closed or not self.loop.is_running() or remaining <= 0:
+            attempt.observe_outcome("failed")
+            return receipt
+        pending = asyncio.run_coroutine_threadsafe(
+            self.operate(request, attempt), self.loop
+        )
+        try:
+            return pending.result(timeout=remaining)
+        except Exception as error:
+            attempt.mask_unknown()
+            pending.cancel()
+            code = (
+                error.code
+                if isinstance(error, GitHubConnectionError)
+                else GitHubNodeAuthorizationError.code
+            )
+            return receipt.with_failure(code)
 
     def inspect_dispatch(self, call):
         """Bound a dispatcher-thread call to this run's owning event loop."""

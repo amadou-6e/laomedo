@@ -1,7 +1,7 @@
 """Canonical normalized PR values; effects remain gateway-owned."""
 
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from laomedo.github.issues.models import GitHubIssue
 from laomedo.github.models import GitHubNodeOperation
 
@@ -152,3 +152,22 @@ class PRContext(BaseModel):
         default=None,
         description="Earlier snapshot digest; execution always revalidates current state.",
     )
+
+
+class PrivatePRContext(PRContext):
+    """Credential-free isolated-worker intent; host grants cannot enter this path."""
+
+    operation: GitHubNodeOperation | PRContextOutcome | None = Field(
+        default=None,
+        description="Credential-free requested mutation, or prior outcome that must never replay.",
+    )
+
+    @model_validator(mode="after")
+    def no_host_grant(self):
+        """Reject host-operation subclasses rather than silently discard their grant."""
+        if (
+            isinstance(self.operation, GitHubNodeOperation)
+            and type(self.operation) is not GitHubNodeOperation
+        ):
+            raise ValueError("pr_context_invalid")
+        return self

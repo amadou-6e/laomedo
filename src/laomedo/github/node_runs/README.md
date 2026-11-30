@@ -202,17 +202,18 @@ resolves a fresh worker proof; `token` checks the original grant identity before
 using the canonical credential reader with that current proof. Proven renewal
 therefore does not pass an old generation into a current-proof token lookup.
 `execute` runs on a retained host thread, stamps the host reference/effect identity
-and uses the existing journal and final transport guard. It issues no grant and
-adds no worker route. Integrating lease issuance/renewal, masked outcome delivery
-and normal launch activation remains unfinished work.
+and uses the existing journal and final transport guard. It issues no grant;
+the provider execution owner composes issuance and masked operation delivery.
+Normal launch activation remains unfinished work.
 
 Before every write-session credential lookup, `current_read_session` calls the
 connection owner's `authorize_operation` for the selected Issue/PR capability.
 Its App permission proof is current and remains host-only; ordinary browser reads
 do not require write permission. `GitHubRunAuthority.monotonic_time` provides the
 same monotonic deadline clock through an owner method instead of exposing the
-authority's internal clock implementation to callers. The worker's lease
-lifecycle, masked result delivery and normal launch activation remain unfinished.
+authority's internal clock implementation to callers. The provider execution
+owner retains the worker's lease lifecycle and masked result delivery; normal
+launch activation remains unfinished.
 
 `GitHubNodeGrantIssuer` in `operations.py` owns one admitted job's exact grants.
 `issue` registers the attempt before awaiting, checks current operation access,
@@ -241,3 +242,18 @@ replace online account checks or the initiating profile/lease revalidation used
 by credential custody.
 This synchronous check is side-effect-free: expired worker retirement remains on
 the owning event loop's normal resolution/cleanup path.
+
+`GitHubNodeOperationReceipt` is a host-only buffered result with an excluded
+inactivation/outcome callback. `response(private_allowed=...)` projects the
+existing gateway payload only after the caller's actual release checks succeed.
+Its excluded private-release callback independently repeats the canonical
+credential-proof fence; a missing or failed callback cannot release the payload.
+Otherwise it inactivates dispatch and returns the existing minimal Issue/PR
+envelope without account, target, text or grant material. An unsettled or possible
+effect stays unknown, including cached prior success; only a settled refusal
+can be reported failed. The callback and private result cannot serialize.
+`GitHubWriteAttempt.waiting` marks an unresolved operation before it is queued;
+`observe_outcome` retains possible historical dispatch for succeeded/unknown
+gateway results. `mask_unknown` inactivates atomically and observes both states.
+Injected write-session guards must use the same authority clock and a deadline
+no later than the session's actual job bound; `require_bound` enforces that.

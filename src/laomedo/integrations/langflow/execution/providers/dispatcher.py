@@ -10,7 +10,10 @@ from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import PrecheckEvidence, RunnerDiagnostics
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.github.connections.errors import GitHubConnectionError
-from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerReply
+from laomedo.integrations.langflow.execution.providers.models import (
+    ProviderOperationFailure,
+    ProviderWorkerReply,
+)
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_STATUS_FIELDS,
 )
@@ -70,6 +73,7 @@ class ProviderGraphDispatcher:
 
     def request(self, call):
         """Handle one bounded pipe call and fence again before releasing its payload."""
+        operation_receipt = None
         try:
             self.admission.check_dispatch()
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
@@ -81,10 +85,19 @@ class ProviderGraphDispatcher:
                 if self.private_github is None:
                     raise ProviderConnectionError("verified_review_unavailable")
                 status, payload = 200, self.private_github.inspect_dispatch(call)
+            elif call.action == "private_github_operation":
+                if self.private_github is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                operation_receipt = self.private_github.operate_dispatch(call)
+                status, payload = 200, None
             else:
                 status, payload = self._http(call)
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
             self.admission.check_dispatch()
+            if operation_receipt is not None:
+                payload = self._operation_payload(
+                    call, operation_receipt, private_allowed=True
+                )
             return ProviderWorkerReply(
                 request_id=call.request_id, status=status, payload=payload
             )
@@ -96,20 +109,51 @@ class ProviderGraphDispatcher:
             KeyError,
             OSError,
         ) as error:
+            if operation_receipt is not None:
+                return ProviderWorkerReply(
+                    request_id=call.request_id,
+                    status=200,
+                    payload=self._operation_payload(
+                        call, operation_receipt, private_allowed=False
+                    ),
+                )
             code = (
                 RunnerDiagnostics.safe_code(getattr(error, "code", None))
                 or "provider_runner_unavailable"
             )
-            if call.vertex_id in {node.vertex_id for node in self.plan.nodes}:
-                self.failures.setdefault(
-                    (call.vertex_id, call.action),
-                    {"node_id": call.vertex_id, "operation": call.action, "code": code},
-                )
+            self._record_failure(call, code)
             return ProviderWorkerReply(
                 request_id=call.request_id,
                 status=409,
                 payload={"status": "failed", "error_category": code},
             )
+
+    def _record_failure(self, call, code, *, admitted=False):
+        """Retain safe diagnostic identity; an unknown effect cannot be overwritten."""
+        if not admitted and call.vertex_id not in {
+            node.vertex_id for node in self.plan.nodes
+        }:
+            return
+        key = (call.vertex_id, call.action)
+        if key not in self.failures or code in {
+            "issue_write_unknown",
+            "pr_write_unknown",
+        }:
+            self.failures[key] = ProviderOperationFailure.from_call(
+                call, code
+            ).to_metadata()
+
+    def _operation_payload(self, call, receipt, *, private_allowed):
+        """Record even a masked outcome when the worker itself loses its reply."""
+        payload = receipt.response(private_allowed=private_allowed)
+        outcome = payload["operation"]
+        if outcome["status"] in {"failed", "unknown"}:
+            code = (
+                RunnerDiagnostics.safe_code(outcome.get("error_category"))
+                or "provider_runner_unavailable"
+            )
+            self._record_failure(call, code, admitted=True)
+        return payload
 
     def _status(self, vertex_id, record):
         """Release graph evidence only, without native tasks, paths or host request IDs."""

@@ -105,6 +105,7 @@ class NativeGitHubPRTests(unittest.TestCase):
         )
         result = self.case.gateway.execute(self.case.url, [], "open", 1)
         channel = Mock()
+        channel.job = SimpleNamespace(private_github=("private",))
         channel.inspect.return_value = result
         with patch.object(
             self.module.ProviderWorkerChannel, "for_graph", return_value=channel
@@ -112,6 +113,46 @@ class NativeGitHubPRTests(unittest.TestCase):
             output = asyncio.run(self.component.context_output()).data
         self.assertEqual(output["pr"]["number"], 1)
         channel.inspect.assert_called_once_with("private", [], "open", 1)
+        self.mock.assert_not_called()
+
+    def test_private_worker_can_modify_with_its_stripped_account_selector(self):
+        self.component.set(
+            github_connection="",
+            pr_context=Message(
+                text='{"action":"modify","request_id":"intent","changes":{"title":"Scoped"}}'
+            ),
+        )
+        self.component._vertex = SimpleNamespace(
+            id="private",
+            incoming_edges=[],
+            outgoing_edges=[],
+            full_data={"data": {"node": {"template": {}}}},
+            graph=None,
+        )
+        channel = Mock()
+        channel.job = SimpleNamespace(private_github=("private",))
+        channel.operate.return_value = {
+            "schema_version": "laomedo.github-pr.v1",
+            "pr": None,
+            "operation": {"status": "unknown", "error_category": "pr_write_unknown"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            output = asyncio.run(self.component.context_output()).data
+        self.assertEqual(output["operation"]["status"], "unknown")
+        channel.operate.assert_called_once_with(
+            "private",
+            [],
+            "open",
+            1,
+            {
+                "action": "modify",
+                "request_id": "intent",
+                "changes": {"title": "Scoped"},
+            },
+            expected=None,
+        )
         self.mock.assert_not_called()
 
     def test_reference_conflict_never_dispatches(self):
