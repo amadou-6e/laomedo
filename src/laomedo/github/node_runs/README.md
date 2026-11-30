@@ -25,14 +25,16 @@ enforces this. The connections package never imports this package.
 ```text
 node_runs/
   models.py         GitHubNodeReadRequest, GitHubWorkerReadRequest, GitHubNodeReadResult,
-                    GitHubWorkerOperationRequest, GitHubNodeSelection, GitHubNodeAdmission,
+                    GitHubWorkerOperationRequest, GitHubWorkerFeedbackRequest,
+                    GitHubNodeSelection, GitHubNodeAdmission,
                     GitHubNodeGrant, GitHubWorkerLease, GitHubNodeRun
   errors.py         GitHubNodeAuthorizationError, GitHubNodeOperationNotApproved
   settings.py       Fixed approval, pending-plan and operation/lease bounds
   authority.py      GitHubRunAuthority
   access.py         GitHubNodeAccess, GitHubNodeReadSession (browser reads)
   worker_access.py  GitHubWorkerAccess, GitHubWorkerReadSession, GitHubWorkerWriteSession
-  operations.py     GitHubWriteAttempt, GitHubWriteSession, GitHubNodeGrantIssuer
+  operations.py     GitHubWriteAttempt, GitHubGrantSession, GitHubWriteSession,
+                    GitHubFeedbackSession, GitHubNodeGrantIssuer
 ```
 
 ## Models
@@ -263,3 +265,12 @@ has proposed any operation. It requires an exact target and prior content digest
 accepts no operation or credential fields, and derives one stable host reservation
 identity from job/vertex and the existing one-roundtrip lifecycle. This data
 contract alone does not admit feedback topology or expose a worker action.
+
+`GitHubGrantSession` is the shared host-only grant/custody lifecycle in
+`operations.py`; its request authorization is abstract. `GitHubWriteSession`
+keeps the existing concrete operation checks and delivery. `GitHubFeedbackSession`
+requires the read-only feedback request, an exact PR target, nonempty approved
+actions and an explicit host-prepared feedback flag. `reserve` reuses the same
+gateway and ticket journal before any proposal exists. This host flag must come
+from trusted topology admission; no worker payload may set it. The session alone
+does not add a route or admit a feedback cycle.

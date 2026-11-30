@@ -34,8 +34,11 @@ from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import (
     GitHubNodeSelection,
     GitHubWorkerOperationRequest,
+    GitHubWorkerFeedbackRequest,
 )
 from laomedo.github.node_runs.operations import GitHubWriteSession
+from laomedo.github.node_runs.operations import GitHubFeedbackSession
+from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.host.mediation.store import MediationStore
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
@@ -261,9 +264,14 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(scope=self.scope, check=self.check),
             service_instance="synthetic-native-broker-instance",
         )
-        approval, _ = await self.authority.prepare(
-            self.scope, self.flow, self.prepared.job.graph, self.prepared.github_nodes
-        )
+        approval = None
+        if self.selection.operations:
+            approval, _ = await self.authority.prepare(
+                self.scope,
+                self.flow,
+                self.prepared.job.graph,
+                self.prepared.github_nodes,
+            )
         await self.bridge.open(approval)
 
     async def test_actual_owner_uses_canonical_custody_gateway_and_replay_journal(self):
@@ -339,9 +347,14 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(scope=self.scope, check=self.check),
             service_instance="synthetic-native-broker-instance",
         )
-        approval, _ = await self.authority.prepare(
-            self.scope, self.flow, self.prepared.job.graph, self.prepared.github_nodes
-        )
+        approval = None
+        if self.selection.operations:
+            approval, _ = await self.authority.prepare(
+                self.scope,
+                self.flow,
+                self.prepared.job.graph,
+                self.prepared.github_nodes,
+            )
         await self.bridge.open(approval)
 
     async def test_pr_modify_uses_expected_digest_and_pins_head_base_through_owner(
@@ -366,12 +379,94 @@ class ProviderGitHubGrantLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["pr"]["title"], "Approved change")
         self.assertEqual(await self.operation_result(call), result)
         self.assertEqual(len(self.effects.writes), 1)
+
         self.effects.prs[1]["head"]["ref"] = "different-head"
         refused = await self.operation_result(
             self.operation_call(request_id="new-intent")
         )
         self.assertEqual(refused["operation"]["status"], "failed")
         self.assertEqual(len(self.effects.writes), 1)
+
+    async def test_feedback_session_reserves_through_same_custody_and_issuer_without_proposal(
+        self,
+    ):
+        await self.reopen_selection(kind="pr")
+        self.effects = FakePRGitHub()
+        self.nodes.transport = self.effect_transport
+        current = await self.bridge.inspect(
+            ProviderWorkerCall(
+                request_id=1,
+                action="private_github",
+                vertex_id="private",
+                body={"labels": [], "state": "all", "number": 1},
+            )
+        )
+        request = GitHubWorkerFeedbackRequest(
+            job_id=self.job,
+            vertex_id="private",
+            labels=[],
+            state="all",
+            number=1,
+            expected=current["content_digest"],
+        )
+        session = GitHubFeedbackSession(
+            self.authority,
+            self.nodes,
+            self.bridge.capability,
+            request,
+            deadline=self.prepared.plan.deadline,
+            feedback_enabled=True,
+        )
+        grant = await self.bridge.grant_for(session)
+        first = await self.bridge.run_in_thread(
+            session.reserve, grant, self.bridge.issuer.mediation
+        )
+        repeated = await self.bridge.run_in_thread(
+            session.reserve, grant, self.bridge.issuer.mediation
+        )
+        self.assertEqual(first, repeated)
+        with closing(self.nodes.mediation._connect()) as db:
+            row = db.execute(
+                "SELECT request_id FROM pr_feedback_tickets WHERE ticket=?",
+                (first["ticket"],),
+            ).fetchone()
+        self.assertEqual(row[0], request.reservation_id())
+        self.assertNotIn("operation", request.model_dump())
+        self.assertEqual(self.effects.writes, [])
+
+    async def test_feedback_session_cannot_borrow_issue_readonly_or_unprepared_authority(
+        self,
+    ):
+        for enabled, kind, operations, number in (
+            (False, "pr", ("modify",), 1),
+            (True, "issue", ("modify",), 1),
+            (True, "pr", (), 1),
+            (True, "pr", ("modify",), 2),
+        ):
+            with self.subTest(
+                enabled=enabled, kind=kind, operations=operations, number=number
+            ):
+                await self.reopen_selection(kind=kind, operations=operations)
+                request = GitHubWorkerFeedbackRequest(
+                    job_id=self.job,
+                    vertex_id="private",
+                    labels=[],
+                    state="all",
+                    number=number,
+                    expected="sha256:" + "a" * 64,
+                )
+                session = GitHubFeedbackSession(
+                    self.authority,
+                    self.nodes,
+                    self.bridge.capability,
+                    request,
+                    deadline=self.prepared.plan.deadline,
+                    feedback_enabled=enabled,
+                )
+                with self.assertRaises(GitHubNodeOperationNotApproved):
+                    await self.bridge.grant_for(session)
+                self.assertEqual(self.grant_rows(), [])
+        self.assertEqual(self.effect_requests, [])
 
     async def test_close_uses_the_exact_approved_action_through_owner(self):
         await self.reopen_selection(operations=("close",))

@@ -1,6 +1,7 @@
 """Host-owned effect lifecycle and delivery using exact pre-issued mediation grants."""
 
 import asyncio
+from abc import ABC, abstractmethod
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from hmac import compare_digest
 from math import isfinite
@@ -22,7 +23,11 @@ from laomedo.github.node_runs.errors import (
     GitHubNodeAuthorizationError,
     GitHubNodeOperationNotApproved,
 )
-from laomedo.github.node_runs.models import GitHubNodeGrant, GitHubWorkerReadRequest
+from laomedo.github.node_runs.models import (
+    GitHubNodeGrant,
+    GitHubWorkerReadRequest,
+    GitHubWorkerFeedbackRequest,
+)
 from laomedo.github.node_runs.settings import (
     GITHUB_NODE_OPERATION_AUTHORIZATION_SECONDS,
     GITHUB_NODE_GRANT_SECONDS,
@@ -112,8 +117,8 @@ class GitHubWriteAttempt:
             return self._possible
 
 
-class GitHubWriteSession(GitHubWorkerWriteSession):
-    """One host effect intent; the caller owns its retained thread and grant lease."""
+class GitHubGrantSession(GitHubWorkerReadSession, ABC):
+    """Shared host custody and lease lifecycle; concrete requests own admission."""
 
     def __init__(
         self, authority, reader, capability, request, *, deadline, attempt=None
@@ -134,6 +139,10 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         self.admission = None
         self.release_authorization = None
         self.release_scope = None
+
+    @abstractmethod
+    async def authorize(self):
+        """Return current exact request authority or refuse before grant issuance."""
 
     async def prepare(self):
         """Retain the original admission only after the current worker proof passes."""
@@ -268,8 +277,8 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         self.attempt.check_active()
         return token
 
-    def execute(self, grant, mediation):
-        """Deliver one exact intent on a retained host thread, never issue a grant."""
+    def _gateway(self, grant, mediation):
+        """Build only the admitted exact gateway on a retained host thread."""
         self.attempt.check_active()
         if (
             self.admission is None
@@ -288,7 +297,23 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         gateway_class = (
             GitHubIssueGateway if selection.kind == "issue" else GitHubPRGateway
         )
-        gateway = gateway_class({repository: transport}, mediation, grant.resolve)
+        return gateway_class({repository: transport}, mediation, grant.resolve)
+
+
+class GitHubWriteSession(GitHubGrantSession):
+    """One concrete operation using canonical worker action and patch admission."""
+
+    async def authorize(self):
+        """Reuse the defining worker-write contract without duplicating its rules."""
+        return await GitHubWorkerWriteSession(
+            self.authority, self.capability, self.request
+        ).authorize()
+
+    def execute(self, grant, mediation):
+        """Deliver one exact intent on a retained host thread, never issue a grant."""
+        gateway = self._gateway(grant, mediation)
+        selection = self.admission.selection
+        repository = selection.repository.full_name
         operation = self.request.operation.model_dump(exclude_unset=True)
         if operation["action"] == "close":
             # The credential-free model permits an empty changes field. The
@@ -309,6 +334,61 @@ class GitHubWriteSession(GitHubWorkerWriteSession):
         )
         self.attempt.observe_outcome(result["operation"]["status"])
         return result
+
+
+class GitHubFeedbackSession(GitHubGrantSession):
+    """Reserve the exact approved PR before any concrete Agent proposal exists."""
+
+    def __init__(
+        self,
+        authority,
+        reader,
+        capability,
+        request,
+        *,
+        deadline,
+        feedback_enabled,
+        attempt=None,
+    ):
+        super().__init__(
+            authority, reader, capability, request, deadline=deadline, attempt=attempt
+        )
+        self.feedback_enabled = feedback_enabled
+
+    async def authorize(self):
+        """Require a host-prepared feedback vertex and approved exact PR bounds."""
+        if (
+            self.feedback_enabled is not True
+            or type(self.request) is not GitHubWorkerFeedbackRequest
+        ):
+            raise GitHubNodeOperationNotApproved()
+        access = await GitHubWorkerReadSession.authorize(self)
+        selected = access.selection
+        if (
+            selected.kind != "pr"
+            or selected.number != self.request.number
+            or not selected.operations
+        ):
+            raise GitHubNodeOperationNotApproved()
+        return access
+
+    def reserve(self, grant, mediation):
+        """Return a host-only idempotent ticket through the existing PR gateway."""
+        gateway = self._gateway(grant, mediation)
+        selection = self.admission.selection
+        repository = selection.repository.full_name
+        gateway.feedback_grants = {
+            f"{repository}#{selection.number}": grant.reference.get_secret_value()
+        }
+        return gateway.prepare_feedback(
+            "https://github.com/" + repository,
+            self.request.labels,
+            self.request.state,
+            selection.number,
+            self.request.expected,
+            request_id=self.request.reservation_id(),
+            deadline=self.deadline,
+        )
 
 
 class GitHubNodeGrantIssuer:
