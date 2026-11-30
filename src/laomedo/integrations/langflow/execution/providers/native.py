@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 import json
 import sys
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.integrations.langflow.feedback.models import PRFeedbackTopology
 from laomedo.integrations.langflow.graph_admission.catalog import GitHubGraphCatalog
 from laomedo.integrations.langflow.graph_admission.node_runs import (
     GitHubNodeRunAdmission,
@@ -87,7 +88,12 @@ class NativeProviderGraphWorker:
             for node_id, data in nodes.items()
         ):
             raise GraphWorkerError()
-        terminals = graph.get_terminal_nodes()
+        feedback_outputs = PRFeedbackTopology.from_payload(
+            effective
+        ).terminal_feedback_vertices()
+        terminals = list(
+            dict.fromkeys([*graph.get_terminal_nodes(), *feedback_outputs])
+        )
         if job.outputs is not None and not set(job.outputs) <= set(terminals):
             raise GraphWorkerError()
         graph.set_run_id(job.job_id)

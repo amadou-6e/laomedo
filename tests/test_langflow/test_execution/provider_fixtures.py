@@ -9,8 +9,6 @@ import time
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from pydantic import SecretStr
-
 from laomedo.agents.connections.models import (
     BrowserProviderSession,
     GraphNodePolicy,
@@ -113,8 +111,8 @@ class FeedbackConnectionFixture(NodeConnectionFixture):
         return await self.authorize_read(scope, connection, repository)
 
 
-class ProviderFeedbackFixture:
-    """Fresh actual authority/dispatcher/gateway with synthetic GitHub and native records."""
+class GitHubFeedbackResources:
+    """Own fresh connection, real gateway/journal and synthetic HTTP resources."""
 
     def __init__(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -129,6 +127,22 @@ class ProviderFeedbackFixture:
         self.reader = GitHubNodeAccess(
             self.connections, self.mediation, transport=self.transport
         )
+
+    def transport(self, repository, token, *, before_dispatch=None):
+        return GitHubRestTransport(
+            repository, token, opener=self.provider, before_dispatch=before_dispatch
+        )
+
+    def close(self):
+        """Release this fixture's local journal after its owning run has drained."""
+        self.directory.cleanup()
+
+
+class ProviderFeedbackFixture(GitHubFeedbackResources):
+    """Actual host pipeline with synthetic native records; no native scheduler claim."""
+
+    def __init__(self):
+        super().__init__()
         self.job_id, self.flow_id = uuid4(), uuid4()
         self.graph = {"nodes": [{"id": "pr"}, {"id": "agent"}], "edges": []}
         digest = self.authority.digest_graph(self.graph)
@@ -222,11 +236,6 @@ class ProviderFeedbackFixture:
             private_github=self.bridge,
         )
 
-    def transport(self, repository, token, *, before_dispatch=None):
-        return GitHubRestTransport(
-            repository, token, opener=self.provider, before_dispatch=before_dispatch
-        )
-
     async def open(self):
         reference, _ = await self.authority.prepare(
             self.admission.scope,
@@ -239,7 +248,7 @@ class ProviderFeedbackFixture:
     async def close(self):
         self.bridge.close()
         await self.bridge.drain()
-        self.directory.cleanup()
+        super().close()
 
     async def request(self, action, body, *, vertex="pr"):
         return await asyncio.to_thread(

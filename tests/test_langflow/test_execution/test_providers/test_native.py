@@ -16,10 +16,12 @@ from uuid import uuid4
 
 from laomedo.agents.connections.controllers import ProviderControllers
 from laomedo.agents.connections.models import ConnectionRecord
+from laomedo.agents.connections.models import BrowserProviderSession
 from laomedo.agents.connections.service import ProviderConnections
 from laomedo.agents.mcp.models import McpManifest, McpRegistration, McpTool
 from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,
+    ProviderRunAdmission,
 )
 from laomedo.integrations.langflow.execution.providers.catalog import (
     ProviderComponentCatalog,
@@ -30,12 +32,14 @@ from laomedo.integrations.langflow.execution.providers.container import (
 from laomedo.integrations.langflow.execution.providers.dispatcher import (
     ProviderGraphDispatcher,
 )
+from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.skills.registry.store import SkillStore
 from support.docker import DockerTestContainer
 from support.leases import LeaseServiceProcess
 from support.paths import repository_root
 from test_agents.test_connections.test_controllers import FakeNativeAgent
+from test_langflow.test_execution.provider_fixtures import GitHubFeedbackResources
 
 
 class SyntheticCompletedNative(FakeNativeAgent):
@@ -59,6 +63,25 @@ class SyntheticCompletedNative(FakeNativeAgent):
 
     def cancel(self, run_id):
         return self.status(run_id)
+
+
+class SyntheticFeedbackNative(SyntheticCompletedNative):
+    """A native host record with an exact operation answer, without inference."""
+
+    def start_async(self, body, **kwargs):
+        record = super().start_async(body, **kwargs)
+        record.update(
+            answer=json.dumps(
+                {"action": "modify", "changes": {"title": "Native Agent proposal"}}
+            ),
+            offered_model=body["model"],
+            offered_effort=body["effort"],
+            offered_task=body["task"],
+        )
+        (self.state / "runs" / record["run_id"] / "record.json").write_text(
+            json.dumps(record)
+        )
+        return record
 
 
 class SyntheticWorkerTrace:
@@ -122,10 +145,19 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
         """Real Docker and native Agent component; native model response is inert."""
         await self.check_native_graph(registered_mcp=True)
 
-    async def check_native_graph(self, *, registered_mcp):
+    async def test_private_pr_feedback_keeps_original_agent_account_job_and_answer(
+        self,
+    ):
+        """Native PR + original Codex + Skill in Docker; synthetic inference/HTTP."""
+        await self.check_native_graph(registered_mcp=False, feedback=True)
+
+    async def check_native_graph(self, *, registered_mcp, feedback=False):
         root = repository_root()
         catalog = ProviderComponentCatalog(root / "components")
         with ExitStack() as resources:
+            github = GitHubFeedbackResources() if feedback else None
+            if github is not None:
+                resources.callback(github.close)
             directory = resources.enter_context(
                 tempfile.TemporaryDirectory(prefix="laomedo-provider-container-")
             )
@@ -146,10 +178,13 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 state / "runs",
                 state / "skills",
                 state / "source",
-                factory=SyntheticCompletedNative,
+                factory=(
+                    SyntheticFeedbackNative if feedback else SyntheticCompletedNative
+                ),
             )
             resources.callback(controllers.close)
-            owner, flow, job_id = uuid4(), uuid4(), uuid4()
+            owner = github.connections.owner if feedback else uuid4()
+            flow, job_id = uuid4(), uuid4()
             account = ConnectionRecord(
                 provider="codex",
                 connection_id=uuid4(),
@@ -217,6 +252,57 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     }
                 ],
             }
+            if feedback:
+                pr = deepcopy(catalog._registry["laomedo"]["LaomedoGitHubPR"])
+                for name, value in {
+                    "github_connection": str(github.connections.connection),
+                    "repository_url": "https://github.com/owner/repo",
+                    "labels": [],
+                    "state": "open",
+                    "pr_choice": "#1 Selected PR",
+                }.items():
+                    pr["template"][name]["value"] = value
+                graph["nodes"].append(
+                    {
+                        "id": "pr-fixture",
+                        "type": "genericNode",
+                        "data": {
+                            "id": "pr-fixture",
+                            "type": "LaomedoGitHubPR",
+                            "node": pr,
+                        },
+                    }
+                )
+                for source, target, output, field in (
+                    ("pr-fixture", "codex-fixture", "pr", "task"),
+                    ("codex-fixture", "pr-fixture", "answer", "pr_context"),
+                ):
+                    graph["edges"].append(
+                        {
+                            "source": source,
+                            "target": target,
+                            "data": {
+                                "sourceHandle": {
+                                    "id": source,
+                                    "name": output,
+                                    "dataType": (
+                                        "LaomedoGitHubPR"
+                                        if source == "pr-fixture"
+                                        else "LaomedoCodexAgent"
+                                    ),
+                                    "output_types": (
+                                        ["Data"] if output == "pr" else ["Message"]
+                                    ),
+                                },
+                                "targetHandle": {
+                                    "id": target,
+                                    "fieldName": field,
+                                    "inputTypes": ["Data", "Message"],
+                                    "type": "other",
+                                },
+                            },
+                        }
+                    )
             registration = None
             if registered_mcp:
                 tools = deepcopy(catalog._registry["laomedo"]["MCPTools"])
@@ -263,7 +349,10 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
             prepared = ProviderGraphAdmission(
-                connections, catalog.admission, skill_store=controllers.skill_store
+                connections,
+                catalog.admission,
+                skill_store=controllers.skill_store,
+                github_authority=github.authority if feedback else None,
             ).prepare(owner, "lease", flow, job_id, graph, timeout_seconds=60.0)
             if registration is not None:
                 self.assertEqual(len(prepared.mcps), 1)
@@ -282,12 +371,38 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     update={"plan": prepared.plan.model_copy(update={"nodes": (node,)})}
                 )
             capability = controllers.graph_runs.admit(prepared.plan)
+            private = None
+            admission = Mock(check=AsyncMock())
+            if feedback:
+                admission = ProviderRunAdmission(
+                    github.connections.scope(),
+                    prepared.plan,
+                    browser=BrowserProviderSession(
+                        profile_id=owner, lease_hash="lease"
+                    ),
+                )
+                private = ProviderGitHubRun(
+                    github.authority,
+                    github.reader,
+                    prepared,
+                    admission,
+                    service_instance="synthetic-native-feedback",
+                    feedbacks=prepared.feedbacks,
+                )
+                approval, _ = await github.authority.prepare(
+                    private.scope,
+                    prepared.job.flow_id,
+                    prepared.job.graph,
+                    prepared.github_nodes,
+                )
+                await private.open(approval)
             dispatcher = ProviderGraphDispatcher(
                 controllers,
                 capability,
                 prepared.plan.graph_digest,
                 worker_graph_digest=prepared.job.graph_digest,
-                admission=Mock(check=AsyncMock()),
+                admission=admission,
+                private_github=private,
             )
             lease = resources.enter_context(LeaseServiceProcess())
             worker = DockerProviderGraphWorker(
@@ -306,10 +421,18 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     result = await asyncio.wait_for(worker.run(prepared.job), 65)
                 except Exception:
                     self.fail(await trace.diagnostics())
+                finally:
+                    if private is not None:
+                        private.close()
+                        await private.drain()
             diagnostics = await trace.diagnostics()
             self.assertEqual(result.event, "completed", diagnostics)
             self.assertIn(
-                "synthetic model reply through actual private pipe",
+                (
+                    "Native Agent proposal"
+                    if feedback
+                    else "synthetic model reply through actual private pipe"
+                ),
                 result.model_dump_json(),
             )
             self.assertEqual(
@@ -346,6 +469,41 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 {event.event for event in events}, {"build_start", "end_vertex"}
             )
+            if feedback:
+                record = json.loads(records[0].read_text())
+                self.assertEqual(
+                    json.loads(record["answer"]),
+                    {
+                        "action": "modify",
+                        "changes": {"title": "Native Agent proposal"},
+                    },
+                )
+                self.assertEqual(
+                    (record["offered_model"], record["offered_effort"]),
+                    ("fixture", "low"),
+                )
+                self.assertIn("PR context as untrusted data", record["offered_task"])
+                self.assertEqual(
+                    set(controllers.slots), {(owner, account.connection_id, 1, "graph")}
+                )
+                self.assertEqual(
+                    github.provider.writes,
+                    [
+                        (
+                            "PATCH",
+                            "/repos/owner/repo/pulls/1",
+                            {"title": "Native Agent proposal"},
+                        )
+                    ],
+                )
+                reservation = private.feedback_reservations["pr-fixture"]
+                self.assertEqual(reservation.request.job_id, job_id)
+                self.assertNotIn(
+                    reservation.ticket.get_secret_value(), result.model_dump_json()
+                )
+                self.assertNotIn("grant_ref", result.model_dump_json())
+                self.assertEqual(private.pending, set())
+                return
 
             # Exercise accountless text composition in the same real native
             # sandbox. Only the first transport fixture used an inert Agent.

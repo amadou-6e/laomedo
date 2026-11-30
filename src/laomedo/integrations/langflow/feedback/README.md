@@ -23,6 +23,13 @@ ordinary configured-host feedback retains its supported component outputs.
 refusal. Native mode leaves literal-plus-feedback routing with the existing
 roundtrip so that its structured failed result remains unchanged.
 
+`terminal_feedback_vertices` identifies a validated PR controller whose only
+consumer is its controlled Agent. The isolated worker adds these logical outputs
+to the native graph's ordinary terminal nodes, so a closed feedback loop returns
+its final PR result. A controller with other downstream consumers retains their
+ordinary native terminal outputs. This projection neither removes graph edges
+nor changes scheduling or write authority.
+
 The host may retain a validated binding beside its exact prepared graph. The
 binding itself does not start an Agent, reserve a ticket, authorize a change or
 alter the worker's job identity. Private feedback stays inactive until its finite

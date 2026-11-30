@@ -79,6 +79,20 @@ class PRFeedbackTopologyTests(unittest.TestCase):
         self.graph["edges"] = [self.edge("operation", "pr", "text", "pr_context")]
         self.assertIsNone(self.binding())
 
+    def test_closed_feedback_returns_controller_but_preserves_downstream_outputs(self):
+        topology = PRFeedbackTopology.from_payload(self.graph)
+        self.assertEqual(topology.terminal_feedback_vertices(), ["pr"])
+        self.graph["nodes"].append(self.node("consumer", "TextOutput"))
+        self.graph["edges"].append(self.edge("pr", "consumer", "pr", "input_value"))
+        self.assertEqual(
+            PRFeedbackTopology.from_payload(self.graph).terminal_feedback_vertices(), []
+        )
+        self.graph["edges"].append(
+            self.edge("agent", "consumer", "answer", "input_value")
+        )
+        with self.assertRaisesRegex(ValueError, "pr_agent_loop_invalid"):
+            PRFeedbackTopology.from_payload(self.graph).terminal_feedback_vertices()
+
     def test_multiple_returns_static_context_and_extra_agent_consumers_refuse(self):
         graphs = []
         graph = deepcopy(self.graph)

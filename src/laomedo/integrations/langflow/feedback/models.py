@@ -254,3 +254,18 @@ class PRFeedbackTopology(BaseModel):
             agent_output=returned.source_output,
             skill_vertices=tuple(sorted(skills)),
         )
+
+    def terminal_feedback_vertices(self):
+        """Return closed PR controllers without hiding real downstream consumers."""
+        terminals = []
+        for node in self.nodes.values():
+            if node.kind != "LaomedoGitHubPR":
+                continue
+            binding = self.binding(node.id)
+            if binding is not None and all(
+                edge.target == binding.agent_vertex
+                for edge in self.edges
+                if edge.source == node.id
+            ):
+                terminals.append(node.id)
+        return terminals
