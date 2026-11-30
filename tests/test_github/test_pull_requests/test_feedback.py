@@ -92,7 +92,7 @@ class FeedbackIdentityTests(unittest.TestCase):
         self.assertEqual(len(case.provider.writes), 1)
         self.assertIsNotNone(case.store.effect("run", "a" * 64))
 
-    def test_host_reservation_keeps_snapshot_limit_and_cannot_replace_expired_identity(
+    def test_host_reservation_uses_run_deadline_and_cannot_replace_expired_identity(
         self,
     ):
         case = self.case
@@ -114,8 +114,8 @@ class FeedbackIdentityTests(unittest.TestCase):
             )
         with closing(case.store._connect()) as db:
             row = db.execute("SELECT * FROM pr_feedback_tickets").fetchone()
-        self.assertEqual(row["expires"], 400)
-        self.assertEqual(json.loads(row["context"])["expires_monotonic"], 1300)
+        self.assertEqual(row["expires"], 1100)
+        self.assertEqual(json.loads(row["context"])["expires_monotonic"], 2000)
         with closing(case.store._connect()) as db, db:
             db.execute("UPDATE pr_feedback_tickets SET expires=99")
         with (

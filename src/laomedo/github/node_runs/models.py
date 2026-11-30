@@ -139,6 +139,27 @@ class GitHubWorkerFeedbackRequest(GitHubWorkerReadRequest):
         )
         return sha256(identity.encode("utf-8")).hexdigest()
 
+    def operation_request(self, proposal):
+        """Bind an identity-free proposal to this reservation's exact effect."""
+        if isinstance(proposal, str):
+            if len(proposal.encode("utf-8")) > 1024 * 1024:
+                raise ValueError("pr_operation_invalid")
+            try:
+                proposal = json.loads(proposal)
+            except ValueError:
+                raise ValueError("pr_operation_invalid") from None
+        if (
+            not isinstance(proposal, dict)
+            or proposal.get("action") not in {"modify", "close"}
+            or set(proposal)
+            != ({"action", "changes"} if proposal["action"] == "modify" else {"action"})
+        ):
+            raise ValueError("pr_operation_invalid")
+        return GitHubWorkerOperationRequest(
+            **self.model_dump(),
+            operation=GitHubNodeOperation(**proposal, request_id="pr-feedback"),
+        )
+
 
 class GitHubNodeReadResult(BaseModel):
     """Buffered browser read and its exact host-only response release fence."""

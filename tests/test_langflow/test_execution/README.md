@@ -10,6 +10,12 @@ shared framing, deployment confinement and native constructor admission using
 that same provider protocol. It does not retain a second GitHub-only executor.
 The cold-process tests use synthetic broker replies, never model submissions.
 
+`test_providers/test_feedback.py` exercises host-owned reservation/proposal
+binding, current native acknowledgement, stable effect identity, retries and
+revocation through the actual gateway with synthetic HTTP. Native/Docker cases
+must separately prove that the original Agent's subgraph retains the admitted
+job, account and exact Answer output. Neither is live private-GitHub acceptance.
+
 Docker cases require an explicitly built `LAOMEDO_TEST_GRAPH_WORKER_IMAGE` and
 otherwise skip explicitly; subprocess checks do not establish container isolation.
 Shared setup stays beside its concern. Tests retain their behavioral assertions;

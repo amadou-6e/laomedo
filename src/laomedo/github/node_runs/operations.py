@@ -335,6 +335,21 @@ class GitHubWriteSession(GitHubGrantSession):
         self.attempt.observe_outcome(result["operation"]["status"])
         return result
 
+    def apply_feedback(self, grant, mediation, ticket):
+        """Apply the host-retained ticket through this exact operation's custody."""
+        gateway = self._gateway(grant, mediation)
+        selection = self.admission.selection
+        gateway.feedback_grants = {
+            f"{selection.repository.full_name}#{selection.number}": grant.reference.get_secret_value()
+        }
+        proposal = self.request.operation.model_dump(exclude_unset=True)
+        proposal.pop("request_id")
+        if proposal["action"] == "close":
+            proposal.pop("changes", None)
+        result = gateway.apply_feedback(ticket.get_secret_value(), proposal)
+        self.attempt.observe_outcome(result["operation"]["status"])
+        return result
+
 
 class GitHubFeedbackSession(GitHubGrantSession):
     """Reserve the exact approved PR before any concrete Agent proposal exists."""

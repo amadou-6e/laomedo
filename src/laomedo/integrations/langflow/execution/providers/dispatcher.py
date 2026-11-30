@@ -10,6 +10,7 @@ from laomedo.agents.errors import RunnerError
 from laomedo.agents.interface.models import PrecheckEvidence, RunnerDiagnostics
 from laomedo.github.transport.rest.public import PublicGitHubIssueTransport
 from laomedo.github.connections.errors import GitHubConnectionError
+from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.integrations.langflow.execution.providers.models import (
     ProviderOperationFailure,
     ProviderWorkerReply,
@@ -90,6 +91,19 @@ class ProviderGraphDispatcher:
                     raise ProviderConnectionError("verified_review_unavailable")
                 operation_receipt = self.private_github.operate_dispatch(call)
                 status, payload = 200, None
+            elif call.action == "reserve_feedback":
+                if self.private_github is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                status, payload = 200, self.private_github.reserve_feedback_dispatch(
+                    call
+                )
+            elif call.action == "apply_feedback":
+                if self.private_github is None:
+                    raise ProviderConnectionError("verified_review_unavailable")
+                operation_receipt = self.private_github.apply_feedback_dispatch(
+                    call, self._feedback_proposal
+                )
+                status, payload = 200, None
             else:
                 status, payload = self._http(call)
             self.controllers.graph_runs.plan(self.capability, self.graph_digest)
@@ -139,6 +153,26 @@ class ProviderGraphDispatcher:
                     call, operation_receipt, private_allowed=False
                 ),
             )
+
+    def _feedback_proposal(self, vertex_id):
+        """Read the original Agent's actual completed answer under its host plan."""
+        binding = self.private_github.feedback_bindings.get(vertex_id)
+        if binding is None:
+            raise GitHubNodeOperationNotApproved()
+        node = self.controllers.graph_runs.resolve(
+            self.capability, self.graph_digest, binding.agent_vertex
+        )
+        run_id = self.controllers.graph_runs.run_for_vertex(
+            self.capability, self.graph_digest, binding.agent_vertex
+        )
+        slot = self.controllers.graph_native(self.plan.profile_id, node)
+        record = slot.runner.status(run_id)
+        self.observe_node(binding.agent_vertex, record)
+        if record.get("status") != "completed" or not isinstance(
+            record.get("answer"), str
+        ):
+            raise GitHubNodeOperationNotApproved()
+        return record["answer"]
 
     def _record_failure(self, call, code, *, admitted=False):
         """Retain safe diagnostic identity; an unknown effect cannot be overwritten."""

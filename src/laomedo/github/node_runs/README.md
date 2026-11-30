@@ -108,7 +108,13 @@ its stable reservation ID belongs to the existing one-roundtrip lifecycle.
 `GitHubFeedbackSession` requires this exact request type, nonempty approved PR
 actions and an explicit host-prepared topology flag. `reserve` reuses the same
 gateway/ticket journal and shared grant/custody lifecycle without a dummy action.
-This foundation exposes no feedback worker action or topology admission by itself.
+This session owns neither topology admission nor worker routing. The provider
+execution owner derives those from the approved graph. `GitHubWriteSession` also
+applies a retained feedback ticket through the same gateway, custody and outcome
+tracking as a direct operation. `GitHubWorkerFeedbackRequest.operation_request`
+stamps the host's fixed feedback intent identity onto a bounded proposal; it
+accepts no worker-supplied identity or grant. The reservation and resulting
+effect therefore share the canonical journal identity.
 
 `GitHubNodeAuthorizationError` (`github_node_authorization_unavailable`) means
 missing, stale, expired or mismatched authority, with existing connection-route

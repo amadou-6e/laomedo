@@ -116,6 +116,32 @@ class ProviderWorkerChannel(GraphWorkerChannel):
             raise GraphWorkerError()
         return reply.payload
 
+    def reserve_feedback(self, vertex_id, labels, state, number, expected):
+        """Reserve on the host without receiving a ticket, grant or account."""
+        if vertex_id not in self.job.private_github:
+            raise GraphWorkerError()
+        reply = self.call(
+            "reserve_feedback",
+            vertex_id,
+            body={
+                "labels": labels,
+                "state": state,
+                "number": number,
+                "expected": expected,
+            },
+        )
+        if reply.status != 200 or reply.payload != {"status": "prepared"}:
+            raise GraphWorkerError()
+
+    def apply_feedback(self, vertex_id, operation):
+        """Propose only a change; the host resolves the original Agent and ticket."""
+        if vertex_id not in self.job.private_github:
+            raise GraphWorkerError()
+        reply = self.call("apply_feedback", vertex_id, body={"operation": operation})
+        if reply.status != 200:
+            raise GraphWorkerError()
+        return reply.payload
+
 
 class ProviderWorkerHttp:
     """Translate virtual addresses to pipe calls; never forward a URL or header."""

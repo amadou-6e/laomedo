@@ -32,11 +32,12 @@ retains the configured-host `PRContextOperation` contract and required grant
 reference. Earlier outcomes still never become new operations.
 
 `prepare_feedback` optionally accepts a host reservation ID and monotonic job
-deadline together. This path caps ticket life by the existing 300-second limit
-and actual job, and returns the same
+deadline together. This saved-account path uses the approved job's remaining
+lifetime and returns the same
 live ticket for an identical reservation. Conflicting or expired reservations
 fail rather than minting another effect identity. Legacy configured-host calls
-retain their existing ticket payload and expiry. No new worker route is exposed.
+retain their existing ticket payload and five-minute expiry. The gateway exposes
+no worker route; the provider execution owner retains its tickets.
 Applying a live ticket still requires the same currently valid exact-target
 grant, including its renewable lease, at binding and dispatch. The ticket cannot
 revive an expired or revoked grant; renewal of that same grant can support an

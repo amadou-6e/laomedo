@@ -8,7 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from laomedo.agents.connections.models import GraphRunPlan
 from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
-from laomedo.github.node_runs.models import GitHubNodeSelection
+from laomedo.github.node_runs.models import (
+    GitHubNodeSelection,
+    GitHubWorkerFeedbackRequest,
+)
 from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
 from laomedo.integrations.langflow.feedback.models import PRFeedbackBinding
 from laomedo.integrations.langflow.graph_admission.models import ResourceBinding
@@ -62,7 +65,14 @@ class ProviderWorkerCall(BaseModel):
         gt=0, description="Serial correlation ID within this one job pipe."
     )
     action: Literal[
-        "http", "review", "issue", "private_github", "private_github_operation", "event"
+        "http",
+        "review",
+        "issue",
+        "private_github",
+        "private_github_operation",
+        "reserve_feedback",
+        "apply_feedback",
+        "event",
     ] = Field(
         description="Bounded host operation; never an arbitrary transport command."
     )
@@ -192,6 +202,22 @@ class ProviderFinalEvidence(BaseModel):
             "isolated_provider_failures": self.failures,
             "native_cleanup_confirmed": cleanup_confirmed,
         }
+
+
+class ProviderFeedbackReservation(BaseModel):
+    """Host-only retained ticket; neither graph nor Agent receives its authority."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    request: GitHubWorkerFeedbackRequest = Field(
+        exclude=True,
+        repr=False,
+        description="Original exact PR read and stable effect identity for this job.",
+    )
+    ticket: SecretStr = Field(
+        exclude=True,
+        repr=False,
+        description="Opaque gateway ticket retained only by the admitted host run.",
+    )
 
 
 class ProviderJobResources(BaseModel):

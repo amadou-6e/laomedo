@@ -211,6 +211,7 @@ class ProviderGraphExecutor:
                     prepared,
                     admission,
                     service_instance=self.github_instance,
+                    feedbacks=prepared.feedbacks,
                 )
                 state.github = private_github
                 try:

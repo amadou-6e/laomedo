@@ -196,15 +196,29 @@ class LaomedoGitHubPR(Component):
             )
             if raw_operation:
                 raise ValueError("pr_agent_loop_invalid")
-            reservation = await asyncio.to_thread(
-                pr_request,
-                "prepare-feedback",
-                repository_url="https://github.com/" + original["repository"],
-                labels=labels,
-                state=state,
-                pr_number=original["number"],
-                expected=initial["content_digest"],
+            channel = ProviderWorkerChannel.for_graph(getattr(self, "graph", None))
+            private = (
+                channel is not None and self._vertex.id in channel.job.private_github
             )
+            if private:
+                await asyncio.to_thread(
+                    channel.reserve_feedback,
+                    self._vertex.id,
+                    self.labels,
+                    self.state,
+                    original["number"],
+                    initial["content_digest"],
+                )
+            else:
+                reservation = await asyncio.to_thread(
+                    pr_request,
+                    "prepare-feedback",
+                    repository_url="https://github.com/" + original["repository"],
+                    labels=labels,
+                    state=state,
+                    pr_number=original["number"],
+                    expected=initial["content_digest"],
+                )
             seed = Message(
                 text=(
                     "Follow your pinned skill to propose one PR operation. Return only JSON: "
@@ -217,12 +231,17 @@ class LaomedoGitHubPR(Component):
             )
             operation = await agent_operation(self, seed)
             dispatched = True
-            result = await asyncio.to_thread(
-                pr_request,
-                "apply-feedback",
-                ticket=reservation["ticket"],
-                operation=operation,
-            )
+            if private:
+                result = await asyncio.to_thread(
+                    channel.apply_feedback, self._vertex.id, operation
+                )
+            else:
+                result = await asyncio.to_thread(
+                    pr_request,
+                    "apply-feedback",
+                    ticket=reservation["ticket"],
+                    operation=operation,
+                )
         except asyncio.CancelledError:
             self._pr_execution_cache = {
                 **initial,
@@ -309,7 +328,7 @@ class LaomedoGitHubPR(Component):
             if number is None:
                 raise ValueError("selected_pr_required")
             if provider_channel is not None:
-                if feedback_edge(self) is not None:
+                if feedback_edge(self) is not None and not private:
                     raise GitHubNodeAuthorizationError()
                 if operation:
                     result = provider_channel.operate(

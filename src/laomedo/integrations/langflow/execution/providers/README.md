@@ -98,8 +98,20 @@ cancellation prevents delivery to the worker.
 `PRFeedbackTopology` validator. Only the original PR/Agent return is exempted
 from dependency-cycle rejection; every original Agent remains in the host plan
 and must complete. The native scheduler's single-feedback-controller limit is
-preserved. Feedback metadata and reservation support alone expose no worker
-reserve/apply pipe; that integration remains unfinished.
+preserved. Feedback Agents accept independent read-only Skills; MCP inputs and
+other consumers are not supported by this feedback topology.
+
+The feedback pipe being integrated has two finite calls: `reserve_feedback`
+checks the fresh PR digest before the Agent starts, and `apply_feedback` accepts
+only its proposal. `ProviderGitHubRun` keeps the reservation request and ticket
+in a host-only `ProviderFeedbackReservation`. The worker receives only a prepared
+status. The dispatcher resolves the original Agent's actual completed native run
+under the admitted account; its answer must equal the proposed operation before
+the existing grant session and PR gateway may apply it. Ordinary operation calls
+refuse feedback vertices. Reservation and effect use the same stable identity;
+lost replies cannot authorize another write. Saved-account reservations follow
+the approved job deadline and still require current admission, custody and grant.
+This path remains inactive until its native-Graph and confinement checks pass.
 
 ## Cleanup and deployment limits
 

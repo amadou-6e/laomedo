@@ -110,7 +110,7 @@ class GitHubPRGateway:
         request_id = request_id if stable else "pr-feedback-" + secrets.token_hex(24)
         issued_monotonic = self.mediation.monotonic()
         issued_wall = self.mediation.now()
-        lifetime = min(300, deadline - issued_monotonic) if stable else 300
+        lifetime = deadline - issued_monotonic if stable else 300
         if lifetime <= 0:
             raise ValueError("pr_feedback_ticket_invalid")
         context = PullRequestFeedbackContext(
