@@ -15,6 +15,7 @@ class ProviderWorkerFixture:
     """Own one inert host plan; tests explicitly replace their scenario's effects."""
 
     def __init__(self, settings=None, *, job=None):
+        """Create independent host mocks around one explicit or inert native job."""
         graph = {"nodes": [], "edges": []} if job is None else job.graph
         digest = GitHubRunAuthority.digest_graph(graph)
         self.plan = SimpleNamespace(

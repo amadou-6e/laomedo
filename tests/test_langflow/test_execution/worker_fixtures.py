@@ -30,13 +30,16 @@ class NativeWorkerFixture:
     """Own component imports and a fresh job, without provider accounts or inference."""
 
     def __init__(self):
+        """Own only this fixture's module imports, graph and captured pipe calls."""
         self.resources = ExitStack()
         self.calls = []
 
     def close(self):
+        """Restore imported module state without touching another fixture."""
         self.resources.close()
 
     def configure_graph(self, component):
+        """Pin the supplied installed component's current code and metadata."""
         self.node = component.to_frontend_node()
         self.catalog = GitHubGraphCatalog.capture(
             {"io": {self.node["data"]["type"]: self.node["data"]["node"]}}
@@ -46,6 +49,7 @@ class NativeWorkerFixture:
         )
 
     def github_graph(self, kind):
+        """Load one maintained Issue/PR component without opening a connection."""
         name = "isolated_worker_" + kind + "_" + uuid4().hex
         spec = importlib.util.spec_from_file_location(
             name, repository_root() / "components/laomedo" / ("github_" + kind + ".py")
@@ -66,6 +70,7 @@ class NativeWorkerFixture:
         self.configure_graph(component)
 
     def job(self, graph, *, private=False):
+        """Create a fresh credential-free job, optionally admitting this GitHub vertex."""
         return ProviderWorkerJob(
             job_id=uuid4(),
             flow_id=uuid4(),

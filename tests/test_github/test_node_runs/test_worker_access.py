@@ -9,7 +9,6 @@ from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.errors import GitHubNodeOperationNotApproved
 from laomedo.github.models import GitHubNodeOperation
 from laomedo.github.node_runs.models import (
-    GitHubNodeReadResult,
     GitHubNodeSelection,
     GitHubWorkerReadRequest,
     GitHubWorkerAuthorization,

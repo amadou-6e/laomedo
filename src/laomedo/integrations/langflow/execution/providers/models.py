@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from laomedo.agents.connections.models import GraphRunPlan
+from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
 from laomedo.github.node_runs.models import GitHubNodeSelection
 from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
 from laomedo.integrations.langflow.feedback.models import PRFeedbackBinding
@@ -191,6 +192,71 @@ class ProviderFinalEvidence(BaseModel):
             "isolated_provider_failures": self.failures,
             "native_cleanup_confirmed": cleanup_confirmed,
         }
+
+
+class ProviderJobResources(BaseModel):
+    """One in-memory job lifecycle; no handle or receipt is a transport contract."""
+
+    model_config = ConfigDict(
+        strict=True,
+        arbitrary_types_allowed=True,
+        extra="forbid",
+        validate_assignment=True,
+    )
+    active: bool = Field(
+        default=True,
+        exclude=True,
+        repr=False,
+        description="Execution/final storage still owns this job; reconciliation must wait.",
+    )
+    worker: BaseDockerRuntime | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Actual worker supervisor retained until its cleanup settles.",
+    )
+    worker_cleanup_pending: bool = Field(
+        default=False,
+        exclude=True,
+        repr=False,
+        description="Native worker stop receipts remain unconfirmed after execution.",
+    )
+    github: object | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Opaque host-owned GitHub run handle; never accepted from a request.",
+    )
+    mcp: object | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Opaque host-owned registered-tool handle; never a serialized registration.",
+    )
+    native: ProviderNativeCleanup | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Retained native preparation cleanup task and original capability.",
+    )
+    evidence: ProviderFinalEvidence | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Original final evidence awaiting confirmed cleanup and persistence.",
+    )
+
+    @property
+    def cleanup_confirmed(self):
+        """Require all actual resource receipts, independently of execution success."""
+        return not self.worker_cleanup_pending and all(
+            resource is None for resource in (self.github, self.mcp, self.native)
+        )
+
+    @property
+    def finished(self):
+        """Retire only inactive jobs with settled cleanup and persisted evidence."""
+        return not self.active and self.cleanup_confirmed and self.evidence is None
 
 
 class ProviderCanvasJob(BaseModel):

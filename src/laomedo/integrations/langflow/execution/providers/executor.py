@@ -31,6 +31,7 @@ from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpT
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 from laomedo.integrations.langflow.execution.providers.models import (
     ProviderFinalEvidence,
+    ProviderJobResources,
     ProviderNativeCleanup,
 )
 from laomedo.integrations.langflow.execution.providers.settings import (
@@ -57,12 +58,7 @@ class ProviderGraphExecutor:
             skill_store=controllers.skill_store,
             github_authority=self.github_authority,
         )
-        self.workers = {}
-        self.uncertain = {}
-        self.mcp_resources = {}
-        self.github_resources = {}
-        self.native_cleanups = {}
-        self.final_evidence = {}
+        self.jobs = {}
         self.github_instance = None
         self.start_lock = asyncio.Lock()
         self.startup_task = None
@@ -165,14 +161,7 @@ class ProviderGraphExecutor:
 
         owner, job_id = UUID(str(actor.id)), UUID(str(run_id))
         browser = self.browser(owner)
-        if (
-            UUID(str(snapshot.user_id)) != owner
-            or job_id in self.workers
-            or job_id in self.uncertain
-            or job_id in self.github_resources
-            or job_id in self.native_cleanups
-            or job_id in self.final_evidence
-        ):
+        if UUID(str(snapshot.user_id)) != owner or job_id in self.jobs:
             raise ProviderConnectionError("verified_review_unavailable")
         graph = snapshot.data
         if request.input_value:
@@ -198,7 +187,8 @@ class ProviderGraphExecutor:
             }
         )
         jobs = get_job_service()
-        self.workers[job_id] = None
+        state = ProviderJobResources()
+        self.jobs[job_id] = state
         worker = dispatcher = capability = activity = private_github = None
         created = succeeded = False
         failure_code = None
@@ -222,7 +212,7 @@ class ProviderGraphExecutor:
                     admission,
                     service_instance=self.github_instance,
                 )
-                self.github_resources[job_id] = private_github
+                state.github = private_github
                 try:
                     await asyncio.wait_for(
                         private_github.open(github_approval),
@@ -234,7 +224,7 @@ class ProviderGraphExecutor:
                 resources = RegisteredMcpTools(
                     self.controllers.service, prepared, admission=admission
                 )
-                self.mcp_resources[job_id] = resources
+                state.mcp = resources
                 plan = await resources.prepare()
                 prepared = prepared.model_copy(update={"plan": plan})
             capability = self.controllers.graph_runs.admit(prepared.plan)
@@ -260,13 +250,13 @@ class ProviderGraphExecutor:
                 gateway=gateway,
                 activity=activity,
                 worker_graph_digest=job.graph_digest,
-                mcp_resources=self.mcp_resources.get(job_id),
+                mcp_resources=state.mcp,
                 private_github=private_github,
                 admission=admission,
             )
             worker = DockerProviderGraphWorker(self.settings, job, dispatcher)
             worker.on_event = on_event
-            self.workers[job_id] = worker
+            state.worker = worker
             result = await worker.run(job)
             if result.event != "completed":
                 if dispatcher.failures:
@@ -276,8 +266,8 @@ class ProviderGraphExecutor:
             # Native completion is independent of permission to release its outputs.
             await admission.check()
             await asyncio.to_thread(self.admission.check_resources, graph)
-            if job_id in self.mcp_resources:
-                await self.mcp_resources[job_id].check()
+            if state.mcp is not None:
+                await state.mcp.check()
             return RunResponse(
                 outputs=[RunOutputs.model_validate(value) for value in result.outputs],
                 session_id=str(job_id),
@@ -309,7 +299,7 @@ class ProviderGraphExecutor:
                     )
                 )
                 if private_github is not None:
-                    self.github_resources[job_id] = private_github
+                    state.github = private_github
                     await self._close_github(job_id)
                 await self._close_mcp(job_id)
                 if worker is None and capability is not None:
@@ -318,7 +308,7 @@ class ProviderGraphExecutor:
                     worker.stops is None
                     or any(not item.settled for item in worker.stops)
                 ):
-                    self.uncertain[job_id] = worker
+                    state.worker_cleanup_pending = True
                 if created:
                     evidence_error = None
                     try:
@@ -340,7 +330,7 @@ class ProviderGraphExecutor:
                                 }
                             ],
                         )
-                    self.final_evidence[job_id] = evidence
+                    state.evidence = evidence
                 if created:
                     try:
                         if activity is not None:
@@ -354,26 +344,27 @@ class ProviderGraphExecutor:
                     raise
             finally:
                 # Reconciliation must not race this job's final evidence writes.
-                self.workers.pop(job_id, None)
+                state.active = False
+                self._retire_job(job_id)
 
     def _cleanup_confirmed(self, job_id):
-        """Require every actual resource owner to have settled its retained receipt."""
-        return all(
-            job_id not in receipts
-            for receipts in (
-                self.uncertain,
-                self.mcp_resources,
-                self.github_resources,
-                self.native_cleanups,
-            )
-        )
+        """Observe all resource receipts from this job's single lifecycle owner."""
+        state = self.jobs.get(job_id)
+        return state is None or state.cleanup_confirmed
+
+    def _retire_job(self, job_id):
+        """Forget only an inactive, settled job with no unpersisted evidence."""
+        state = self.jobs.get(job_id)
+        if state is not None and state.finished:
+            self.jobs.pop(job_id)
 
     async def _record_final(self, job_id):
         """Persist all original final evidence; cleanup alone cannot complete a run."""
         from langflow.services.deps import get_job_service
         from langflow.services.database.models.jobs.model import JobStatus
 
-        evidence = self.final_evidence[job_id]
+        state = self.jobs[job_id]
+        evidence = state.evidence
         settled = self._cleanup_confirmed(job_id)
         jobs = get_job_service()
         await self._drain_task(
@@ -391,42 +382,37 @@ class ProviderGraphExecutor:
             )
         )
         if settled:
-            self.final_evidence.pop(job_id, None)
+            state.evidence = None
 
     async def reconcile(self):
-        """Retry revoked cleanup and final evidence only; never replay graph work."""
-        for job_id in tuple(self.mcp_resources):
-            if job_id not in self.workers:
-                await self._close_mcp(job_id)
-        for job_id in tuple(self.github_resources):
-            if job_id not in self.workers:
-                await self._close_github(job_id)
-        for job_id in tuple(self.native_cleanups):
-            if job_id not in self.workers:
-                await self._close_native(job_id)
-        for job_id, worker in tuple(self.uncertain.items()):
-            if job_id in self.workers:
+        """Retry each inactive job's cleanup/evidence; never replay graph work."""
+        for job_id, state in tuple(self.jobs.items()):
+            if state.active:
                 continue
-            try:
-                await worker._finish_job(job_id)
-            except Exception:
-                continue
-            if worker.stops is not None and all(item.settled for item in worker.stops):
-                self.uncertain.pop(job_id, None)
-        for job_id in tuple(self.final_evidence):
-            if job_id not in self.workers and self._cleanup_confirmed(job_id):
+            await self._close_mcp(job_id)
+            await self._close_github(job_id)
+            await self._close_native(job_id)
+            if state.worker_cleanup_pending:
+                try:
+                    await state.worker._finish_job(job_id)
+                except Exception:
+                    continue
+                if state.worker.stops is not None and all(
+                    item.settled for item in state.worker.stops
+                ):
+                    state.worker_cleanup_pending = False
+            if state.evidence is not None and state.cleanup_confirmed:
                 try:
                     await self._record_final(job_id)
                 except Exception:
                     continue
+            self._retire_job(job_id)
 
     async def close(self):
-        """Revoke and drain this executor's private resources during app teardown."""
-        for job_id in tuple(self.github_resources):
+        """Revoke/drain each retained job's private resources during app teardown."""
+        for job_id in tuple(self.jobs):
             await self._close_github(job_id)
-        for job_id in tuple(self.native_cleanups):
             await self._close_native(job_id)
-        for job_id in tuple(self.mcp_resources):
             await self._close_mcp(job_id)
 
     def _public_gateway(self, prepared):
@@ -468,7 +454,10 @@ class ProviderGraphExecutor:
 
     async def _close_native(self, job_id, capability=None):
         """Drain native finish through cancellation; retain failed cleanup for retry."""
-        receipt = self.native_cleanups.get(job_id)
+        state = self.jobs.get(job_id)
+        if state is None:
+            return
+        receipt = state.native
         if receipt is None:
             if capability is None:
                 return
@@ -478,7 +467,7 @@ class ProviderGraphExecutor:
                     asyncio.to_thread(self.controllers.finish_graph, capability)
                 ),
             )
-            self.native_cleanups[job_id] = receipt
+            state.native = receipt
         elif receipt.task.done():
             receipt = receipt.model_copy(
                 update={
@@ -490,17 +479,18 @@ class ProviderGraphExecutor:
                     )
                 }
             )
-            self.native_cleanups[job_id] = receipt
+            state.native = receipt
         try:
             observations = await self._drain_task(receipt.task)
         except (Exception, asyncio.CancelledError):
             return
         if all(item.settled for item in observations):
-            self.native_cleanups.pop(job_id, None)
+            state.native = None
 
     async def _close_github(self, job_id):
         """Retain a revoked receipt until inner gateway threads have really stopped."""
-        resources = self.github_resources.get(job_id)
+        state = self.jobs.get(job_id)
+        resources = state.github if state is not None else None
         if resources is None:
             return
         try:
@@ -512,11 +502,12 @@ class ProviderGraphExecutor:
             await self._drain_task(cleanup)
         except (Exception, asyncio.CancelledError):
             return
-        self.github_resources.pop(job_id, None)
+        state.github = None
 
     async def _close_mcp(self, job_id):
         """Drain exact resource teardown despite repeated cancellation; retain failures."""
-        resources = self.mcp_resources.get(job_id)
+        state = self.jobs.get(job_id)
+        resources = state.mcp if state is not None else None
         if resources is None:
             return
         cleanup = asyncio.create_task(resources.close())
@@ -524,7 +515,7 @@ class ProviderGraphExecutor:
             await self._drain_task(cleanup)
         except (Exception, asyncio.CancelledError):
             return
-        self.mcp_resources.pop(job_id, None)
+        state.mcp = None
 
     async def _drain_task(self, cleanup):
         """Finish local cleanup or evidence storage despite repeated cancellation."""

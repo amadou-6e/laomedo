@@ -36,6 +36,12 @@ from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,
 )
 from laomedo.integrations.langflow.execution.worker.models import GraphWorkerResult
+from laomedo.integrations.langflow.execution.providers.container import (
+    DockerProviderGraphWorker,
+)
+from laomedo.integrations.langflow.execution.providers.models import (
+    ProviderJobResources,
+)
 from laomedo.integrations.langflow.provider_connections.bindings import (
     ProviderGraphBindings,
 )
@@ -91,7 +97,8 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
                 return_value=self.dispatcher,
             )
         )
-        self.worker = SimpleNamespace(
+        self.worker = Mock(
+            spec=DockerProviderGraphWorker,
             stops=(SimpleNamespace(settled=True, cancel_confirmed=False),),
             run=AsyncMock(
                 return_value=GraphWorkerResult(
@@ -125,6 +132,11 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.snapshot = SimpleNamespace(id=self.flow, user_id=self.owner, data={})
         self.actor = SimpleNamespace(id=self.owner)
         self.request = SimpleNamespace(input_value="", output_component=None)
+
+    def resource(self, name):
+        """Read this job's actual retained handle; assertions stay in each scenario."""
+        state = self.executor.jobs.get(self.job_id)
+        return getattr(state, name) if state is not None else None
 
     async def execute(self, **options):
         """Invoke this test's exact owner, snapshot, job and scope; keep policy explicit."""
@@ -250,7 +262,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             [{"node_id": "codex", "state": "succeeded"}],
         )
         self.assertTrue(metadata["native_cleanup_confirmed"])
-        self.assertEqual(self.executor.workers, {})
+        self.assertFalse(any(state.active for state in self.executor.jobs.values()))
 
     async def test_readonly_preparation_creates_no_approval_or_native_job(self):
         self.executor.github_authority = SimpleNamespace(prepare=AsyncMock())
@@ -342,7 +354,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderConnectionError):
             await self.execute()
         self.worker.run.assert_awaited_once()
-        self.assertEqual(self.executor.workers, {})
+        self.assertFalse(any(state.active for state in self.executor.jobs.values()))
 
     async def test_host_refusal_survives_worker_generic_failure(self):
         from laomedo.agents.errors import RunnerError
@@ -364,7 +376,9 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             ],
             [failure],
         )
-        self.assertEqual(self.executor.uncertain, {})
+        self.assertFalse(
+            any(state.worker_cleanup_pending for state in self.executor.jobs.values())
+        )
 
     async def test_late_resource_loss_blocks_output_without_rewriting_completion(self):
         from laomedo.agents.interface.models import RunnerDiagnostics
@@ -405,7 +419,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             await self.execute()
         self.worker_factory.assert_not_called()
         self.controllers.finish_graph.assert_called_once()
-        self.assertEqual(self.executor.workers, {})
+        self.assertFalse(any(state.active for state in self.executor.jobs.values()))
 
     async def test_mcp_discovery_failure_never_starts_a_worker_or_model(self):
         from laomedo.agents.mcp.errors import McpError
@@ -425,7 +439,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.controllers.graph_runs.admit.assert_not_called()
         self.controllers.prepare_graph.assert_not_called()
         resources.close.assert_awaited_once()
-        self.assertEqual(self.executor.mcp_resources, {})
+        self.assertIsNone(self.resource("mcp"))
 
     async def test_mcp_cleanup_failure_is_retained_and_reconciled_without_reexecution(
         self,
@@ -442,13 +456,13 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             return_value=resources,
         ):
             await self.execute()
-        self.assertIs(self.executor.mcp_resources[self.job_id], resources)
+        self.assertIs(self.resource("mcp"), resources)
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
         )
         resources.close.side_effect = None
         await self.executor.reconcile()
-        self.assertEqual(self.executor.mcp_resources, {})
+        self.assertIsNone(self.resource("mcp"))
         self.assertEqual(
             self.jobs.update_job_metadata.call_args.args[1],
             {
@@ -468,14 +482,14 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             side_effect=OSError("fixture gateway drain failed"),
         ):
             await self.execute(github_approval=approval.reference)
-        receipt = self.executor.github_resources[self.job_id]
+        receipt = self.resource("github")
         self.assertTrue(receipt.closed)
         self.assertIsNone(authority.run_for_job(self.job_id))
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
         )
         await self.executor.reconcile()
-        self.assertEqual(self.executor.github_resources, {})
+        self.assertIsNone(self.resource("github"))
         self.assertEqual(
             self.jobs.update_job_metadata.call_args.args[1],
             {
@@ -494,7 +508,9 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
 
         receipt = SimpleNamespace(close=Mock(), drain=drain)
-        self.executor.github_resources[self.job_id] = receipt
+        self.executor.jobs[self.job_id] = ProviderJobResources(
+            active=False, github=receipt
+        )
         cleanup = asyncio.create_task(self.executor._close_github(self.job_id))
         await entered.wait()
         cleanup.cancel()
@@ -502,10 +518,10 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         cleanup.cancel()
         await asyncio.sleep(0)
         self.assertFalse(cleanup.done())
-        self.assertIs(self.executor.github_resources[self.job_id], receipt)
+        self.assertIs(self.resource("github"), receipt)
         release.set()
         await cleanup
-        self.assertEqual(self.executor.github_resources, {})
+        self.assertIsNone(self.resource("github"))
         receipt.close.assert_called_once()
 
     async def test_failed_final_evidence_retains_original_outcome_and_terminal_status(
@@ -518,17 +534,17 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(OSError):
             await self.execute(github_approval=approval.reference)
-        self.assertEqual(self.executor.github_resources, {})
-        self.assertTrue(self.executor.final_evidence[self.job_id].completed)
+        self.assertIsNone(self.resource("github"))
+        self.assertTrue(self.resource("evidence").completed)
         self.assertEqual(
-            self.executor.final_evidence[self.job_id].nodes,
+            self.resource("evidence").nodes,
             [{"node_id": "codex", "state": "succeeded"}],
         )
         self.assertIsNone(authority.run_for_job(self.job_id))
-        self.assertNotIn(self.job_id, self.executor.workers)
+        self.assertFalse(self.executor.jobs[self.job_id].active)
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
-        self.assertEqual(self.executor.github_resources, {})
+        self.assertIsNone(self.resource("github"))
         self.assertEqual(
             self.jobs.update_job_metadata.call_args.args[1],
             {
@@ -562,14 +578,14 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
                 execution.cancel()
                 await asyncio.sleep(0)
                 await self.executor.reconcile()
-                self.assertIn(self.job_id, self.executor.workers)
+                self.assertTrue(self.executor.jobs[self.job_id].active)
                 drain.assert_awaited_once()
             finally:
                 release.set()
             await execution
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
-        self.assertEqual(self.executor.github_resources, {})
+        self.assertIsNone(self.resource("github"))
 
     async def test_invalid_final_evidence_cannot_skip_private_run_revocation(self):
         _, authority = self.private_selection()
@@ -578,8 +594,8 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValidationError):
             await self.execute(github_approval=approval.reference)
         self.assertIsNone(authority.run_for_job(self.job_id))
-        self.assertEqual(self.executor.github_resources, {})
-        self.assertEqual(self.executor.workers, {})
+        self.assertIsNone(self.resource("github"))
+        self.assertFalse(any(state.active for state in self.executor.jobs.values()))
         self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
         metadata = self.jobs.update_job_metadata.call_args.args[1]
         self.assertEqual(metadata["isolated_provider_nodes"], [])
@@ -606,7 +622,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
             await self.execute()
-        receipt = self.executor.final_evidence[self.job_id]
+        receipt = self.resource("evidence")
         self.assertFalse(receipt.completed)
         self.assertEqual(receipt.nodes, [])
         self.assertEqual(
@@ -620,7 +636,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
-        self.assertEqual(self.executor.final_evidence, {})
+        self.assertIsNone(self.resource("evidence"))
         self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
 
     async def test_failed_final_storage_preserves_original_native_error(self):
@@ -636,10 +652,10 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(RunnerError, "runner_model_catalog_unavailable"):
             await self.execute(github_approval=approval.reference)
-        self.assertFalse(self.executor.final_evidence[self.job_id].completed)
+        self.assertFalse(self.resource("evidence").completed)
         self.jobs.update_job_metadata.side_effect = None
         await self.executor.reconcile()
-        self.assertEqual(self.executor.final_evidence, {})
+        self.assertIsNone(self.resource("evidence"))
         self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
         self.worker_factory.assert_not_called()
 
@@ -658,22 +674,22 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(RunnerError):
             await self.execute(github_approval=approval.reference)
-        self.assertIn(self.job_id, self.executor.native_cleanups)
+        self.assertIsNotNone(self.resource("native"))
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
         )
         await self.executor.reconcile()
-        self.assertIn(self.job_id, self.executor.native_cleanups)
-        self.assertIn(self.job_id, self.executor.final_evidence)
+        self.assertIsNotNone(self.resource("native"))
+        self.assertIsNotNone(self.resource("evidence"))
         self.controllers.finish_graph.side_effect = None
         self.controllers.finish_graph.return_value = (SimpleNamespace(settled=False),)
         await self.executor.reconcile()
-        self.assertIn(self.job_id, self.executor.native_cleanups)
-        self.assertIn(self.job_id, self.executor.final_evidence)
+        self.assertIsNotNone(self.resource("native"))
+        self.assertIsNotNone(self.resource("evidence"))
         self.controllers.finish_graph.return_value = ()
         await self.executor.reconcile()
-        self.assertEqual(self.executor.native_cleanups, {})
-        self.assertEqual(self.executor.final_evidence, {})
+        self.assertIsNone(self.resource("native"))
+        self.assertIsNone(self.resource("evidence"))
         self.assertEqual(self.jobs.update_job_status.call_args.args[1].name, "FAILED")
         metadata = self.jobs.update_job_metadata.call_args.args[1]
         self.assertTrue(metadata["native_cleanup_confirmed"])
@@ -711,7 +727,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             await self.executor.reconcile()
             self.assertFalse(execution.done())
-            receipt = self.executor.native_cleanups[self.job_id]
+            receipt = self.resource("native")
             self.assertFalse(receipt.task.done())
             self.assertEqual(receipt.model_dump(), {})
             self.jobs.update_job_metadata.assert_not_awaited()
@@ -720,7 +736,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             release.set()
         with self.assertRaises(RunnerError):
             await execution
-        self.assertEqual(self.executor.native_cleanups, {})
+        self.assertIsNone(self.resource("native"))
         self.assertTrue(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
         )
@@ -788,7 +804,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
             await self.execute()
         self.worker_factory.assert_not_called()
         self.controllers.graph_runs.admit.assert_not_called()
-        self.assertEqual(self.executor.workers, {})
+        self.assertFalse(any(state.active for state in self.executor.jobs.values()))
 
     async def test_foreign_owner_api_key_and_missing_session_cannot_reach_worker(self):
         with self.assertRaises(ProviderConnectionError):
@@ -815,7 +831,36 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_unconfirmed_cleanup_is_retained_and_never_reported_confirmed(self):
         self.worker.stops = None
         await self.execute()
-        self.assertIs(self.executor.uncertain[self.job_id], self.worker)
+        self.assertTrue(self.executor.jobs[self.job_id].worker_cleanup_pending)
+        self.assertIs(self.executor.jobs[self.job_id].worker, self.worker)
         self.assertFalse(
             self.jobs.update_job_metadata.call_args.args[1]["native_cleanup_confirmed"]
         )
+
+    async def test_reconciliation_keeps_active_and_failed_jobs_separate_from_settled_jobs(
+        self,
+    ):
+        active_id, failed_id, settled_id = uuid4(), uuid4(), uuid4()
+        active = SimpleNamespace(close=Mock(), drain=AsyncMock())
+        failed = SimpleNamespace(
+            close=Mock(), drain=AsyncMock(side_effect=OSError("cleanup unavailable"))
+        )
+        settled = SimpleNamespace(close=AsyncMock())
+        self.executor.jobs.update(
+            {
+                active_id: ProviderJobResources(github=active),
+                failed_id: ProviderJobResources(active=False, github=failed),
+                settled_id: ProviderJobResources(active=False, mcp=settled),
+            }
+        )
+        await self.executor.reconcile()
+        active.close.assert_not_called()
+        active.drain.assert_not_awaited()
+        failed.close.assert_called_once()
+        failed.drain.assert_awaited_once()
+        settled.close.assert_awaited_once()
+        self.assertEqual(set(self.executor.jobs), {active_id, failed_id})
+        self.assertIs(self.executor.jobs[failed_id].github, failed)
+        self.assertFalse(self.executor.jobs[failed_id].cleanup_confirmed)
+        self.assertEqual(self.executor.jobs[failed_id].model_dump(), {})
+        self.assertEqual(repr(self.executor.jobs[failed_id]), "ProviderJobResources()")

@@ -8,12 +8,7 @@ from uuid import uuid4
 from pydantic import SecretStr, ValidationError
 
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
-from laomedo.github.connections.models import (
-    GitHubConnectionScope,
-    GitHubReadAuthorization,
-    GitHubPrincipal,
-    GitHubRepositoryIdentity,
-)
+from laomedo.github.connections.models import GitHubRepositoryIdentity
 from laomedo.github.node_runs.models import GitHubNodeSelection, GitHubRunApproval
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.github.node_runs.settings import GITHUB_NODE_PENDING_PER_OWNER_LIMIT

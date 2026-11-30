@@ -85,6 +85,14 @@ reserve/apply pipe; that integration remains unfinished.
 
 ## Cleanup and deployment limits
 
+`ProviderJobResources` in `models.py` groups each job's active worker, pending
+worker cleanup, GitHub/MCP handles, native cleanup and final evidence. These
+host-only handles are excluded from serialization and representations. The
+executor keeps one job index; `cleanup_confirmed` requires every resource to
+settle, and `finished` additionally requires execution and evidence persistence
+to end. Active jobs remain protected from reconciliation through final storage.
+Settled jobs retire from the index only after all three conditions hold.
+
 Native preparation, gateway calls, MCP teardown and final evidence writes retain
 actual tasks through repeated cancellation. Failed cleanup remains retryable;
 `reconcile` never restores authority, replays execution or repeats a model request.
