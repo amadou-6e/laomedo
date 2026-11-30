@@ -31,10 +31,13 @@ boundary only for an actual admitted private worker vertex. Default parsing
 retains the configured-host `PRContextOperation` contract and required grant
 reference. Earlier outcomes still never become new operations.
 
-`PullRequestFeedbackGrant` groups the gateway's host-only binding digest and its
-actual grant expiry in both clock domains. `prepare_feedback` optionally accepts
-a host reservation ID and monotonic job deadline together. This path caps ticket
-life by the existing 300-second limit, current grant and job, and returns the same
+`prepare_feedback` optionally accepts a host reservation ID and monotonic job
+deadline together. This path caps ticket life by the existing 300-second limit
+and actual job, and returns the same
 live ticket for an identical reservation. Conflicting or expired reservations
 fail rather than minting another effect identity. Legacy configured-host calls
 retain their existing ticket payload and expiry. No new worker route is exposed.
+Applying a live ticket still requires the same currently valid exact-target
+grant, including its renewable lease, at binding and dispatch. The ticket cannot
+revive an expired or revoked grant; renewal of that same grant can support an
+Agent turn longer than its initial lease.

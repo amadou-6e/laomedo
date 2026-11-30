@@ -92,7 +92,7 @@ class FeedbackIdentityTests(unittest.TestCase):
         self.assertEqual(len(case.provider.writes), 1)
         self.assertIsNotNone(case.store.effect("run", "a" * 64))
 
-    def test_host_reservation_cannot_extend_current_grant_or_replace_expired_identity(
+    def test_host_reservation_keeps_snapshot_limit_and_cannot_replace_expired_identity(
         self,
     ):
         case = self.case
@@ -114,8 +114,8 @@ class FeedbackIdentityTests(unittest.TestCase):
             )
         with closing(case.store._connect()) as db:
             row = db.execute("SELECT * FROM pr_feedback_tickets").fetchone()
-        self.assertEqual(row["expires"], 120)
-        self.assertEqual(json.loads(row["context"])["expires_monotonic"], 1020)
+        self.assertEqual(row["expires"], 400)
+        self.assertEqual(json.loads(row["context"])["expires_monotonic"], 1300)
         with closing(case.store._connect()) as db, db:
             db.execute("UPDATE pr_feedback_tickets SET expires=99")
         with (
@@ -202,6 +202,115 @@ class FeedbackIdentityTests(unittest.TestCase):
                 db.execute("SELECT COUNT(*) FROM pr_feedback_tickets").fetchone()[0], 1
             )
         self.assertEqual(case.provider.writes, [])
+
+    def prepare_host(self):
+        case = self.case
+        case.gateway.feedback_grants = {"owner/repo#1": "grant"}
+        current = case.gateway.execute(case.url, [], "open", 1)
+        with closing(case.store._connect()) as db, db:
+            db.execute(
+                "UPDATE grants SET issued_monotonic=1000, expires_monotonic=1060"
+            )
+        with patch.object(case.store, "monotonic", return_value=1000):
+            return case.gateway.prepare_feedback(
+                case.url,
+                [],
+                "open",
+                1,
+                current["content_digest"],
+                request_id="e" * 64,
+                deadline=1200,
+            )["ticket"]
+
+    def test_renewed_same_grant_supports_long_turn_and_same_reservation(self):
+        ticket = self.prepare_host()
+        case = self.case
+        with closing(case.store._connect()) as db:
+            grant_id = db.execute("SELECT grant_id FROM grants").fetchone()[0]
+        case.clock[0] = 150
+        with patch.object(case.store, "monotonic", return_value=1050):
+            self.assertTrue(case.store.renew_grant(grant_id, 60))
+        case.clock[0] = 170
+        with patch.object(case.store, "monotonic", return_value=1070):
+            current = case.gateway.execute(case.url, [], "open", 1)
+            repeated = case.gateway.prepare_feedback(
+                case.url,
+                [],
+                "open",
+                1,
+                current["content_digest"],
+                request_id="e" * 64,
+                deadline=1200,
+            )
+            self.assertEqual(repeated["ticket"], ticket)
+            result = self.apply(ticket)
+            self.assertEqual(result["operation"]["status"], "succeeded")
+            self.assertEqual(self.apply(ticket), result)
+        self.assertEqual(len(case.provider.writes), 1)
+
+    def test_live_ticket_cannot_revive_an_expired_grant(self):
+        ticket = self.prepare_host()
+        self.case.clock[0] = 170
+        with (
+            patch.object(self.case.store, "monotonic", return_value=1070),
+            self.assertRaisesRegex(ValueError, "pr_grant_unavailable"),
+        ):
+            self.apply(ticket)
+        self.assertEqual(self.case.provider.writes, [])
+
+    def test_live_ticket_cannot_revive_a_revoked_run(self):
+        ticket = self.prepare_host()
+        self.case.store.revoke_run("run")
+        with (
+            patch.object(self.case.store, "monotonic", return_value=1001),
+            self.assertRaisesRegex(ValueError, "pr_grant_unavailable"),
+        ):
+            self.apply(ticket)
+        self.assertEqual(self.case.provider.writes, [])
+
+    def test_live_ticket_cannot_rebind_to_a_replacement_grant(self):
+        ticket = self.prepare_host()
+        case = self.case
+        with patch.object(case.store, "monotonic", return_value=1001):
+            _, token = case.store.issue(
+                run_id="run",
+                invocation_id="replacement",
+                repository="owner/repo",
+                operations={"pr_node_update"},
+                target_prs={1: "main"},
+                branch="demo",
+                ttl_seconds=60,
+            )
+            case.binding = {"token": token, "run_id": "run", "repository": "owner/repo"}
+            with self.assertRaisesRegex(ValueError, "pr_grant_unavailable"):
+                self.apply(ticket)
+        self.assertEqual(case.provider.writes, [])
+
+    def test_reservation_expiring_while_waiting_for_transaction_is_not_inserted(self):
+        case = self.case
+        case.gateway.feedback_grants = {"owner/repo#1": "grant"}
+        current = case.gateway.execute(case.url, [], "open", 1)
+        with closing(case.store._connect()) as db, db:
+            db.execute(
+                "UPDATE grants SET issued_monotonic=1000, expires_monotonic=1060"
+            )
+        with (
+            patch.object(case.store, "monotonic", side_effect=[1000, 1000, 1040]),
+            self.assertRaisesRegex(ValueError, "pr_feedback_ticket_invalid"),
+        ):
+            case.gateway.prepare_feedback(
+                case.url,
+                [],
+                "open",
+                1,
+                current["content_digest"],
+                request_id="f" * 64,
+                deadline=1030,
+            )
+        with closing(case.store._connect()) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM pr_feedback_tickets").fetchone()[0], 0
+            )
 
     def test_missing_scope_refuses_before_model_can_be_started(self):
         current = self.case.gateway.execute(self.case.url, [], "open", 1)

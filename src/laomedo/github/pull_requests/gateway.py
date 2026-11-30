@@ -3,7 +3,6 @@
 from laomedo.github.models import GitHubOperationIntent
 from laomedo.github.models import GitHubGrantBinding
 from laomedo.github.pull_requests.models import PullRequestFeedbackContext
-from laomedo.github.pull_requests.models import PullRequestFeedbackGrant
 
 from contextlib import closing
 from datetime import datetime
@@ -66,16 +65,12 @@ class GitHubPRGateway:
                 or pr["head"]["repository"] != pr["repository"]
             ):
                 raise ValueError()
-            return PullRequestFeedbackGrant(
-                binding_digest=pr_digest(
-                    {
-                        "grant_id": grant["grant_id"],
-                        "run_id": grant["run_id"],
-                        "token_hash": sha256(binding["token"].encode()).hexdigest(),
-                    }
-                ),
-                expires_at=float(grant["expires_at"]),
-                expires_monotonic=float(grant["expires_monotonic"]),
+            return pr_digest(
+                {
+                    "grant_id": grant["grant_id"],
+                    "run_id": grant["run_id"],
+                    "token_hash": sha256(binding["token"].encode()).hexdigest(),
+                }
             )
         except Exception:
             raise ValueError("pr_grant_unavailable") from None
@@ -110,21 +105,12 @@ class GitHubPRGateway:
         ref = self.feedback_grants.get(f"{pr['repository']}#{pr['number']}")
         if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ref):
             raise ValueError("pr_feedback_not_configured")
-        authorization = self._feedback_binding(ref, pr)
+        binding_digest = self._feedback_binding(ref, pr)
         ticket = secrets.token_hex(32)
         request_id = request_id if stable else "pr-feedback-" + secrets.token_hex(24)
         issued_monotonic = self.mediation.monotonic()
         issued_wall = self.mediation.now()
-        lifetime = (
-            min(
-                300,
-                deadline - issued_monotonic,
-                authorization.expires_monotonic - issued_monotonic,
-                authorization.expires_at - issued_wall,
-            )
-            if stable
-            else 300
-        )
+        lifetime = min(300, deadline - issued_monotonic) if stable else 300
         if lifetime <= 0:
             raise ValueError("pr_feedback_ticket_invalid")
         context = PullRequestFeedbackContext(
@@ -161,10 +147,8 @@ class GitHubPRGateway:
                     if (
                         prior != comparable
                         or previous["grant_ref"] != ref
-                        or previous["binding_digest"] != authorization.binding_digest
-                        or prior_deadline
-                        > min(deadline, authorization.expires_monotonic)
-                        or previous["expires"] > authorization.expires_at
+                        or previous["binding_digest"] != binding_digest
+                        or prior_deadline > deadline
                     ):
                         raise ValueError("pr_operation_conflict")
                     if (
@@ -182,7 +166,7 @@ class GitHubPRGateway:
                     ticket,
                     request_id,
                     ref,
-                    authorization.binding_digest,
+                    binding_digest,
                     json.dumps(context),
                     issued_wall + lifetime,
                 ),
@@ -230,10 +214,7 @@ class GitHubPRGateway:
             != row["grant_ref"]
         ):
             raise ValueError("pr_feedback_not_configured")
-        if (
-            self._feedback_binding(row["grant_ref"], pr).binding_digest
-            != row["binding_digest"]
-        ):
+        if self._feedback_binding(row["grant_ref"], pr) != row["binding_digest"]:
             raise ValueError("pr_grant_unavailable")
         stamped = {
             **operation,
