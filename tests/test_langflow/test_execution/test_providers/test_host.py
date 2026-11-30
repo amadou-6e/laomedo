@@ -146,6 +146,38 @@ class ConfiguredHostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.services.cases["pr"].provider.writes, [])
 
     async def test_invalid_host_reference_cannot_mint_authority_or_write(self):
+        for kind in ("issue", "pr"):
+            with self.subTest(kind=kind):
+                receipt = await asyncio.to_thread(
+                    self.bridge.operate_dispatch,
+                    self.call(
+                        kind,
+                        "host_operate",
+                        operation={
+                            "action": "close",
+                            "request_id": "invalid-reference",
+                            "grant_ref": "saved-account-approval",
+                        },
+                    ),
+                )
+                result = await asyncio.to_thread(receipt.response, private_allowed=True)
+                self.assertEqual(result["operation"]["status"], "failed")
+                self.assertEqual(
+                    result["operation"]["error_category"], kind + "_grant_unavailable"
+                )
+                if kind == "issue":
+                    self.assertEqual(self.services.cases[kind].provider.patch_count, 0)
+                else:
+                    self.assertEqual(self.services.cases[kind].provider.writes, [])
+
+    async def refuse_after_write(self):
+        if self.services.cases["pr"].provider.writes:
+            raise GitHubNodeAuthorizationError()
+
+    async def test_lost_admission_after_actual_write_is_never_a_pre_dispatch_failure(
+        self,
+    ):
+        self.admission.check.side_effect = self.refuse_after_write
         receipt = await asyncio.to_thread(
             self.bridge.operate_dispatch,
             self.call(
@@ -153,14 +185,15 @@ class ConfiguredHostTests(unittest.IsolatedAsyncioTestCase):
                 "host_operate",
                 operation={
                     "action": "close",
-                    "request_id": "invalid-reference",
-                    "grant_ref": "saved-account-approval",
+                    "request_id": "lost-admission",
+                    "grant_ref": "grant",
                 },
             ),
         )
         result = await asyncio.to_thread(receipt.response, private_allowed=True)
-        self.assertIn(result["operation"]["status"], {"failed", "unknown"})
-        self.assertEqual(self.services.cases["pr"].provider.writes, [])
+        self.assertEqual(result["operation"]["status"], "unknown")
+        self.assertIsNone(result["pr"])
+        self.assertEqual(len(self.services.cases["pr"].provider.writes), 1)
 
     async def test_effect_dispatch_refuses_blocking_its_own_loop(self):
         call = self.call(
@@ -190,6 +223,12 @@ class ConfiguredHostTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         receipt = await asyncio.to_thread(self.bridge.operate_dispatch, call)
+        result = await asyncio.to_thread(receipt.response, private_allowed=True)
+        self.assertEqual(result["operation"]["status"], "unknown")
+        self.assertEqual(len(provider.writes), 1)
+        refused = call.model_copy(deep=True)
+        refused.body["operation"]["grant_ref"] = "saved-account-approval"
+        receipt = await asyncio.to_thread(self.bridge.operate_dispatch, refused)
         result = await asyncio.to_thread(receipt.response, private_allowed=True)
         self.assertEqual(result["operation"]["status"], "unknown")
         self.assertEqual(len(provider.writes), 1)

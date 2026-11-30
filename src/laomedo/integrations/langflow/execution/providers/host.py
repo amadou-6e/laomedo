@@ -9,7 +9,13 @@ from pydantic import SecretStr, ValidationError
 from laomedo.github.interface.issues.client import issue_request
 from laomedo.github.interface.pull_requests.client import pr_request
 from laomedo.github.issues.contract import ERROR_CODES as ISSUE_ERROR_CODES
+from laomedo.github.issues.contract import (
+    PRE_DISPATCH_ERRORS as ISSUE_PRE_DISPATCH_ERRORS,
+)
 from laomedo.github.pull_requests.contract import ERROR_CODES as PR_ERROR_CODES
+from laomedo.github.pull_requests.contract import (
+    PRE_DISPATCH_ERRORS as PR_PRE_DISPATCH_ERRORS,
+)
 from laomedo.github.node_runs.errors import (
     GitHubNodeAuthorizationError,
     GitHubNodeOperationNotApproved,
@@ -97,9 +103,27 @@ class HostGitHubRun(BaseGitHubRun):
         if attempt is not None:
             attempt.before_dispatch()
         payload = selected.to_payload(operation, expected=expected)
-        result = (issue_request if selected.kind == "issue" else pr_request)(
-            "execute", **payload
-        )
+        return self._request(selected.kind, "execute", attempt, **payload)
+
+    @staticmethod
+    def _request(kind, action, attempt, **payload):
+        """Preserve proven client refusals, never reclassify later admission loss."""
+        try:
+            result = (issue_request if kind == "issue" else pr_request)(
+                action, **payload
+            )
+        except ValueError as error:
+            code = str(error)
+            refused = (
+                ISSUE_PRE_DISPATCH_ERRORS if kind == "issue" else PR_PRE_DISPATCH_ERRORS
+            )
+            if attempt is None or code not in refused:
+                raise
+            result = {
+                "schema_version": "laomedo.github-" + kind + ".v1",
+                kind: None,
+                "operation": {"status": "failed", "error_category": code},
+            }
         if attempt is not None:
             attempt.observe_outcome(result["operation"]["status"])
         return result
@@ -275,16 +299,16 @@ class HostGitHubRun(BaseGitHubRun):
             expected=request.expected,
         )
 
-    @staticmethod
-    def _apply(reservation, operation, attempt):
+    @classmethod
+    def _apply(cls, reservation, operation, attempt):
         attempt.before_dispatch()
-        result = pr_request(
+        return cls._request(
+            "pr",
             "apply-feedback",
+            attempt,
             ticket=reservation.ticket.get_secret_value(),
             operation=operation,
         )
-        attempt.observe_outcome(result["operation"]["status"])
-        return result
 
     def apply_feedback_dispatch(self, call, proposal):
         selected = self._selection(call, "host_apply_feedback", ({"operation"},))

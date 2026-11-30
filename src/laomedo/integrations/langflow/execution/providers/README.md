@@ -152,6 +152,12 @@ work or changing the original native completion. Malformed late diagnostics do
 not replace an already retained safe fallback. The journal is excluded from
 serialization and representations and is released with the settled job.
 
+`HostGitHubRun._request` preserves a definite pre-dispatch refusal reported by
+the existing local client as a failed operation. Only that client call supplies
+this classification; later admission loss cannot turn an actual write into a
+failure. Prior possible effects for the same intent and masked delivery still
+produce unknown outcomes. No attempt flags are reset and no effect is replayed.
+
 Native preparation, gateway calls, MCP teardown and final evidence writes retain
 actual tasks through repeated cancellation. Failed cleanup remains retryable;
 `reconcile` never restores authority, replays execution or repeats a model request.
