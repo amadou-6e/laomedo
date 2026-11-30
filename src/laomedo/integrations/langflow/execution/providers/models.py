@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from laomedo.agents.connections.models import GraphRunPlan
 from laomedo.github.node_runs.models import GitHubNodeSelection
 from laomedo.integrations.langflow.execution.worker.models import NativeGraphJob
+from laomedo.integrations.langflow.feedback.models import PRFeedbackBinding
 from laomedo.integrations.langflow.graph_admission.models import ResourceBinding
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_EVENT_BYTES,
@@ -281,6 +282,12 @@ class PreparedProviderGraph(BaseModel):
         exclude=True,
         repr=False,
         description="Host-derived private selections removed from the worker snapshot.",
+    )
+    feedbacks: tuple[PRFeedbackBinding, ...] = Field(
+        default=(),
+        exclude=True,
+        repr=False,
+        description="Host-validated original PR/Agent feedback bindings, never worker-supplied authority.",
     )
     mcps: tuple[GraphMcpSelection, ...] = Field(
         default=(),

@@ -27,6 +27,7 @@ from laomedo.github.pull_requests.gateway import GitHubPRGateway
 from laomedo.host.mediation.store import MediationStore
 from laomedo.github.transport.rest.transport import GitHubRestTransport
 from laomedo.integrations.langflow.feedback.pr import operation_value
+from laomedo.integrations.langflow.feedback.models import PRFeedbackTopology
 from test_github.test_pull_requests.provider import FakeGitHub
 
 ROOT = repository_root()
@@ -114,6 +115,16 @@ class PRAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )
         self.last_graph = graph
         return str(result)
+
+    def test_actual_native_graph_and_json_share_one_feedback_binding(self):
+        flow = builder.build()
+        graph = Graph.from_payload(flow)
+        self.assertEqual(
+            PRFeedbackTopology.from_payload(flow["data"]).binding("pr"),
+            PRFeedbackTopology.from_native(graph).binding("pr"),
+        )
+        self.assertEqual(self.agent_calls, [])
+        self.assertEqual(self.fake.writes, [])
 
     async def test_modify_uses_exact_return_port_and_agent_runs_once(self):
         result = await self.execute()

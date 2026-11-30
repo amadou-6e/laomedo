@@ -212,6 +212,86 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertNotIn(str(connections.connection), prepared.job.model_dump_json())
         self.assertNotIn("grant_ref", prepared.job.model_dump_json())
 
+    def private_feedback_graph(self):
+        connections = NodeConnectionFixture()
+        connections.owner = self.owner
+        self.admission.github_authority = GitHubRunAuthority(connections)
+        pr = {
+            "id": "private",
+            "data": {
+                "type": "LaomedoGitHubPR",
+                "node": {
+                    "template": {
+                        name: {"value": value}
+                        for name, value in {
+                            "code": self.source,
+                            "github_connection": str(connections.connection),
+                            "repository_url": "https://github.com/synthetic/private",
+                            "pr_choice": "#12",
+                        }.items()
+                    }
+                },
+            },
+        }
+        return {
+            "nodes": [deepcopy(self.graph["nodes"][0]), pr],
+            "edges": [
+                self.edge("private", "codex", "pr", "task"),
+                self.edge("codex", "private", "answer", "pr_context"),
+            ],
+        }
+
+    def test_private_feedback_keeps_original_agent_account_and_host_only_binding(self):
+        prepared = self.prepare(self.private_feedback_graph())
+        self.assertEqual(len(prepared.feedbacks), 1)
+        self.assertEqual(prepared.feedbacks[0].pr_vertex, "private")
+        self.assertEqual(prepared.feedbacks[0].agent_vertex, "codex")
+        self.assertEqual(prepared.feedbacks[0].agent_output, "answer")
+        self.assertEqual(prepared.plan.nodes[0].vertex_id, "codex")
+        self.assertEqual(
+            prepared.plan.nodes[0].connection_id, self.records[0].connection_id
+        )
+        self.assertTrue(prepared.plan.nodes[0].policy.task_from_input)
+        self.assertEqual(prepared.github_nodes[0].operations, ("modify", "close"))
+        self.assertNotIn("feedbacks", prepared.model_dump())
+        self.assertEqual(len(prepared.job.graph["edges"]), 2)
+
+    def test_private_feedback_refuses_extra_consumer_static_context_and_nonanswer_return(
+        self,
+    ):
+        graph = self.private_feedback_graph()
+        graph["nodes"].append(deepcopy(self.graph["nodes"][1]))
+        graph["edges"].append(self.edge("codex", "claude", "run", "verified_changes"))
+        with self.assertRaises(ProviderConnectionError):
+            self.prepare(graph)
+
+        graph = self.private_feedback_graph()
+        graph["nodes"][1]["data"]["node"]["template"]["pr_context"] = {
+            "value": {"action": "close", "request_id": "literal"}
+        }
+        with self.assertRaises(ProviderConnectionError):
+            self.prepare(graph)
+        graph = self.private_feedback_graph()
+        graph["edges"][1]["data"]["sourceHandle"]["name"] = "run"
+        with self.assertRaises(ProviderConnectionError):
+            self.prepare(graph)
+
+    def test_private_feedback_does_not_approve_multiple_native_controllers(self):
+        graph = self.private_feedback_graph()
+        pr = deepcopy(graph["nodes"][1])
+        pr["id"] = "private2"
+        graph["nodes"].extend(
+            [self.node("codex2", "LaomedoCodexAgent", self.records[0]), pr]
+        )
+        graph["edges"].extend(
+            [
+                self.edge("private2", "codex2", "pr", "task"),
+                self.edge("codex2", "private2", "answer", "pr_context"),
+            ]
+        )
+        with self.assertRaises(ProviderConnectionError):
+            self.prepare(graph)
+
     def test_foreign_owner_stale_epoch_and_unsupported_authority_refuse(self):
         with self.assertRaises(ProviderConnectionError):
             self.prepare(owner=uuid4())

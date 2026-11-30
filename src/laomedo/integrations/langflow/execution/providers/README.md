@@ -100,6 +100,18 @@ its finite effects through host-only mediation grants. Matching approval UI,
 remaining feedback integration and live acceptance must be completed before
 normal launch activation.
 
+`PreparedProviderGraph.feedbacks` retains validated private PR/Agent topology
+bindings only on the host. Admission and native feedback helpers share
+`PRFeedbackTopology`; only the exact original Agent return is removed from the
+host's dependency-cycle check. Every other dependency remains, and every original
+Agent remains in the native plan and must complete. Private providers accept
+their operation-producing Answer output; configured-host feedback keeps its
+independent supported output contracts. The binding does not expose a feedback
+pipe or authorize an operation by itself.
+Preparation also preserves the pinned native scheduler's existing single
+feedback-controller limitation; it does not approve multiple independent cycles
+that the worker cannot execute. Ordinary non-feedback nodes remain unaffected.
+
 `ProviderCanvasRoutes.prepare` and `run` share `handle`: the same authenticated,
 CSRF-protected, bounded native request, owned snapshot, full catalog validation,
 input projection and registered-resource checks. Preparation returns an empty

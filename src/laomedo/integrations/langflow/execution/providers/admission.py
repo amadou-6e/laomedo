@@ -23,6 +23,10 @@ from laomedo.github.contract import (
     labels_value,
 )
 from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.integrations.langflow.feedback.models import (
+    PRFeedbackTopology,
+    PRFeedbackPolicy,
+)
 from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
 from laomedo.github.node_runs.authority import GitHubRunAuthority
 from laomedo.integrations.langflow.graph_admission.models import (
@@ -294,6 +298,25 @@ class ProviderGraphAdmission:
                         field["options"] = []
                     field.pop("options_metadata", None)
         private_vertices = {item.vertex_id for item in github_nodes}
+        try:
+            topology = PRFeedbackTopology.from_payload(graph)
+            feedback_policy = PRFeedbackPolicy(
+                allowed_agent_kinds=frozenset(self.AGENTS),
+                allowed_agent_outputs=frozenset({"answer"}),
+                reject_static_operation=True,
+            )
+            feedbacks = tuple(
+                binding
+                for key in sorted(private_vertices)
+                if kinds[key] == "LaomedoGitHubPR"
+                and (binding := topology.binding(key, policy=feedback_policy))
+                is not None
+            )
+            # The pinned native feedback scheduler owns one controller per run.
+            if len(feedbacks) > 1:
+                raise ValueError("pr_agent_loop_invalid")
+        except ValueError:
+            raise ProviderConnectionError("verified_review_unavailable") from None
         with self.connections._lock:
             self.connections.check_lease(lease_hash)
         # Registry verification does not hold the credential lifecycle lock.
@@ -323,22 +346,20 @@ class ProviderGraphAdmission:
             ]
             if len(bindings) != len(set(bindings)):
                 raise ProviderConnectionError("mcp_duplicate_tool")
-        # This initial executor requires every admitted Agent to complete.
-        # Cycles/conditional scheduling cannot satisfy that closed contract.
+        # Only the validated native PR controller owns its Agent's return edge.
+        # Every original Agent stays in the plan and must acknowledge completion.
+        returns = {binding.pr_vertex: binding.agent_vertex for binding in feedbacks}
+        dependencies = {}
+        for key in nodes:
+            dependencies[key] = {
+                source
+                for field, value in connected[key].items()
+                for source in (value if isinstance(value, list) else [value])
+                if not (field == "pr_context" and returns.get(key) == source)
+            }
         remaining = set(nodes)
         while remaining:
-            ready = {
-                key
-                for key in remaining
-                if not (
-                    {
-                        source
-                        for value in connected[key].values()
-                        for source in (value if isinstance(value, list) else [value])
-                    }
-                    & remaining
-                )
-            }
+            ready = {key for key in remaining if not (dependencies[key] & remaining)}
             if not ready:
                 raise ProviderConnectionError("verified_review_unavailable")
             remaining -= ready
@@ -392,6 +413,7 @@ class ProviderGraphAdmission:
             plan=plan,
             issues=tuple(issues),
             github_nodes=tuple(github_nodes),
+            feedbacks=feedbacks,
             mcps=mcps,
             job=ProviderWorkerJob(
                 job_id=job_id,
