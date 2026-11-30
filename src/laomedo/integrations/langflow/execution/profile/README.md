@@ -20,18 +20,20 @@ profile/
 ## Host supervisor
 
 `container.py` owns `DockerProfileRuntime`. `acquire` admits a current owner and
-returns its running instance, starting one if needed; an instance whose lease was
-lost or that was stopped is removed and replaced rather than refusing the owner
-indefinitely, but replacement requires confirmed container removal and lease
-release. `stop` removes only that owner's exact container, and `close` ends
+returns its running instance, starting one if needed. Replacement of a cancelled
+instance requires confirmed container removal and lease release. A permanently
+lost or unverified lease remains refused; this inactive runtime does not yet
+offer an operator recovery path. `stop` removes only that owner's exact container, and `close` ends
 this broker's instances. Failed or cancelled cleanup retains the cancelled
 instance under its owner so subsequent acquisition retries cleanup before
 starting anything on the same volume. A named local volume is scoped to the explicit
 deployment UUID and owner UUID; container cleanup never deletes persisted
 operational history. Volume labels, driver and mount identity are verified, and
 no host directory is mounted. The native API's loopback readiness check is not
-broker authentication. Failures raise `NativeProfileError` (code
-`graph_profile_runtime_unavailable`), separate from the job worker's error.
+broker authentication. Runtime admission/control failures raise `NativeProfileError`
+(code `graph_profile_runtime_unavailable`), separate from the job worker's error.
+Lease finalization can also raise `RuntimeError("lease_service_unverified")`;
+that failure retains the registered instance and refuses replacement.
 
 `NativeProfileInstance` is an internal lifetime record (container identity,
 volume, lease, cancellation event); it is never parsed from browser data or
