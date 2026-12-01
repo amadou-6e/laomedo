@@ -78,3 +78,17 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw
 - https://www.sqlite.org/backup.html
 - https://www.sqlite.org/wal.html
+
+## First observation and protocol v1.1
+
+The v1 sandbox run is retained in `v1-observation.json`, source at `82d7cd9`.
+It confirmed existing-writer/mapping refusal, read-only creation of clean-WAL
+sidecars, and a byte-preserving locked-trio snapshot with committed WAL content.
+Replacement failed with Windows error5, but the phase was too coarse to locate
+the exact operation. Do not equate that with a proven rename failure yet.
+
+v1.1 changes phase instrumentation only, and records the exact source SHA256.
+Run once in the normal authorized native context to distinguish a sandbox effect
+from an OS sharing limitation. No new source paths, provider effects or hypothesis
+are added. Prior observations remain retained; these are not independent samples
+for a reliability estimate. Historical immutable source remains in the v1 commit.

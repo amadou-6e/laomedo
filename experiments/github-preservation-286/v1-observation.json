@@ -1,5 +1,7 @@
 {
   "protocol": "v1",
+  "source_revision": "82d7cd9cb8bc367793dff15585e457475cd137a5",
+  "source_sha256": "0f6e5e05406a133005db4c0dc3492c7cbdf84dfd32cbaa4197a8996fc547db39",
   "python": "3.12.13",
   "sqlite": "3.53.1",
   "windows": "10.0.19045",

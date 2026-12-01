@@ -79,7 +79,9 @@ class NativeFile:
             wintypes.DWORD,
         ]
         self.api.MoveFileExW.restype = wintypes.BOOL
-        self.handle = self.api.CreateFileW(str(path), access, share, None, 3, 0x80, None)
+        self.handle = self.api.CreateFileW(
+            str(path), access, share, None, 3, 0x80, None
+        )
         if self.handle == ctypes.c_void_p(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
 
@@ -103,7 +105,9 @@ class NativeFile:
         while True:
             buffer = ctypes.create_string_buffer(65536)
             read = wintypes.DWORD()
-            if not self.api.ReadFile(self.handle, buffer, len(buffer), ctypes.byref(read), None):
+            if not self.api.ReadFile(
+                self.handle, buffer, len(buffer), ctypes.byref(read), None
+            ):
                 raise ctypes.WinError(ctypes.get_last_error())
             if not read.value:
                 return b"".join(chunks)
@@ -139,20 +143,48 @@ class PreservationProof:
     def fixture(self, name, mode="DELETE", label="original"):
         path = self.root / name
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA journal_mode=" + mode).fetchone()[0] == mode.lower()
+            assert (
+                db.execute("PRAGMA journal_mode=" + mode).fetchone()[0] == mode.lower()
+            )
             db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
             db.executemany("INSERT INTO t VALUES(?, ?)", [(1, label), (2, "retained")])
             db.commit()
         return path
 
     def spawn(self, action, name):
-        if name not in {"writer.db", "walwriter.db", "mapping.db", "reader.db", "wal.db", "replace.db"}:
+        if name not in {
+            "writer.db",
+            "walwriter.db",
+            "mapping.db",
+            "reader.db",
+            "wal.db",
+            "replace.db",
+        }:
             raise ValueError("fixture_name_refused")
-        env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "TEMP", "TMP") if key in os.environ}
+        env = {
+            key: os.environ[key]
+            for key in ("SystemRoot", "WINDIR", "TEMP", "TMP")
+            if key in os.environ
+        }
         child = subprocess.Popen(
-            [sys.executable, "-I", "-S", str(Path(__file__).resolve()), "--worker", str(self.root), self.marker, action, name],
-            cwd=self.root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                str(Path(__file__).resolve()),
+                "--worker",
+                str(self.root),
+                self.marker,
+                action,
+                name,
+            ],
+            cwd=self.root,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         self.children.append(child)
         return child
@@ -164,7 +196,9 @@ class PreservationProof:
     def held(self, action, name):
         child = self.spawn(action, name)
         result = queue.Queue()
-        reader = threading.Thread(target=self.read_ready, args=(child.stdout, result), daemon=True)
+        reader = threading.Thread(
+            target=self.read_ready, args=(child.stdout, result), daemon=True
+        )
         reader.start()
         value = result.get(timeout=10)
         reader.join(timeout=2)
@@ -198,7 +232,12 @@ class PreservationProof:
                         raise AssertionError("existing_access_not_excluded")
                 except OSError as error:
                     assert error.winerror == 32
-                    self.observations.append({"case": self.phase, "exclusion_refused_winerror": error.winerror})
+                    self.observations.append(
+                        {
+                            "case": self.phase,
+                            "exclusion_refused_winerror": error.winerror,
+                        }
+                    )
             finally:
                 self.release(child)
 
@@ -209,7 +248,13 @@ class PreservationProof:
         with NativeFile(path, share=1 | 4):
             result = self.request("read", path.name)
         after = {p.name for p in self.paths(path) if p.exists()}
-        self.observations.append({"case": self.phase, "reader": result, "sidecars_created": sorted(after - before)})
+        self.observations.append(
+            {
+                "case": self.phase,
+                "reader": result,
+                "sidecars_created": sorted(after - before),
+            }
+        )
 
     def wal_backup(self):
         self.phase = "exclusive_wal_backup"
@@ -229,33 +274,62 @@ class PreservationProof:
                 data = handle.read()
                 assert self.digest(data) == before[name]
                 (snapshot / name).write_bytes(data)
-            with closing(sqlite3.connect((snapshot / path.name).as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(
+                sqlite3.connect((snapshot / path.name).as_uri() + "?mode=ro", uri=True)
+            ) as source:
                 with closing(sqlite3.connect(self.root / "backup.db")) as backup:
                     source.backup(backup)
-                    assert backup.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-                    assert backup.execute("SELECT id,value FROM t ORDER BY id").fetchall() == [(1, "original"), (2, "retained"), (99, "wal-only")]
+                    assert backup.execute("PRAGMA integrity_check").fetchall() == [
+                        ("ok",)
+                    ]
+                    assert backup.execute(
+                        "SELECT id,value FROM t ORDER BY id"
+                    ).fetchall() == [(1, "original"), (2, "retained"), (99, "wal-only")]
             for name, handle in handles.items():
                 assert self.digest(handle.read()) == before[name]
         assert before == {p.name: self.digest(p.read_bytes()) for p in files}
-        self.observations.append({"case": self.phase, "later_read_and_write_refused": True, "wal_only_row_in_backup": True, "source_trio_bytes_unchanged": True})
+        self.observations.append(
+            {
+                "case": self.phase,
+                "later_read_and_write_refused": True,
+                "wal_only_row_in_backup": True,
+                "source_trio_bytes_unchanged": True,
+            }
+        )
 
     def replacement(self):
-        self.phase = "same_volume_replacement"
+        self.phase = "replacement_fixture"
         original = self.fixture("replace.db", label="original")
         prepared = self.fixture("prepared.db", label="prepared")
         original_bytes, prepared_bytes = original.read_bytes(), prepared.read_bytes()
+        self.phase = "replacement_open_handles"
         with NativeFile(original) as old, NativeFile(prepared) as stage:
             old_id, stage_id = old.identity(), stage.identity()
             assert old_id != stage_id
+            self.phase = "replacement_rename"
             old.replace(prepared, original)
+            self.phase = "replacement_held_identity"
             assert old.identity() == old_id and stage.identity() == stage_id
+            self.phase = "replacement_held_bytes"
             assert old.read() == original_bytes and stage.read() == prepared_bytes
+            self.phase = "replacement_live_identity"
             with NativeFile(original, share=7, access=0) as installed:
                 assert installed.identity() == stage_id
+            self.phase = "replacement_late_access"
             for action in ("read", "write"):
-                assert self.request(action, original.name) == {"opened": False, "sqlite_code": 14}
+                assert self.request(action, original.name) == {
+                    "opened": False,
+                    "sqlite_code": 14,
+                }
         assert original.read_bytes() == prepared_bytes and not prepared.exists()
-        self.observations.append({"case": self.phase, "replacement_identity_protected": True, "old_handle_bytes_retained": True, "later_read_and_write_refused": True})
+        self.observations.append(
+            {
+                "case": "same_volume_replacement",
+                "replacement_identity_protected": True,
+                "old_handle_bytes_retained": True,
+                "later_read_and_write_refused": True,
+            }
+        )
 
     def cleanup(self):
         for child in self.children:
@@ -277,7 +351,14 @@ class PreservationProof:
         assert root.parent == Path(tempfile.gettempdir()).resolve()
         assert root.name.startswith("laomedo-preservation-286-")
         assert (root / "probe-owner").read_text(encoding="ascii") == marker
-        assert name in {"writer.db", "walwriter.db", "mapping.db", "reader.db", "wal.db", "replace.db"}
+        assert name in {
+            "writer.db",
+            "walwriter.db",
+            "mapping.db",
+            "reader.db",
+            "wal.db",
+            "replace.db",
+        }
         path = root / name
         assert path.resolve(strict=True).parent == root and not path.is_symlink()
         if action == "hold-mapping":
@@ -292,7 +373,9 @@ class PreservationProof:
             return
         try:
             mode = "ro" if action == "read" else "rw"
-            with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=0)) as db:
+            with closing(
+                sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=0)
+            ) as db:
                 if action == "hold-writer":
                     db.execute("BEGIN IMMEDIATE")
                     print(json.dumps({"ready": True}), flush=True)
@@ -308,11 +391,24 @@ class PreservationProof:
                     if action == "write":
                         db.execute("INSERT INTO t VALUES(2000,'later-write')")
                         db.commit()
-                    print(json.dumps({"opened": True, "rows": db.execute("SELECT count(*) FROM t").fetchone()[0]}))
+                    print(
+                        json.dumps(
+                            {
+                                "opened": True,
+                                "rows": db.execute("SELECT count(*) FROM t").fetchone()[
+                                    0
+                                ],
+                            }
+                        )
+                    )
                 else:
                     raise ValueError("worker_action_refused")
         except sqlite3.Error as error:
-            print(json.dumps({"opened": False, "sqlite_code": error.sqlite_errorcode & 255}))
+            print(
+                json.dumps(
+                    {"opened": False, "sqlite_code": error.sqlite_errorcode & 255}
+                )
+            )
 
     @classmethod
     def main(cls):
@@ -324,7 +420,13 @@ class PreservationProof:
         if len(sys.argv) != 1:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
-        report = {"protocol": "v1", "python": platform.python_version(), "sqlite": sqlite3.sqlite_version, "windows": platform.version()}
+        report = {
+            "protocol": "v1.1",
+            "source_sha256": cls.digest(Path(__file__).read_bytes()),
+            "python": platform.python_version(),
+            "sqlite": sqlite3.sqlite_version,
+            "windows": platform.version(),
+        }
         try:
             proof.existing_handles()
             proof.read_sharing()
@@ -332,7 +434,13 @@ class PreservationProof:
             proof.replacement()
             report.update(status="completed", observations=proof.observations)
         except Exception as error:
-            report.update(status="failed", phase=proof.phase, error_type=type(error).__name__, winerror=getattr(error, "winerror", None), observations=proof.observations)
+            report.update(
+                status="failed",
+                phase=proof.phase,
+                error_type=type(error).__name__,
+                winerror=getattr(error, "winerror", None),
+                observations=proof.observations,
+            )
         finally:
             proof.cleanup()
         print(json.dumps(report, indent=2))
