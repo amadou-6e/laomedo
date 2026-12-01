@@ -8,6 +8,12 @@ Schema tests check real DDL, retained operational constraints and unchanged nati
 metadata. Routing tests exercise actual ORM queries/flushes, mixed joins, raw SQL
 and unsupported tables. Service tests exercise installation/restore/refusal and
 the actual native JobService through its existing session helper.
+Schema restart checks also construct current canonical constraints in a different
+order and require byte-preserving acceptance. Changed, missing or duplicated
+constraints, reordered columns and extra objects remain refused. The maintained
+installed-command test in `test_authentication/test_app_launch.py` independently
+restarts the actual application in a fresh process; same-process checks alone
+cannot establish that process-dependent metadata ordering is safe.
 
 `native_fixtures.py` owns fresh native DatabaseService, settings, authentication
 and authorization objects. `test_profiles.py` calls native registration and

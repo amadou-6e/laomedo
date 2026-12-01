@@ -1,5 +1,7 @@
 """Operational DDL copied from canonical native models without identity mirrors."""
 
+from collections import Counter
+
 from sqlalchemy import ForeignKeyConstraint, MetaData, inspect, select
 from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlmodel import SQLModel
@@ -62,6 +64,40 @@ class OperationalSchema:
             ):
                 raise OperationalDataPresent()
 
+    @staticmethod
+    def _matches_table(table, actual, dialect):
+        """Allow only reordered exact canonical constraints, never rewritten SQL.
+
+        SQLAlchemy copies constraints from a set, changing their rendered order
+        across processes. Columns/header/suffix remain exact. Refuse ambiguous
+        future compiler output instead of parsing arbitrary SQLite expressions.
+        """
+        compiler = CreateTable(table).compile(dialect=dialect)
+        expected = str(compiler).strip()
+        if actual == expected:
+            return True
+        block = compiler.create_table_constraints(table)
+        separator = ", \n\t"
+        fragments = [compiler.process(constraint) for constraint in table.constraints]
+        fragments = [fragment for fragment in fragments if fragment]
+        if (
+            not block
+            or expected.count(block) != 1
+            or any(separator in fragment for fragment in fragments)
+            or Counter(block.split(separator)) != Counter(fragments)
+        ):
+            return False
+        prefix, _, suffix = expected.rpartition(block)
+        if (
+            not prefix
+            or not suffix
+            or not actual.startswith(prefix)
+            or not actual.endswith(suffix)
+        ):
+            return False
+        middle = actual[len(prefix) : -len(suffix)]
+        return Counter(middle.split(separator)) == Counter(fragments)
+
     @classmethod
     def prepare(cls, connection):
         """Create a fresh schema, or refuse an incompatible existing operations file."""
@@ -102,6 +138,15 @@ class OperationalSchema:
                     "WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL"
                 )
             }
-            if actual != expected:
+            if actual.keys() != expected.keys() or any(
+                (
+                    not cls._matches_table(
+                        metadata.tables[name], actual[kind, name], connection.dialect
+                    )
+                    if kind == "table"
+                    else actual[kind, name] != sql
+                )
+                for (kind, name), sql in expected.items()
+            ):
                 raise OperationalStorageError()
         metadata.create_all(connection)

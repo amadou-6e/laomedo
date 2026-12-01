@@ -16,6 +16,11 @@ Neither database is mounted into a graph worker.
   Operational foreign keys, columns, constraints and indexes remain. Canonical
   native metadata is never changed. `prepare` creates a new operational schema or
   checks an existing schema; it never creates authentication tables or moves data.
+  `_matches_table` preserves exact table headers, ordered columns and suffixes,
+  accepting only a multiset of the compiler's exact trailing constraint clauses.
+  Native metadata copies can render those clauses in a different process order;
+  no column, constraint, index or extra schema object is ignored or rewritten.
+  Ambiguous compiler fragments refuse rather than invoking a general SQL parser.
   Operational connections enforce retained foreign keys.
   `detect_existing` refuses identity databases containing operational rows.
 - `routing.py` owns `RoutedSession`. `get_bind` checks all tables in a statement,
