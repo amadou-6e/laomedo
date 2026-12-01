@@ -199,6 +199,7 @@ class PreservationProof:
             "reader.db",
             "wal.db",
             "replace.db",
+            "replace-wal.db",
         }:
             raise ValueError("fixture_name_refused")
         env = {
@@ -311,12 +312,15 @@ class PreservationProof:
             assert {p.name for p in self.paths(path) if p.exists()} == {path.name}
             assert handle.read() == before
         assert path.read_bytes() == before
+        for action in ("read", "write"):
+            assert self.request(action, path.name)["opened"] is True
         self.observations.append(
             {
                 "case": self.phase,
                 "later_read_and_write_refused": True,
                 "new_sidecars_absent": True,
                 "source_bytes_unchanged": True,
+                "released_read_and_write_open": True,
             }
         )
 
@@ -338,6 +342,13 @@ class PreservationProof:
                 data = handle.read()
                 assert self.digest(data) == before[name]
                 (snapshot / name).write_bytes(data)
+            main_only = self.root / "main-only.db"
+            main_only.write_bytes(handles[path.name].read())
+            with closing(sqlite3.connect(main_only)) as control:
+                assert control.execute("SELECT id FROM t ORDER BY id").fetchall() == [
+                    (1,),
+                    (2,),
+                ]
             with closing(
                 sqlite3.connect((snapshot / path.name).as_uri() + "?mode=ro", uri=True)
             ) as source:
@@ -352,12 +363,16 @@ class PreservationProof:
             for name, handle in handles.items():
                 assert self.digest(handle.read()) == before[name]
         assert before == {p.name: self.digest(p.read_bytes()) for p in files}
+        for action in ("read", "write"):
+            assert self.request(action, path.name)["opened"] is True
         self.observations.append(
             {
                 "case": self.phase,
                 "later_read_and_write_refused": True,
                 "wal_only_row_in_backup": True,
                 "source_trio_bytes_unchanged": True,
+                "main_only_copy_misses_wal_row": True,
+                "released_read_and_write_open": True,
             }
         )
 
@@ -435,6 +450,58 @@ class PreservationProof:
             }
         )
 
+    def wal_replacement(self):
+        self.phase = "wal_destination_replacement"
+        original = self.fixture("replace-wal.db")
+        assert self.request("crash-wal", original.name) == {"committed_wal": True}
+        prepared = self.fixture("prepared-wal.db", label="prepared")
+        archived = self.root / "archived-sidecars"
+        archived.mkdir()
+        files = self.paths(original)
+        assert all(p.is_file() for p in files)
+        with ExitStack() as stack:
+            old = stack.enter_context(NativeFile(original))
+            sidecars = {
+                p.name: stack.enter_context(NativeFile(p, access=0x80000000 | 0x10000))
+                for p in files[1:]
+            }
+            stage = stack.enter_context(
+                NativeFile(prepared, access=0x80000000 | 0x10000)
+            )
+            original_bytes = old.read()
+            archived_bytes = {name: h.read() for name, h in sidecars.items()}
+            for name, handle in sidecars.items():
+                handle.replace_owned_handle(archived / name)
+                assert handle.read() == archived_bytes[name]
+            # At this interruption boundary startup MUST refuse: the old main
+            # lacks its committed WAL rows. A journal/gate is not built here.
+            assert all(not p.exists() for p in files[1:])
+            assert old.read() == original_bytes
+            stage.replace_owned_handle(original)
+            for action in ("read", "write"):
+                assert self.request(action, original.name) == {
+                    "opened": False,
+                    "sqlite_code": 14,
+                }
+        assert all(not p.exists() for p in files[1:])
+        with closing(sqlite3.connect(original)) as installed:
+            assert installed.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert installed.execute(
+                "SELECT id,value FROM t ORDER BY id"
+            ).fetchall() == [(1, "prepared"), (2, "retained")]
+        assert {
+            name: (archived / name).read_bytes() for name in sidecars
+        } == archived_bytes
+        self.observations.append(
+            {
+                "case": self.phase,
+                "destination_sidecars_archived_before_main": True,
+                "archived_sidecar_bytes_retained": True,
+                "new_store_has_only_prepared_rows": True,
+                "integrity_ok": True,
+            }
+        )
+
     def cleanup(self):
         for child in self.children:
             if child.poll() is None:
@@ -464,6 +531,7 @@ class PreservationProof:
             "reader.db",
             "wal.db",
             "replace.db",
+            "replace-wal.db",
         }
         path = root / name
         assert path.resolve(strict=True).parent == root and not path.is_symlink()
@@ -531,7 +599,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.3",
+            "protocol": "v1.4",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
@@ -544,6 +612,7 @@ class PreservationProof:
             proof.wal_backup()
             proof.move_sharing_matrix()
             proof.replacement()
+            proof.wal_replacement()
             report.update(status="completed", observations=proof.observations)
         except Exception as error:
             report.update(

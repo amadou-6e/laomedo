@@ -1,0 +1,100 @@
+{
+  "protocol": "v1.4",
+  "source_sha256": "a390b91b4c9e5163e1018ff26eb4f06ef5744034a0463f846aec6e11285680d5",
+  "python": "3.12.13",
+  "sqlite": "3.53.1",
+  "windows": "10.0.19045",
+  "status": "completed",
+  "observations": [
+    {
+      "case": "hold-writer:DELETE",
+      "exclusion_refused_winerror": 32
+    },
+    {
+      "case": "hold-writer:WAL",
+      "exclusion_refused_winerror": 32
+    },
+    {
+      "case": "hold-mapping:DELETE",
+      "exclusion_refused_winerror": 32
+    },
+    {
+      "case": "hold-reader:WAL",
+      "exclusion_refused_winerror": 32
+    },
+    {
+      "case": "read_sharing_wal_control",
+      "reader": {
+        "opened": true,
+        "rows": 2
+      },
+      "sidecars_created": [
+        "reader.db-shm",
+        "reader.db-wal"
+      ]
+    },
+    {
+      "case": "exclusive_clean_wal_absent_sidecars",
+      "later_read_and_write_refused": true,
+      "new_sidecars_absent": true,
+      "source_bytes_unchanged": true,
+      "released_read_and_write_open": true
+    },
+    {
+      "case": "exclusive_wal_backup",
+      "later_read_and_write_refused": true,
+      "wal_only_row_in_backup": true,
+      "source_trio_bytes_unchanged": true,
+      "main_only_copy_misses_wal_row": true,
+      "released_read_and_write_open": true
+    },
+    {
+      "case": "move_sharing_matrix",
+      "old_share": 7,
+      "stage_share": 7,
+      "move_succeeded": false,
+      "winerror": 5
+    },
+    {
+      "case": "move_sharing_matrix",
+      "old_share": 5,
+      "stage_share": 5,
+      "move_succeeded": false,
+      "winerror": 5
+    },
+    {
+      "case": "move_sharing_matrix",
+      "old_share": 4,
+      "stage_share": 4,
+      "move_succeeded": false,
+      "winerror": 5
+    },
+    {
+      "case": "move_sharing_matrix",
+      "old_share": 7,
+      "stage_share": 4,
+      "move_succeeded": false,
+      "winerror": 5
+    },
+    {
+      "case": "move_sharing_matrix",
+      "old_share": 4,
+      "stage_share": 7,
+      "move_succeeded": false,
+      "winerror": 5
+    },
+    {
+      "case": "same_volume_handle_replacement",
+      "replacement_identity_protected": true,
+      "old_handle_bytes_retained": true,
+      "later_read_and_write_refused": true
+    },
+    {
+      "case": "wal_destination_replacement",
+      "destination_sidecars_archived_before_main": true,
+      "archived_sidecar_bytes_retained": true,
+      "new_store_has_only_prepared_rows": true,
+      "integrity_ok": true
+    }
+  ]
+}

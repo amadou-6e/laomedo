@@ -152,6 +152,13 @@ or low-disk proof; no native Langflow schema split, vault or real personal state
 The probe's parent owns all child Popen objects, signals no user console and
 cleans only its marked temporary root. No production test imports this branch.
 
+Review PX-1/PX-2 follow-up: v1.4 adds matching read/write-success controls after
+exclusion is released, a main-only copy that demonstrably lacks the WAL-only row,
+and a WAL destination replacement. The latter archives both sidecars by held
+handle before replacing the main file and verifies prepared-only rows afterward.
+It deliberately does not claim that interruption between those steps is safe
+without the separately required journal and startup gate.
+
 Next: independent review of this evidence and the changed candidate design, then
 production journal/early-startup gate before any apply implementation. Port useful
 current invariants into concern-owned regression tests without exp imports.
