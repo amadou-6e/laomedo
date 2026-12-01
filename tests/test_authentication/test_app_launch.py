@@ -52,6 +52,10 @@ class CatalogLaunchStateTests(unittest.TestCase):
         key = self.settings.state / "langflow/secret_key"
         key.parent.mkdir()
         key.write_bytes(b"synthetic existing signing key that must survive")
+        # Path-admission fixture only; installed tests below use the real schema.
+        operations = self.settings.state / "operations/flow.db"
+        operations.parent.mkdir()
+        operations.write_bytes(b"synthetic existing operations state")
         return key
 
     def test_empty_root_is_marked_once_and_recognized_key_is_preserved(self):
@@ -96,6 +100,20 @@ class CatalogLaunchStateTests(unittest.TestCase):
         self.assertEqual(
             (self.settings.state / "local-profiles.json").read_bytes(), before
         )
+
+    def test_missing_or_empty_operations_store_is_not_recreated(self):
+        key = self.initialized_identity()
+        retained_key = key.read_bytes()
+        operations = self.settings.state / "operations/flow.db"
+        operations.unlink()
+        with self.assertRaises(ValueError):
+            self.launcher().admit_state()
+        self.assertFalse(operations.exists())
+        operations.touch()
+        with self.assertRaises(ValueError):
+            self.launcher().admit_state()
+        self.assertEqual(operations.stat().st_size, 0)
+        self.assertTrue(key.read_bytes() == retained_key)
 
     def test_activity_target_cannot_replace_or_modify_identity_storage(self):
         selected = self.root / "unrelated.db"
@@ -307,3 +325,17 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await client.get("/api/v1/flows/" + flow_id)).status_code, 200
             )
+        await asyncio.to_thread(self.fixture.stop)
+        history = self.fixture.settings.state / "operations/flow.db"
+        retained = history.with_name("retained-history.db")
+        self.assertTrue(history.resolve().is_relative_to(self.fixture.root.resolve()))
+        history.rename(retained)
+        retained_bytes = retained.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "^test_installed_app_start_failed: "):
+            await asyncio.to_thread(self.fixture.start)
+        self.assertFalse(
+            history.exists(), "missing history was replaced by an empty store"
+        )
+        self.assertTrue(retained.read_bytes() == retained_bytes)
+        self.assertTrue(key.read_bytes() == retained_key)
+        self.fixture.retain_state = False

@@ -48,13 +48,21 @@ class CatalogAppLauncher:
                 )
                 key = root / "langflow" / "secret_key"
                 private_state_path(key)
-                if existing != marker or not key.is_file() or key.stat().st_size == 0:
+                operations = root / "operations" / "flow.db"
+                private_state_path(operations)
+                if (
+                    existing != marker
+                    or not key.is_file()
+                    or key.stat().st_size == 0
+                    or not operations.is_file()
+                    or operations.stat().st_size == 0
+                ):
                     raise ValueError(
-                        "Existing profile identity or origin could not be verified."
+                        "Existing profile identity, history or origin could not be verified."
                     )
             except (OSError, ValidationError):
                 raise ValueError(
-                    "Existing profile identity or origin could not be verified."
+                    "Existing profile identity, history or origin could not be verified."
                 ) from None
         else:
             root.mkdir(parents=True, exist_ok=True)

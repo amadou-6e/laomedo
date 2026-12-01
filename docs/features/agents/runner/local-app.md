@@ -120,7 +120,9 @@ Use an explicitly selected empty root for a new installation, or its recognized
 existing profile root with the same marker/origin and nonempty signing key. Keep
 the port stable. Unknown populated state, a missing/empty existing key, unsafe
 path overlap or an occupied port refuses startup. No identity, key or history is
-reset. A database that still mixes identity with flow/history rows requires a
+reset. Recognized state also requires its existing nonempty operations database;
+a missing/empty file refuses rather than creating an empty replacement. A
+database that still mixes identity with flow/history rows requires a
 separate reviewed preservation/cutover procedure; pointing at an empty replacement
 does not preserve that history. Normal startup does not migrate it.
 

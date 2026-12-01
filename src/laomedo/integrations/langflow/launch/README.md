@@ -35,6 +35,9 @@ The legacy viewer cannot embed a profile runtime. Saved credentials belong only
 to the catalog broker, whose graph workers retain the existing isolated protocol.
 Unknown/co-located history is refused and preserved; migration is separate
 maintenance. Existing origin/marker/keys are never repaired or reassigned.
+Recognized installations must retain a nonempty operations database as well as
+their signing key. A missing/empty store refuses before native startup instead
+of silently creating an empty replacement that hides existing flows/history.
 
 Configuration and unit checks support these boundaries. Installed-command native
 checks use disposable profiles and synthetic credentials, an independent test
