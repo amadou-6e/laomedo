@@ -1,5 +1,12 @@
 # Maintained local application launch
 
+Both launch modes first call the operational-storage maintenance owner's read-only
+`assert_startable`. Any pending-marker entry, malformed state, unreadable marker
+or redirected ancestor refuses before validation, directory writes, readiness or
+native import. Direct broker entry repeats the gate before environment setup;
+`CatalogAppLauncher.run` and `admit_state` also protect direct trusted callers.
+Startup never parses or clears maintenance state, including a completed journal.
+
 `cli.py:main` parses explicit operator paths and selects one mode. Legacy
 runner-config startup remains in `AppLauncher.environment` and `run`. Private
 startup requires `--private-connections`, an immutable `--worker-image` and an

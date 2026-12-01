@@ -1,0 +1,21 @@
+# Offline maintenance checks
+
+This core collection protects journal/startup safety without native Langflow or
+ORM dependencies. `test_journal.py:MaintenanceTests` owns fresh temporary roots
+and real private-directory/OS-lock/file operations; individual assertions expose
+ordered/stale/terminal transitions, exclusive intent, malformed records, aliases,
+controlled write failures and early refusal in both maintained launch modes.
+The original native-storage test package intentionally skips without Langflow,
+so this separate core collection must remain discoverable by ordinary installed
+wheel unittest discovery. Windows journal IO requires the runner extra's pywin32;
+POSIX uses its standard-library permission/lock primitives. No tests run models,
+access a vault, stop services or modify a personal installation.
+
+Run `python -m unittest discover -s tests/test_operational_maintenance -t tests -v`
+with the installed wheel and `tests` on the module path. For source development
+use `PYTHONPATH=src;tests` on Windows (`src:tests` on POSIX). Native catalog launch
+entry checks run only on their supported Windows/Python3.11+ runtime; the public
+and broker-CLI early gate and the core journal still run on other platforms.
+Symlink creation may be unavailable to a regular Windows user and is explicitly
+skipped only for that condition. These checks do not prove personal migration,
+full filesystem exclusion, abrupt power-loss recovery or live account acceptance.

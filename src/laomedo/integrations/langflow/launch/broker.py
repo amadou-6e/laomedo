@@ -14,6 +14,9 @@ from laomedo.integrations.langflow.execution.utils import private_state_path
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
+)
 from laomedo.integrations.langflow.operational_storage.settings import (
     OPERATIONAL_TABLES,
 )
@@ -36,6 +39,7 @@ class CatalogAppLauncher:
 
     def admit_state(self) -> None:
         """Preserve recognized identity; only a caller-selected empty root is fresh."""
+        assert_startable(self.settings.state)
         self.settings.validate_paths()
         self.admit_activity()
         root = self.settings.state
@@ -181,6 +185,7 @@ class CatalogAppLauncher:
 
     def run(self) -> None:
         """Verify prerequisites, admit state and serve the fixed loopback origin."""
+        assert_startable(self.settings.state)
         self.settings.validate_paths()
         LeaseClient.service_info(self.settings.worker_lease_state)
         asyncio.run(BaseDockerRuntime(self.worker).verify_image())

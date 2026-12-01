@@ -8,6 +8,9 @@ import sys
 import tempfile
 
 from laomedo.integrations.langflow.launch.settings import Settings
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
+)
 
 
 class AppLauncher:
@@ -126,6 +129,7 @@ class AppLauncher:
 
     def run_private(self) -> None:
         """Wait for the exact isolated broker; interruption never kills its tree."""
+        assert_startable(self.settings.state)
         if sys.platform != "win32" or sys.version_info < (3, 11):
             raise ValueError(
                 "Saved connections require Windows and Python 3.11 or newer."
@@ -182,6 +186,7 @@ class AppLauncher:
         Imports optional Langflow dependencies only after validation. The app's
         existing recovery action starts the runner; no task or graph is submitted.
         """
+        assert_startable(self.settings.state)
         if self.settings.private_connections:
             self.run_private()
             return

@@ -1,5 +1,15 @@
 # Separate operational storage checks
 
+The separate core `tests/test_operational_maintenance` collection runs without
+optional native Langflow. It protects bounded
+typed journals, ordered/stale/terminal transitions, exclusive intent, real private
+directory admission, write-failure retention, OS ownership locking, and refusal
+before both launch modes can validate or mutate state. Every test owns fresh
+temporary files; no personal roots, vaults, providers or models are used. A fresh
+isolated Python child verifies the early gate has no native ORM import dependency.
+These are current safety invariants, not migration compatibility or live-account
+acceptance. Journal progress does not prove a future database apply happened.
+
 Run with installed Langflow and this checkout's `src;tests` on `PYTHONPATH`:
 `python -m pytest tests/test_langflow/test_operational_storage -q`.
 

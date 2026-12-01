@@ -6,6 +6,9 @@ import sys
 from pydantic import ValidationError
 
 from laomedo.integrations.langflow.launch.settings import Settings
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
+)
 
 
 def main() -> None:
@@ -17,6 +20,7 @@ def main() -> None:
         settings = Settings.model_validate_json(payload)
         if not settings.private_connections:
             raise ValueError("private_mode_required")
+        assert_startable(settings.state)
         from laomedo.integrations.langflow.launch.service import AppLauncher
 
         environment = AppLauncher(settings).private_environment()
