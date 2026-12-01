@@ -156,6 +156,27 @@ class AppLaunchTests(unittest.TestCase):
         values.update(changes)
         return Settings(**values)
 
+    def test_ambient_private_options_cannot_configure_the_cli_launcher(self):
+        with patch.dict(
+            os.environ,
+            {
+                "private_connections": "true",
+                "worker_image": "sha256:" + "a" * 64,
+                "worker_lease_state": str(self.root / "unselected-lease"),
+                "provider_source": str(self.root / "unselected-source"),
+            },
+        ):
+            settings = Settings(
+                runner_config=self.settings.runner_config,
+                frontend=self.settings.frontend,
+                components=self.settings.components,
+                state=self.settings.state,
+            )
+        self.assertFalse(settings.private_connections)
+        self.assertIsNone(settings.worker_image)
+        self.assertIsNone(settings.worker_lease_state)
+        self.assertIsNone(settings.provider_source)
+
     def test_explicit_modes_refuse_conflicts_and_missing_private_prerequisites(self):
         for changes in (
             {"runner_config": self.path},

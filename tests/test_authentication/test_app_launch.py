@@ -75,6 +75,15 @@ class CatalogLaunchStateTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), b"retained unrelated state")
         self.assertFalse((self.settings.state / "local-profiles.json").exists())
 
+    def test_interrupted_marker_only_start_refuses_without_repair(self):
+        self.launcher().admit_state()
+        marker = self.settings.state / "local-profiles.json"
+        before = marker.read_bytes()
+        with self.assertRaises(ValueError):
+            self.launcher().admit_state()
+        self.assertEqual(list(self.settings.state.iterdir()), [marker])
+        self.assertEqual(marker.read_bytes(), before)
+
     def test_empty_key_and_changed_origin_refuse_without_repair(self):
         key = self.initialized_identity()
         before = (self.settings.state / "local-profiles.json").read_bytes()

@@ -124,8 +124,20 @@ reset. A database that still mixes identity with flow/history rows requires a
 separate reviewed preservation/cutover procedure; pointing at an empty replacement
 does not preserve that history. Normal startup does not migrate it.
 
+If the first start stops after creating only `local-profiles.json`, before a
+signing key exists, retry refuses that incomplete root. Keep it intact and confirm
+the original application process has stopped. If it contains only that marker
+and no identity, credential or history state, explicitly choose a new empty
+`--state` directory for a fresh installation. Do not delete the marker or use
+this procedure for a previously working installation or a root containing other
+state; those require reviewed maintenance. Startup does not distinguish an
+interrupted first launch from a missing key well enough to repair either safely.
+
 Ctrl+C reaches the foreground parent and broker. The parent waits for its exact
 child rather than signaling twice or killing a process tree. If shutdown cannot
 be confirmed, it reports that the child is still stopping; it does not claim all
 workers are cleaned up. The independent lease service must continue supervising
 owned work. Startup and image readiness submit no graph or model task.
+An unconfirmed shutdown can leave the broker running. Keep the independent lease
+service running and confirm the exact application process has stopped before
+restarting; a parent command's exit alone does not establish worker cleanup.
