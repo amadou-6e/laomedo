@@ -613,18 +613,35 @@ class PreservationProof:
                     {"case": self.phase, "winerror": error.winerror}
                 )
                 assert error.winerror == 32
-            # FSCTL uses FILE_ANY_ACCESS; prove a metadata-only handle cannot
-            # turn the held empty directory into a junction either.
-            with NativeFile(parent, access=0, share=7, flags=0x02200000) as metadata:
-                self.phase = "parent_metadata_reparse"
+            # FSCTL uses FILE_ANY_ACCESS. Check narrower metadata grants, not
+            # only access0 or a broad GENERIC_WRITE open that sharing refuses.
+            for access in (0, 0x100, 0x10, 0x110, 0x20000, 0x40000, 0x10000, 2, 4):
+                self.phase = f"parent_reparse_access_{access:08x}"
                 try:
-                    metadata.set_fixture_junction(target)
-                    raise AssertionError("metadata_handle_reparse_succeeded")
+                    with NativeFile(
+                        parent, access=access, share=7, flags=0x02200000
+                    ) as metadata:
+                        try:
+                            metadata.set_fixture_junction(target)
+                            raise AssertionError("narrow_handle_reparse_succeeded")
+                        except OSError as error:
+                            self.observations.append(
+                                {
+                                    "case": self.phase,
+                                    "open_refused": False,
+                                    "winerror": error.winerror,
+                                }
+                            )
+                            assert error.winerror == 5
                 except OSError as error:
                     self.observations.append(
-                        {"case": self.phase, "winerror": error.winerror}
+                        {
+                            "case": self.phase,
+                            "open_refused": True,
+                            "winerror": error.winerror,
+                        }
                     )
-                    assert error.winerror == 5
+                    assert error.winerror == 32
             assert directory.extended_identity() == identity
         self.phase = "parent_released_rename"
         parent.rename(moved)
@@ -792,7 +809,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.7",
+            "protocol": "v1.8",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,

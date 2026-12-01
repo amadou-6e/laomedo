@@ -198,3 +198,16 @@ The production prerequisite journal/startup gate is separately implemented at
 No production code imports these experiments. Next work needs an exact artifact
 manifest and a production filesystem owner with concern-owned tests/review before
 any database publication or personal installation operation.
+
+v1.8 extends the held-directory reparse control to individual write-attribute,
+write-EA, combined metadata-write, READ_CONTROL, WRITE_DAC, DELETE, write-data
+and append-data access masks. This checks that the broad GENERIC_WRITE denial
+is not hiding a narrower handle that can still set a reparse point.
+
+v1.8 disproves that stronger claim: FILE_WRITE_ATTRIBUTES (0x100) can open the
+held directory and successfully set its junction. The metadata-only access0
+control failed5 as expected, but that did not cover write attributes. Keep the
+exact failure/source; do NOT port sharing-only parent protection to production.
+Next investigate directory-handle-relative native opens/rename plus exact handle
+identity/reparse checks, or another documented confinement mechanism. All targets
+in the failed check were inside the same disposable owned root.
