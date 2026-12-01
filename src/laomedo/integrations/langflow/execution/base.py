@@ -163,6 +163,27 @@ class BaseDockerRuntime:
         environment["DOCKER_HOST"] = endpoint
         return endpoint
 
+    async def verify_image(self):
+        """Verify one installed immutable local image without starting a container."""
+        environment = self._environment()
+        await self._local_context(environment)
+        result = await self._control(
+            ["image", "inspect", self.settings.image_id], environment
+        )
+        try:
+            entries = json.loads(result.stdout)
+            if (
+                result.returncode
+                or not isinstance(entries, list)
+                or len(entries) != 1
+                or not isinstance(entries[0], dict)
+                or entries[0].get("Id") != self.settings.image_id
+            ):
+                raise self.runtime_error()
+        except (ValueError, UnicodeError, TypeError):
+            raise self.runtime_error() from None
+        return self.settings.image_id
+
     async def _inspect(self, identity, environment):
         """Return only an exact labelled reservation; unknown errors are not absence."""
         result = await self._control(["inspect", identity.name], environment)

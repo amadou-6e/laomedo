@@ -1,6 +1,7 @@
 """Deployment boundaries checked before a private job enters Docker."""
 
 import copy
+import json
 import asyncio
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import time
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from support.docker import DockerTestContainer
 
 from pydantic import ValidationError
@@ -118,6 +119,70 @@ class DockerDeploymentTests(unittest.TestCase):
                 image_id="mutable:tag", lease_state=self.settings.lease_state
             )
 
+    def test_installed_image_verification_only_inspects_the_admitted_local_digest(self):
+        control = AsyncMock(
+            side_effect=[
+                SimpleNamespace(returncode=0, stdout=b'"unix:///var/run/docker.sock"'),
+                SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps([{"Id": self.settings.image_id}]).encode(),
+                ),
+            ]
+        )
+        with (
+            patch.object(self.worker, "_control", control),
+            patch.dict(
+                os.environ,
+                {"GH_TOKEN": "synthetic-private", "HTTP_PROXY": "http://proxy.invalid"},
+            ),
+        ):
+            self.assertEqual(
+                asyncio.run(self.worker.verify_image()), self.settings.image_id
+            )
+        self.assertEqual(
+            [call.args[0] for call in control.await_args_list],
+            [
+                [
+                    "context",
+                    "inspect",
+                    "desktop-linux",
+                    "--format",
+                    "{{json .Endpoints.docker.Host}}",
+                ],
+                ["image", "inspect", self.settings.image_id],
+            ],
+        )
+        self.assertEqual(
+            control.await_args.args[1]["DOCKER_HOST"], "unix:///var/run/docker.sock"
+        )
+        self.assertNotIn("GH_TOKEN", control.await_args.args[1])
+        self.assertNotIn("HTTP_PROXY", control.await_args.args[1])
+
+    def test_missing_malformed_or_other_installed_image_is_not_readiness(self):
+        for status, body in (
+            (1, b"[]"),
+            (0, b"not-json"),
+            (0, b"{}"),
+            (0, b"[]"),
+            (0, b"[null]"),
+            (0, b'[{"Id":"mutable:tag"}]'),
+            (0, json.dumps([{"Id": self.settings.image_id}] * 2).encode()),
+        ):
+            with self.subTest(status=status, body=body):
+                control = AsyncMock(
+                    side_effect=[
+                        SimpleNamespace(
+                            returncode=0, stdout=b'"unix:///var/run/docker.sock"'
+                        ),
+                        SimpleNamespace(returncode=status, stdout=body),
+                    ]
+                )
+                with (
+                    patch.object(self.worker, "_control", control),
+                    self.assertRaises(GraphWorkerError),
+                ):
+                    asyncio.run(self.worker.verify_image())
+
     def test_repository_state_is_not_a_private_lease_store(self):
         (Path(self.directory.name) / ".git").mkdir()
         with self.assertRaises(ValidationError):
@@ -125,6 +190,23 @@ class DockerDeploymentTests(unittest.TestCase):
                 image_id=self.settings.image_id,
                 lease_state=Path(self.directory.name) / "runtime",
             )
+
+    @unittest.skipUnless(
+        os.environ.get("LAOMEDO_TEST_GRAPH_WORKER_IMAGE"),
+        "An explicitly built local worker image is required",
+    )
+    def test_exact_installed_image_is_ready_and_an_absent_digest_is_refused(self):
+        image = os.environ["LAOMEDO_TEST_GRAPH_WORKER_IMAGE"]
+        settings = GraphWorkerSettings(
+            image_id=image, lease_state=self.settings.lease_state
+        )
+        runtime = ProviderWorkerFixture(settings).worker
+        self.assertEqual(asyncio.run(runtime.verify_image()), image)
+        runtime.settings = settings.model_copy(
+            update={"image_id": "sha256:" + "0" * 64}
+        )
+        with self.assertRaises(GraphWorkerError):
+            asyncio.run(runtime.verify_image())
 
 
 class SyntheticContainerReader:

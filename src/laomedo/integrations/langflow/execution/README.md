@@ -28,6 +28,11 @@ execution/
 `base.py` owns `BaseDockerRuntime`, shared local-daemon control. Its control
 methods filter the client environment, bound subprocess I/O, verify the local
 context and inspect/remove only exact labelled container identities.
+`verify_image` uses the same filtered environment and local-context check to
+inspect one immutable image ID. It refuses missing, malformed or mismatched
+metadata with the existing runtime error. It never pulls an image, creates a
+container, registers a lease or submits an Agent. Per-container isolation and
+image checks remain mandatory again when an actual job starts.
 `_hardening_arguments` is the single definition of the sandbox flags every
 container is created with, and `_verify_limits` checks the same values on the
 created container; the two must change together. `_start_lease` begins
