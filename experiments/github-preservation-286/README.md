@@ -182,3 +182,19 @@ Instrumented v1.6 fails specifically at parent_held_rename before any caught
 native error is recorded: the READ_ATTRIBUTES-only handle did not prevent the
 rename. It is not a suitable directory-exclusion mechanism. Retain the source
 and result before testing GENERIC_READ directory access with the same sharing.
+
+v1.7 completes on the same recorded local NTFS/Windows runtime. The explicit
+READ_ATTRIBUTES negative control still permits rename. With GENERIC_READ and
+READ sharing only, parent rename and a second writer open fail with error32;
+a metadata-only handle cannot set a junction (error5). Owned child-file creation
+continues to work. After release the same directory can be renamed, its full
+128-bit FILE_ID_INFO stays identical, and a writer successfully creates the
+fixture junction. Exact rmdir removes that junction while leaving the target
+sentinel intact. This is positive/negative controlled mechanism evidence only;
+it is not full parent-chain confinement, abrupt-power-loss or apply acceptance.
+
+The production prerequisite journal/startup gate is separately implemented at
+7b4bebb52721714f504f8cda6f401b6e771482d9 and has scoped Claude security approval.
+No production code imports these experiments. Next work needs an exact artifact
+manifest and a production filesystem owner with concern-owned tests/review before
+any database publication or personal installation operation.

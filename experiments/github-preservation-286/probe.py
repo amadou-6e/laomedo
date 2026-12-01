@@ -575,7 +575,17 @@ class PreservationProof:
         target.mkdir()
         (target / "sentinel").write_bytes(b"owned fixture target")
         moved = self.root / "moved-parent"
-        with NativeFile(parent, access=0x80, share=1, flags=0x02000000) as directory:
+        # Negative control: READ_ATTRIBUTES is not data-read access and did not
+        # enforce delete sharing on this NTFS runtime (v1.5/v1.6).
+        with NativeFile(parent, access=0x80, share=1, flags=0x02000000):
+            parent.rename(moved)
+            moved.rename(parent)
+        self.observations.append(
+            {"case": "metadata_only_directory_control", "rename_not_excluded": True}
+        )
+        with NativeFile(
+            parent, access=0x80000000, share=1, flags=0x02000000
+        ) as directory:
             self.phase = "parent_extended_identity"
             identity = directory.extended_identity()
             assert identity[0] and int(identity[1], 16)
@@ -782,7 +792,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.6",
+            "protocol": "v1.7",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
