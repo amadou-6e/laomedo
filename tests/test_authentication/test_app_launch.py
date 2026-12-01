@@ -6,6 +6,7 @@ from importlib.util import find_spec
 import os
 from pathlib import Path
 import sqlite3
+import socket
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -130,6 +131,52 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
         import asyncio
 
         await asyncio.to_thread(self.fixture.close)
+
+    async def test_installed_command_refuses_unavailable_prerequisites_and_unknown_state(
+        self,
+    ):
+        import asyncio
+
+        original = self.fixture.settings
+        empty_lease = self.fixture.root / "lease-unpublished"
+        empty_lease.mkdir()
+        for name, changes in (
+            ("missing-image", {"worker_image": "sha256:" + "0" * 64}),
+            ("unpublished-lease", {"worker_lease_state": empty_lease}),
+            ("unknown-state", {}),
+        ):
+            with self.subTest(case=name):
+                state = self.fixture.root / name
+                self.fixture.settings = Settings(
+                    **{**original.model_dump(), "state": state, **changes}
+                )
+                if name == "unknown-state":
+                    state.mkdir()
+                    retained = state / "existing-data"
+                    retained.write_bytes(b"synthetic existing state")
+                with self.assertRaisesRegex(
+                    RuntimeError, "^test_installed_app_start_failed: "
+                ):
+                    await asyncio.to_thread(self.fixture.start)
+                self.assertNotEqual(self.fixture.process.returncode, 0)
+                await asyncio.to_thread(self.fixture.stop)
+                self.fixture.retain_state = False
+                if name == "unknown-state":
+                    self.assertEqual(retained.read_bytes(), b"synthetic existing state")
+                    self.assertEqual(list(state.iterdir()), [retained])
+                else:
+                    self.assertFalse(state.exists())
+        self.fixture.settings = original
+        with socket.socket() as occupied:
+            occupied.bind(("127.0.0.1", original.port))
+            occupied.listen()
+            with self.assertRaisesRegex(
+                RuntimeError, "^test_installed_app_start_failed: "
+            ):
+                await asyncio.to_thread(self.fixture.start)
+            self.assertNotEqual(self.fixture.process.returncode, 0)
+            await asyncio.to_thread(self.fixture.stop)
+            self.fixture.retain_state = False
 
     async def test_installed_command_preserves_profile_key_flows_and_activity_on_restart(
         self,

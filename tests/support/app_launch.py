@@ -3,10 +3,11 @@
 from pathlib import Path
 import os
 import socket
+import shutil
 import subprocess
 import sys
 import sysconfig
-from tempfile import TemporaryDirectory
+from tempfile import gettempdir, mkdtemp
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 from urllib.error import URLError
@@ -21,14 +22,16 @@ class InstalledAppFixture:
     """Own one temporary environment, independent lease and hidden app console."""
 
     def __init__(self):
-        self.directory = TemporaryDirectory(prefix="laomedo-installed-app-")
-        self.root = Path(self.directory.name)
+        # Explicit cleanup only: a TemporaryDirectory finalizer could remove
+        # still-owned resources after an unconfirmed shutdown.
+        self.root = Path(mkdtemp(prefix="laomedo-installed-app-"))
         self.environment = self.root / "environment"
         self.python = self.environment / "Scripts/python.exe"
         self.lease = None
         self.process = None
         self.log = None
         self.settings = None
+        self.retain_state = False
 
     def filtered_environment(self):
         allowed = {
@@ -180,7 +183,10 @@ class InstalledAppFixture:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise RuntimeError("test_installed_app_start_failed")
+                self.retain_state = True
+                raise RuntimeError(
+                    "test_installed_app_start_failed: " + str(self.root / "launch.log")
+                )
             try:
                 with opener.open(
                     Request(self.origin + "/health"), timeout=1
@@ -197,11 +203,20 @@ class InstalledAppFixture:
         process = self.process
         if process is not None and process.poll() is None:
             script = (
-                "import ctypes,sys; k=ctypes.WinDLL('kernel32',use_last_error=True);"
+                "import ctypes,os,sys,threading; from ctypes import wintypes;"
+                "k=ctypes.WinDLL('kernel32',use_last_error=True);"
                 "k.FreeConsole();"
                 "assert k.AttachConsole(int(sys.argv[1])), 'test_console_attach_failed';"
+                "callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.DWORD);"
+                "received=threading.Event();"
+                "handler=callback(lambda event: (received.set(),True)[1]);"
+                "k.SetConsoleCtrlHandler.argtypes=[callback,wintypes.BOOL];"
+                "assert k.SetConsoleCtrlHandler(handler,True), 'test_console_handler_failed';"
                 "assert k.GenerateConsoleCtrlEvent(1,0), 'test_console_signal_failed';"
-                "k.FreeConsole()"
+                # FreeConsole resets handlers; wait for our own delivery before
+                # exiting instead of racing that reset against the pending event.
+                "assert received.wait(5), 'test_console_delivery_unconfirmed';"
+                "os._exit(0)"
             )
             signalled = subprocess.run(
                 [sys.executable, "-I", "-c", script, str(process.pid)],
@@ -211,7 +226,12 @@ class InstalledAppFixture:
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             if signalled.returncode:
-                raise RuntimeError("test_app_signal_failed")
+                # This helper sees only a numeric test-owned PID and kernel
+                # status, never app output, profile state or credentials.
+                raise RuntimeError(
+                    f"test_app_signal_failed ({signalled.returncode}): "
+                    + signalled.stderr.decode("utf-8", errors="replace")
+                )
             try:
                 process.wait(timeout=45)
             except subprocess.TimeoutExpired:
@@ -231,4 +251,10 @@ class InstalledAppFixture:
         if self.lease is not None:
             self.lease.__exit__(None, None, None)
             self.lease = None
-        self.directory.cleanup()
+        if self.retain_state:
+            return
+        if self.root.resolve().parent != Path(gettempdir()).resolve() or not (
+            self.root.name.startswith("laomedo-installed-app-")
+        ):
+            raise RuntimeError("test_app_cleanup_path_changed")
+        shutil.rmtree(self.root)
