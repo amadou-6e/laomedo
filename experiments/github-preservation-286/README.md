@@ -177,3 +177,8 @@ native schema split, paired reconciliation and actual-user apply remain unproved
 Initial v1.5 failed an assertion inside parent_directory_controls after volume
 admission succeeded. Its exact source/report are retained before instrumentation;
 this is not accepted directory-protection evidence.
+
+Instrumented v1.6 fails specifically at parent_held_rename before any caught
+native error is recorded: the READ_ATTRIBUTES-only handle did not prevent the
+rename. It is not a suitable directory-exclusion mechanism. Retain the source
+and result before testing GENERIC_READ directory access with the same sharing.

@@ -576,37 +576,53 @@ class PreservationProof:
         (target / "sentinel").write_bytes(b"owned fixture target")
         moved = self.root / "moved-parent"
         with NativeFile(parent, access=0x80, share=1, flags=0x02000000) as directory:
+            self.phase = "parent_extended_identity"
             identity = directory.extended_identity()
             assert identity[0] and int(identity[1], 16)
             try:
+                self.phase = "parent_held_rename"
                 parent.rename(moved)
                 raise AssertionError("held_parent_rename_succeeded")
             except OSError as error:
+                self.observations.append(
+                    {"case": self.phase, "winerror": error.winerror}
+                )
                 assert error.winerror == 32
             # Creating the journal's own children must remain possible.
             child = parent / "created-while-held"
+            self.phase = "parent_owned_child_creation"
             child.write_bytes(b"retained")
             assert child.read_bytes() == b"retained"
             child.unlink()
             try:
+                self.phase = "parent_held_writer"
                 with NativeFile(parent, access=0x40000000, share=7, flags=0x02200000):
                     raise AssertionError("held_parent_writer_opened")
             except OSError as error:
+                self.observations.append(
+                    {"case": self.phase, "winerror": error.winerror}
+                )
                 assert error.winerror == 32
             # FSCTL uses FILE_ANY_ACCESS; prove a metadata-only handle cannot
             # turn the held empty directory into a junction either.
             with NativeFile(parent, access=0, share=7, flags=0x02200000) as metadata:
+                self.phase = "parent_metadata_reparse"
                 try:
                     metadata.set_fixture_junction(target)
                     raise AssertionError("metadata_handle_reparse_succeeded")
                 except OSError as error:
+                    self.observations.append(
+                        {"case": self.phase, "winerror": error.winerror}
+                    )
                     assert error.winerror == 5
             assert directory.extended_identity() == identity
+        self.phase = "parent_released_rename"
         parent.rename(moved)
         with NativeFile(moved, access=0, share=7, flags=0x02000000) as released:
             assert released.extended_identity() == identity
         moved.rename(parent)
         with NativeFile(parent, access=0x40000000, share=7, flags=0x02200000) as writer:
+            self.phase = "parent_released_reparse"
             writer.set_fixture_junction(target)
         assert parent.is_junction()
         assert (parent / "sentinel").read_bytes() == b"owned fixture target"
@@ -766,7 +782,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.5",
+            "protocol": "v1.6",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
