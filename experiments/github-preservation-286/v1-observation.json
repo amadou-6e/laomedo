@@ -1,0 +1,19 @@
+{
+  "protocol": "v1",
+  "python": "3.12.13",
+  "sqlite": "3.53.1",
+  "windows": "10.0.19045",
+  "execution": "sandboxed standard-library local fixture run",
+  "status": "failed",
+  "phase": "same_volume_replacement",
+  "error_type": "PermissionError",
+  "winerror": 5,
+  "observations": [
+    {"case": "hold-writer:DELETE", "exclusion_refused_winerror": 32},
+    {"case": "hold-writer:WAL", "exclusion_refused_winerror": 32},
+    {"case": "hold-mapping:DELETE", "exclusion_refused_winerror": 32},
+    {"case": "read_sharing_wal_control", "reader": {"opened": true, "rows": 2}, "sidecars_created": ["reader.db-shm", "reader.db-wal"]},
+    {"case": "exclusive_wal_backup", "later_read_and_write_refused": true, "wal_only_row_in_backup": true, "source_trio_bytes_unchanged": true}
+  ],
+  "limitation": "The coarse replacement phase has not isolated the exact failing syscall. No production apply or durability claim. Next revision adds phase instrumentation and compares native execution outside sandbox."
+}
