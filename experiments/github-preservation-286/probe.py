@@ -36,6 +36,17 @@ class FileInformation(ctypes.Structure):
     ]
 
 
+class RenameInformation(ctypes.Structure):
+    """SDK FILE_RENAME_INFO layout; Ex uses the DWORD flags union member."""
+
+    _fields_ = [
+        ("flags", wintypes.DWORD),
+        ("directory", wintypes.HANDLE),
+        ("length", wintypes.DWORD),
+        ("name", wintypes.WCHAR * 1),
+    ]
+
+
 class NativeFile:
     """Own exactly one admitted fixture handle; no path reopen for locked reads."""
 
@@ -118,6 +129,33 @@ class NativeFile:
     def replace(self, stage, target):
         # REPLACE_EXISTING | WRITE_THROUGH; never COPY_ALLOWED or delayed reboot.
         if not self.api.MoveFileExW(str(stage), str(target), 1 | 8):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def replace_owned_handle(self, target):
+        """Test same-volume handle rename; never reopen or relax exclusion."""
+        self.api.SetFileInformationByHandle.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        self.api.SetFileInformationByHandle.restype = wintypes.BOOL
+        encoded = str(target).encode("utf-16-le")
+        size = max(
+            ctypes.sizeof(RenameInformation),
+            RenameInformation.name.offset + len(encoded) + 2,
+        )
+        buffer = ctypes.create_string_buffer(size)
+        value = RenameInformation.from_buffer(buffer)
+        value.flags = 1 | 2  # REPLACE_IF_EXISTS | POSIX_SEMANTICS only.
+        value.directory = None
+        value.length = len(encoded)
+        ctypes.memmove(
+            ctypes.addressof(buffer) + RenameInformation.name.offset,
+            encoded,
+            len(encoded),
+        )
+        if not self.api.SetFileInformationByHandle(self.handle, 22, buffer, size):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
@@ -297,17 +335,57 @@ class PreservationProof:
             }
         )
 
+    def move_sharing_matrix(self):
+        self.phase = "move_sharing_matrix"
+        for i, (old_share, stage_share) in enumerate(
+            [(7, 7), (5, 5), (4, 4), (7, 4), (4, 7)]
+        ):
+            original = self.fixture(f"move-{i}.db", label="original")
+            prepared = self.fixture(f"move-stage-{i}.db", label="prepared")
+            original_bytes, prepared_bytes = (
+                original.read_bytes(),
+                prepared.read_bytes(),
+            )
+            error_code = None
+            with (
+                NativeFile(original, share=old_share) as old,
+                NativeFile(prepared, share=stage_share),
+            ):
+                try:
+                    old.replace(prepared, original)
+                except OSError as error:
+                    error_code = error.winerror
+            if error_code is None:
+                assert original.read_bytes() == prepared_bytes and not prepared.exists()
+            else:
+                assert (
+                    original.read_bytes() == original_bytes
+                    and prepared.read_bytes() == prepared_bytes
+                )
+            self.observations.append(
+                {
+                    "case": self.phase,
+                    "old_share": old_share,
+                    "stage_share": stage_share,
+                    "move_succeeded": error_code is None,
+                    "winerror": error_code,
+                }
+            )
+
     def replacement(self):
         self.phase = "replacement_fixture"
         original = self.fixture("replace.db", label="original")
         prepared = self.fixture("prepared.db", label="prepared")
         original_bytes, prepared_bytes = original.read_bytes(), prepared.read_bytes()
         self.phase = "replacement_open_handles"
-        with NativeFile(original) as old, NativeFile(prepared) as stage:
+        with (
+            NativeFile(original) as old,
+            NativeFile(prepared, access=0x80000000 | 0x10000) as stage,
+        ):
             old_id, stage_id = old.identity(), stage.identity()
             assert old_id != stage_id
             self.phase = "replacement_rename"
-            old.replace(prepared, original)
+            stage.replace_owned_handle(original)
             self.phase = "replacement_held_identity"
             assert old.identity() == old_id and stage.identity() == stage_id
             self.phase = "replacement_held_bytes"
@@ -324,7 +402,7 @@ class PreservationProof:
         assert original.read_bytes() == prepared_bytes and not prepared.exists()
         self.observations.append(
             {
-                "case": "same_volume_replacement",
+                "case": "same_volume_handle_replacement",
                 "replacement_identity_protected": True,
                 "old_handle_bytes_retained": True,
                 "later_read_and_write_refused": True,
@@ -421,7 +499,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.1",
+            "protocol": "v1.2",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
@@ -431,6 +509,7 @@ class PreservationProof:
             proof.existing_handles()
             proof.read_sharing()
             proof.wal_backup()
+            proof.move_sharing_matrix()
             proof.replacement()
             report.update(status="completed", observations=proof.observations)
         except Exception as error:

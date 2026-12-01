@@ -92,3 +92,25 @@ Run once in the normal authorized native context to distinguish a sandbox effect
 from an OS sharing limitation. No new source paths, provider effects or hypothesis
 are added. Prior observations remain retained; these are not independent samples
 for a reliability estimate. Historical immutable source remains in the v1 commit.
+
+## Protocol v1.2 (before collection)
+
+The v1.1 native run confirms error5 occurs at MoveFileExW itself, not just under
+sandbox or in later identity checking. Its committed source at `82f4c09` exactly
+matches the recorded ecb5d48d hash. Do not retry the same rename hoping it works.
+
+Add a small sharing matrix (all sharing, read/delete sharing, delete-only sharing)
+to isolate which handles prevent MoveFileExW. Test a new candidate that renames
+through the already-owned stage handle using SetFileInformationByHandle with
+FileRenameInfoEx and REPLACE_IF_EXISTS | POSIX_SEMANTICS. Microsoft's documented
+semantics keep existing handles valid and send later opens to the replacement.
+The stage handle must explicitly hold DELETE access. No handle is released for
+the rename; preserve the existing before/after identity and late-reader/writer
+assertions. Unknown/unsupported results fail rather than falling back to an
+unprotected replacement. This is a new bounded mechanism treatment, not a
+production design approval. Repeated existing controls are supporting checks,
+not extra independent reliability samples. No personal state or model calls.
+
+- https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
+- https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
