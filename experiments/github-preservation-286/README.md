@@ -114,3 +114,44 @@ not extra independent reliability samples. No personal state or model calls.
 - https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
 - https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+
+## Protocol v1.3 coverage completion (before collection)
+
+v1.2 completed on Windows10 build19045/Python3.12.13/SQLite3.53.1, retained at
+`e28aa92`. All tested MoveFileExW open-handle variants failed5; the handle-based
+POSIX replacement passed exact file-identity/old-bytes/late-reader-writer checks.
+This establishes a candidate, not broader filesystem/version or crash durability.
+
+Add two missing controls: an already-open read-only WAL connection must prevent
+exclusive admission, and a clean WAL database with no sidecars must not acquire
+new sidecars when later read/write attempts are blocked by its main-file handle.
+Keep all v1.2 assertions. This is coverage completion, no new rename treatment or
+relaxation; one fresh bounded local run, zero model/provider/GitHub calls.
+
+## v1.3 result and interpretation
+
+`v1.3-native-observation.json` completed on the recorded local Windows/Python/SQLite
+runtime. Its source SHA256 is checked before publication. Existing DELETE/WAL
+writers, a writable mapping after closing its original file object, and an
+already-open read-only WAL connection all prevented exclusive admission (error32).
+With read and write sharing denied, later SQLite read/write opens failed14; no
+new clean-WAL sidecars appeared. For existing WAL/SHM, copying through all three
+locked handles and then SQLite backup on the isolated copy retained the WAL-only
+row and left every source file byte-identical.
+
+All five MoveFileExW open-handle matrix cells failed5 with source/stage bytes
+unchanged. SetFileInformationByHandle(FileRenameInfoEx, flags3) succeeded without
+releasing exclusion: old bytes remained readable through the original handle,
+the target name identified the prepared file, and later SQLite reads/writes were
+still refused. This supports a replacement *candidate*, not a production apply.
+
+Limitations: one local filesystem and runtime; controlled single reader/writer
+processes, not a population reliability estimate; no abrupt power-loss durability,
+two-database journal/reconciliation, parent-directory substitution defense, ACL
+or low-disk proof; no native Langflow schema split, vault or real personal state.
+The probe's parent owns all child Popen objects, signals no user console and
+cleans only its marked temporary root. No production test imports this branch.
+
+Next: independent review of this evidence and the changed candidate design, then
+production journal/early-startup gate before any apply implementation. Port useful
+current invariants into concern-owned regression tests without exp imports.

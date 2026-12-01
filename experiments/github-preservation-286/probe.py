@@ -194,6 +194,8 @@ class PreservationProof:
             "writer.db",
             "walwriter.db",
             "mapping.db",
+            "heldreader.db",
+            "absent.db",
             "reader.db",
             "wal.db",
             "replace.db",
@@ -260,6 +262,7 @@ class PreservationProof:
             ("writer.db", "DELETE", "hold-writer"),
             ("walwriter.db", "WAL", "hold-writer"),
             ("mapping.db", "DELETE", "hold-mapping"),
+            ("heldreader.db", "WAL", "hold-reader"),
         ]:
             self.phase = action + ":" + mode
             path = self.fixture(name, mode)
@@ -291,6 +294,29 @@ class PreservationProof:
                 "case": self.phase,
                 "reader": result,
                 "sidecars_created": sorted(after - before),
+            }
+        )
+
+    def absent_sidecars(self):
+        self.phase = "exclusive_clean_wal_absent_sidecars"
+        path = self.fixture("absent.db", "WAL")
+        assert {p.name for p in self.paths(path) if p.exists()} == {path.name}
+        before = path.read_bytes()
+        with NativeFile(path) as handle:
+            for action in ("read", "write"):
+                assert self.request(action, path.name) == {
+                    "opened": False,
+                    "sqlite_code": 14,
+                }
+            assert {p.name for p in self.paths(path) if p.exists()} == {path.name}
+            assert handle.read() == before
+        assert path.read_bytes() == before
+        self.observations.append(
+            {
+                "case": self.phase,
+                "later_read_and_write_refused": True,
+                "new_sidecars_absent": True,
+                "source_bytes_unchanged": True,
             }
         )
 
@@ -433,6 +459,8 @@ class PreservationProof:
             "writer.db",
             "walwriter.db",
             "mapping.db",
+            "heldreader.db",
+            "absent.db",
             "reader.db",
             "wal.db",
             "replace.db",
@@ -450,12 +478,16 @@ class PreservationProof:
                 mapped.close()
             return
         try:
-            mode = "ro" if action == "read" else "rw"
+            mode = "ro" if action in {"read", "hold-reader"} else "rw"
             with closing(
                 sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=0)
             ) as db:
-                if action == "hold-writer":
-                    db.execute("BEGIN IMMEDIATE")
+                if action in {"hold-writer", "hold-reader"}:
+                    db.execute(
+                        "BEGIN IMMEDIATE"
+                        if action == "hold-writer"
+                        else "SELECT count(*) FROM t"
+                    ).fetchall()
                     print(json.dumps({"ready": True}), flush=True)
                     assert sys.stdin.readline().strip() == "release"
                 elif action == "crash-wal":
@@ -499,7 +531,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.2",
+            "protocol": "v1.3",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
@@ -508,6 +540,7 @@ class PreservationProof:
         try:
             proof.existing_handles()
             proof.read_sharing()
+            proof.absent_sidecars()
             proof.wal_backup()
             proof.move_sharing_matrix()
             proof.replacement()
