@@ -145,10 +145,7 @@ class InstalledAppFixture:
             }
         )
         arguments = [
-            str(self.python),
-            "-I",
-            "-m",
-            "laomedo.integrations.langflow.launch.cli",
+            str(self.environment / "Scripts/laomedo-app.exe"),
             "--private-connections",
             "--worker-image",
             settings.worker_image,

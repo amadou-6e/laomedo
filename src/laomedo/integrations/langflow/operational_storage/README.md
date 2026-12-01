@@ -63,8 +63,9 @@ The catalog-only broker explicitly composes this storage. The optional
 profile provisioner separates the native User and Folder writes; ordinary profile
 creation without it is unchanged. Its startup preflights before native migrations,
 defers native superuser setup until routing is installed, and closes storage after
-native teardown and the outer graph drain. Normal launch selection and existing
-data migration remain unfinished. Native raw
+native teardown and the outer graph drain. The explicit private CLI composes this
+broker; cutover of an existing installation and preservation of co-located data
+remain separate maintenance. Native raw
 SQL and mixed-store cleanup remain refused. Project mutation and deployment
 tables are not admitted; native project authentication settings must not be
 persisted in the operational store.
