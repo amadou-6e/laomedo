@@ -12,6 +12,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from laomedo.integrations.langflow.launch.settings import Settings
+from laomedo.integrations.langflow.operational_storage.settings import (
+    OPERATIONAL_TABLES,
+)
 
 
 @unittest.skipUnless(
@@ -55,7 +58,10 @@ class CatalogLaunchStateTests(unittest.TestCase):
         # Path-admission fixture only; installed tests below use the real schema.
         operations = self.settings.state / "operations/flow.db"
         operations.parent.mkdir()
-        operations.write_bytes(b"synthetic existing operations state")
+        with closing(sqlite3.connect(operations)) as db:
+            with db:
+                for name in OPERATIONAL_TABLES:
+                    db.execute(f'CREATE TABLE "{name}" (id TEXT)')
         return key
 
     def test_empty_root_is_marked_once_and_recognized_key_is_preserved(self):
@@ -113,6 +119,14 @@ class CatalogLaunchStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.launcher().admit_state()
         self.assertEqual(operations.stat().st_size, 0)
+        with closing(sqlite3.connect(operations)) as db:
+            db.execute("PRAGMA user_version=1")
+            db.commit()
+        self.assertGreater(operations.stat().st_size, 0)
+        before = operations.read_bytes()
+        with self.assertRaises(ValueError):
+            self.launcher().admit_state()
+        self.assertEqual(operations.read_bytes(), before)
         self.assertTrue(key.read_bytes() == retained_key)
 
     def test_activity_target_cannot_replace_or_modify_identity_storage(self):
@@ -333,9 +347,18 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
         retained_bytes = retained.read_bytes()
         with self.assertRaisesRegex(RuntimeError, "^test_installed_app_start_failed: "):
             await asyncio.to_thread(self.fixture.start)
+        await asyncio.to_thread(self.fixture.stop)
         self.assertFalse(
             history.exists(), "missing history was replaced by an empty store"
         )
+        with closing(sqlite3.connect(history)) as blank:
+            blank.execute("PRAGMA user_version=1")
+            blank.commit()
+        blank_bytes = history.read_bytes()
+        self.assertGreater(len(blank_bytes), 0)
+        with self.assertRaisesRegex(RuntimeError, "^test_installed_app_start_failed: "):
+            await asyncio.to_thread(self.fixture.start)
+        self.assertTrue(history.read_bytes() == blank_bytes)
         self.assertTrue(retained.read_bytes() == retained_bytes)
         self.assertTrue(key.read_bytes() == retained_key)
         self.fixture.retain_state = False

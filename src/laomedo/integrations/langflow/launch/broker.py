@@ -14,6 +14,9 @@ from laomedo.integrations.langflow.execution.utils import private_state_path
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.operational_storage.settings import (
+    OPERATIONAL_TABLES,
+)
 
 
 class CatalogAppLauncher:
@@ -60,7 +63,20 @@ class CatalogAppLauncher:
                     raise ValueError(
                         "Existing profile identity, history or origin could not be verified."
                     )
-            except (OSError, ValidationError):
+                with closing(
+                    sqlite3.connect(operations.as_uri() + "?mode=ro", uri=True)
+                ) as db:
+                    tables = {
+                        row[0]
+                        for row in db.execute(
+                            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                        )
+                    }
+                if tables != OPERATIONAL_TABLES:
+                    raise ValueError(
+                        "Existing profile identity, history or origin could not be verified."
+                    )
+            except (OSError, ValidationError, sqlite3.Error):
                 raise ValueError(
                     "Existing profile identity, history or origin could not be verified."
                 ) from None
