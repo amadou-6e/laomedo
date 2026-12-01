@@ -186,6 +186,13 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(self.fixture.process.returncode, 0)
             await asyncio.to_thread(self.fixture.stop)
             self.fixture.retain_state = False
+        key = original.state / "langflow/secret_key"
+        retained_key = key.read_bytes()
+        self.assertTrue(bool(retained_key), "port refusal left no retained signing key")
+        await asyncio.to_thread(self.fixture.start)
+        self.assertTrue(
+            key.read_bytes() == retained_key, "retry changed the retained signing key"
+        )
 
     async def test_installed_command_preserves_profile_key_flows_and_activity_on_restart(
         self,
