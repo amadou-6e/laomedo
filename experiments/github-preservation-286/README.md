@@ -162,3 +162,18 @@ without the separately required journal and startup gate.
 Next: independent review of this evidence and the changed candidate design, then
 production journal/early-startup gate before any apply implementation. Port useful
 current invariants into concern-owned regression tests without exp imports.
+
+## Next fixture-only investigation: parent directories
+
+Before production publication code, v1.5 will check local fixed NTFS admission,
+128-bit FILE_ID_INFO stability, directory handles denying write/delete sharing,
+rename and reparse attempts with matching released controls, and whether owned
+child-file creation still works while the parent is held. A junction is created
+only inside the marked temporary fixture, to another owned fixture directory,
+then removed with rmdir; no system/user directory or external target is used.
+Results remain mechanism observations; power-loss durability, a full manifest,
+native schema split, paired reconciliation and actual-user apply remain unproved.
+
+Initial v1.5 failed an assertion inside parent_directory_controls after volume
+admission succeeded. Its exact source/report are retained before instrumentation;
+this is not accepted directory-protection evidence.

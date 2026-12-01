@@ -12,6 +12,7 @@ import platform
 import queue
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,12 @@ class FileInformation(ctypes.Structure):
     ]
 
 
+class ExtendedFileInformation(ctypes.Structure):
+    """SDK FILE_ID_INFO boundary, retaining the full 128-bit file identifier."""
+
+    _fields_ = [("volume", ctypes.c_ulonglong), ("identifier", ctypes.c_ubyte * 16)]
+
+
 class RenameInformation(ctypes.Structure):
     """SDK FILE_RENAME_INFO layout; Ex uses the DWORD flags union member."""
 
@@ -50,7 +57,7 @@ class RenameInformation(ctypes.Structure):
 class NativeFile:
     """Own exactly one admitted fixture handle; no path reopen for locked reads."""
 
-    def __init__(self, path, *, share=4, access=0x80000000):
+    def __init__(self, path, *, share=4, access=0x80000000, flags=0x80):
         self.api = ctypes.WinDLL("kernel32", use_last_error=True)
         self.api.CreateFileW.argtypes = [
             wintypes.LPCWSTR,
@@ -91,7 +98,7 @@ class NativeFile:
         ]
         self.api.MoveFileExW.restype = wintypes.BOOL
         self.handle = self.api.CreateFileW(
-            str(path), access, share, None, 3, 0x80, None
+            str(path), access, share, None, 3, flags, None
         )
         if self.handle == ctypes.c_void_p(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -108,6 +115,64 @@ class NativeFile:
         if not self.api.GetFileInformationByHandle(self.handle, ctypes.byref(info)):
             raise ctypes.WinError(ctypes.get_last_error())
         return info.volume, info.index_high, info.index_low
+
+    def extended_identity(self):
+        self.api.GetFileInformationByHandleEx.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        self.api.GetFileInformationByHandleEx.restype = wintypes.BOOL
+        info = ExtendedFileInformation()
+        if not self.api.GetFileInformationByHandleEx(
+            self.handle, 18, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return info.volume, bytes(info.identifier).hex()
+
+    def set_fixture_junction(self, target):
+        """SDK mount-point buffer; caller supplies only an owned temporary target."""
+        self.api.DeviceIoControl.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        self.api.DeviceIoControl.restype = wintypes.BOOL
+        substitute = ("\\??\\" + str(target)).encode("utf-16-le")
+        printable = str(target).encode("utf-16-le")
+        names = substitute + b"\0\0" + printable + b"\0\0"
+        payload = (
+            struct.pack(
+                "<IHHHHHH",
+                0xA0000003,
+                8 + len(names),
+                0,
+                0,
+                len(substitute),
+                len(substitute) + 2,
+                len(printable),
+            )
+            + names
+        )
+        buffer = ctypes.create_string_buffer(payload)
+        returned = wintypes.DWORD()
+        if not self.api.DeviceIoControl(
+            self.handle,
+            0x900A4,
+            buffer,
+            len(payload),
+            None,
+            0,
+            ctypes.byref(returned),
+            None,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def read(self):
         if not self.api.SetFilePointerEx(self.handle, 0, None, 0):
@@ -502,6 +567,108 @@ class PreservationProof:
             }
         )
 
+    def parent_directories(self):
+        self.phase = "parent_directory_controls"
+        parent = self.root / "held-parent"
+        parent.mkdir()
+        target = self.root / "junction-target"
+        target.mkdir()
+        (target / "sentinel").write_bytes(b"owned fixture target")
+        moved = self.root / "moved-parent"
+        with NativeFile(parent, access=0x80, share=1, flags=0x02000000) as directory:
+            identity = directory.extended_identity()
+            assert identity[0] and int(identity[1], 16)
+            try:
+                parent.rename(moved)
+                raise AssertionError("held_parent_rename_succeeded")
+            except OSError as error:
+                assert error.winerror == 32
+            # Creating the journal's own children must remain possible.
+            child = parent / "created-while-held"
+            child.write_bytes(b"retained")
+            assert child.read_bytes() == b"retained"
+            child.unlink()
+            try:
+                with NativeFile(parent, access=0x40000000, share=7, flags=0x02200000):
+                    raise AssertionError("held_parent_writer_opened")
+            except OSError as error:
+                assert error.winerror == 32
+            # FSCTL uses FILE_ANY_ACCESS; prove a metadata-only handle cannot
+            # turn the held empty directory into a junction either.
+            with NativeFile(parent, access=0, share=7, flags=0x02200000) as metadata:
+                try:
+                    metadata.set_fixture_junction(target)
+                    raise AssertionError("metadata_handle_reparse_succeeded")
+                except OSError as error:
+                    assert error.winerror == 5
+            assert directory.extended_identity() == identity
+        parent.rename(moved)
+        with NativeFile(moved, access=0, share=7, flags=0x02000000) as released:
+            assert released.extended_identity() == identity
+        moved.rename(parent)
+        with NativeFile(parent, access=0x40000000, share=7, flags=0x02200000) as writer:
+            writer.set_fixture_junction(target)
+        assert parent.is_junction()
+        assert (parent / "sentinel").read_bytes() == b"owned fixture target"
+        # Exact owned junction only; never recursively delete through it.
+        parent.rmdir()
+        assert (target / "sentinel").read_bytes() == b"owned fixture target"
+        self.observations.append(
+            {
+                "case": self.phase,
+                "held_parent_rename_and_write_refused": True,
+                "metadata_only_reparse_refused": True,
+                "owned_child_creation_works": True,
+                "released_rename_and_reparse_controls_work": True,
+                "extended_128bit_identity_retained": True,
+            }
+        )
+
+    def local_volume(self):
+        self.phase = "local_volume_admission"
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.GetVolumePathNameW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+        ]
+        api.GetVolumePathNameW.restype = wintypes.BOOL
+        api.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        api.GetDriveTypeW.restype = wintypes.UINT
+        api.GetVolumeInformationW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+        ]
+        api.GetVolumeInformationW.restype = wintypes.BOOL
+        root, filesystem = ctypes.create_unicode_buffer(
+            32768
+        ), ctypes.create_unicode_buffer(64)
+        if not api.GetVolumePathNameW(str(self.root), root, len(root)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not api.GetVolumeInformationW(
+            root.value, None, 0, None, None, None, filesystem, len(filesystem)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        assert api.GetDriveTypeW(root.value) == 3
+        assert filesystem.value == "NTFS"
+        version = sys.getwindowsversion()
+        assert version.major >= 10 and version.build >= 16299
+        self.observations.append(
+            {
+                "case": self.phase,
+                "local_fixed_ntfs": True,
+                "windows_rename_ex_version_supported": True,
+                "fixture_capacity_available": shutil.disk_usage(self.root).free
+                > 64 * 1024 * 1024,
+            }
+        )
+
     def cleanup(self):
         for child in self.children:
             if child.poll() is None:
@@ -599,7 +766,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.4",
+            "protocol": "v1.5",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
@@ -613,6 +780,8 @@ class PreservationProof:
             proof.move_sharing_matrix()
             proof.replacement()
             proof.wal_replacement()
+            proof.local_volume()
+            proof.parent_directories()
             report.update(status="completed", observations=proof.observations)
         except Exception as error:
             report.update(
