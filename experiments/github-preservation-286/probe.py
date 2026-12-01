@@ -583,6 +583,7 @@ class PreservationProof:
         self.observations.append(
             {"case": "metadata_only_directory_control", "rename_not_excluded": True}
         )
+        sharing_bypassed = False
         with NativeFile(
             parent, access=0x80000000, share=1, flags=0x02000000
         ) as directory:
@@ -623,7 +624,11 @@ class PreservationProof:
                     ) as metadata:
                         try:
                             metadata.set_fixture_junction(target)
-                            raise AssertionError("narrow_handle_reparse_succeeded")
+                            self.observations.append(
+                                {"case": self.phase, "reparse_succeeded": True}
+                            )
+                            sharing_bypassed = True
+                            break
                         except OSError as error:
                             self.observations.append(
                                 {
@@ -643,6 +648,17 @@ class PreservationProof:
                     )
                     assert error.winerror == 32
             assert directory.extended_identity() == identity
+        if sharing_bypassed:
+            assert parent.is_junction()
+            parent.rmdir()
+            assert (target / "sentinel").read_bytes() == b"owned fixture target"
+            self.observations.append(
+                {
+                    "case": "directory_sharing_rejected_candidate",
+                    "write_attributes_bypassed_sharing": True,
+                }
+            )
+            return
         self.phase = "parent_released_rename"
         parent.rename(moved)
         with NativeFile(moved, access=0, share=7, flags=0x02000000) as released:
@@ -664,6 +680,58 @@ class PreservationProof:
                 "owned_child_creation_works": True,
                 "released_rename_and_reparse_controls_work": True,
                 "extended_128bit_identity_retained": True,
+            }
+        )
+
+    def anchored_directory(self):
+        self.phase = "anchored_directory_fixture"
+        parent = self.root / "anchored-parent"
+        parent.mkdir()
+        target = self.root / "anchored-target"
+        target.mkdir()
+        (target / "sentinel").write_bytes(b"owned anchor target")
+        anchor = parent / "nonsecret-anchor"
+        anchor.write_bytes(b"owned anchor")
+        with (
+            NativeFile(
+                parent, access=0x80000000, share=1, flags=0x02000000
+            ) as directory,
+            NativeFile(anchor, share=0) as fence,
+        ):
+            identity = directory.extended_identity()
+            self.phase = "anchor_delete_refused"
+            try:
+                anchor.unlink()
+                raise AssertionError("held_anchor_deleted")
+            except OSError as error:
+                assert error.winerror == 32
+            self.phase = "anchored_parent_reparse"
+            with NativeFile(parent, access=0x100, share=7, flags=0x02200000) as writer:
+                try:
+                    writer.set_fixture_junction(target)
+                    raise AssertionError("nonempty_parent_reparsed")
+                except OSError as error:
+                    self.observations.append(
+                        {"case": self.phase, "winerror": error.winerror}
+                    )
+                    assert error.winerror == 145
+            assert not parent.is_junction()
+            assert directory.extended_identity() == identity
+            assert fence.read() == b"owned anchor"
+        self.phase = "anchor_released_positive_control"
+        anchor.unlink()
+        with NativeFile(parent, access=0x100, share=7, flags=0x02200000) as writer:
+            writer.set_fixture_junction(target)
+        assert parent.is_junction()
+        assert (parent / "sentinel").read_bytes() == b"owned anchor target"
+        parent.rmdir()
+        assert (target / "sentinel").read_bytes() == b"owned anchor target"
+        self.observations.append(
+            {
+                "case": "anchored_directory_control",
+                "anchor_delete_refused": True,
+                "nonempty_reparse_refused": True,
+                "released_attributes_only_reparse_succeeds": True,
             }
         )
 
@@ -809,7 +877,7 @@ class PreservationProof:
             raise SystemExit("no_source_paths_allowed")
         proof = cls()
         report = {
-            "protocol": "v1.8",
+            "protocol": "v1.9",
             "source_sha256": cls.digest(Path(__file__).read_bytes()),
             "python": platform.python_version(),
             "sqlite": sqlite3.sqlite_version,
@@ -825,6 +893,7 @@ class PreservationProof:
             proof.wal_replacement()
             proof.local_volume()
             proof.parent_directories()
+            proof.anchored_directory()
             report.update(status="completed", observations=proof.observations)
         except Exception as error:
             report.update(

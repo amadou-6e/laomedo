@@ -211,3 +211,16 @@ exact failure/source; do NOT port sharing-only parent protection to production.
 Next investigate directory-handle-relative native opens/rename plus exact handle
 identity/reparse checks, or another documented confinement mechanism. All targets
 in the failed check were inside the same disposable owned root.
+
+Next v1.9 will treat that sharing-only bypass as an expected negative observation,
+then test a nonempty leaf containing a nonsecret anchor held without delete
+sharing. Check whether NTFS refuses reparse of that nonempty directory, and
+whether the same attributes-only reparse succeeds once the anchor is released
+and explicitly removed. This is a new hypothesis, not an accepted safeguard.
+
+v1.9 completes: it explicitly records the attributes-only bypass as rejection
+of sharing-only protection. A nonempty leaf with its anchor held without delete
+sharing refuses anchor deletion (32) and refuses attributes-only junction setup
+(145, directory not empty); after release/removing the anchor, the same attribute
+handle successfully creates the fixture junction. This supports an anchored-leaf
+candidate, not root-chain acquisition or arbitrary same-user attack resistance.
