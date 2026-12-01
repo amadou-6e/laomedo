@@ -19,5 +19,5 @@ class ViewerIsolationTests(unittest.TestCase):
             for value in (True, "False"):
                 with self.subTest(value=value):
                     with self.assertRaises(PrivateSessionError):
-                        create_app(profile_runtime=object(), private_connections=value)
+                        create_app(private_connections=value)
             upstream.assert_not_called()

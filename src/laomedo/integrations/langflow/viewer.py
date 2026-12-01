@@ -199,7 +199,7 @@ def install_routes(app, root: Path, authenticate):
         )
 
 
-def create_app(profile_runtime=None, private_connections=False):
+def create_app(private_connections=False):
     # The native Langflow app can execute graph-supplied Python in this process.
     # It must not share a process or OS security boundary with the GitHub vault.
     if private_connections:
@@ -228,15 +228,6 @@ def create_app(profile_runtime=None, private_connections=False):
     AssistantRuntime.install(app)
     app.add_api_route("/api/v1/laomedo/profile-mode", profile_mode, methods=["GET"])
     install_routes(app, root, get_current_active_user)
-    if profile_runtime is not None:
-        profile_runtime.configure(app)
-        from laomedo.integrations.langflow.local_profiles.cookies import (
-            ProfileCookieBoundary,
-        )
-
-        app.add_middleware(
-            ProfileCookieBoundary, port=profile_runtime.admission.marker.port
-        )
     # Register the API before the installed runtime's catch-all SPA routes.
     setup_static_files(app, frontend)
     return app

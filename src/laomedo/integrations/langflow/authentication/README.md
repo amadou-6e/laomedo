@@ -79,10 +79,13 @@ auto-login, authentication bypass and external identity configuration at startup
 `create_app` receives explicit profile-runtime and private-browser settings;
 it does not discover credentials or another runtime from the environment.
 
-This broker application is an API-only checkpoint. The ordinary viewer rejects
-private-connections startup before constructing Langflow: its in-process graph
-execution cannot safely share the credential vault. The isolated native runtime,
-browser proxy, static frontend and single-job worker are not yet integrated.
+The credential-only factory remains API-only. The maintained explicit private
+launch mode composes `ProviderBrokerRuntime`, its compiled frontend, curated
+canvas routes and isolated single-job worker. The ordinary viewer rejects private
+connections before constructing Langflow and no longer embeds profile runtimes:
+its in-process graph execution cannot safely share the credential vault.
+Installed-command and live account acceptance remain separate verification;
+earlier factory checks do not establish this launcher's completion.
 No graph code may execute in the
 broker, and reusable credentials or private-session cookies may not be forwarded
 to the untrusted runtime. Starting a second unrestricted same-user Python process
