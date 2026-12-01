@@ -135,6 +135,8 @@ and no identity, credential or history state, explicitly choose a new empty
 this procedure for a previously working installation or a root containing other
 state; those require reviewed maintenance. Startup does not distinguish an
 interrupted first launch from a missing key well enough to repair either safely.
+A root with a signing key but no verified operations store also requires reviewed
+maintenance; do not remove its key or create a replacement store.
 
 Ctrl+C reaches the foreground parent and broker. The parent waits for its exact
 child rather than signaling twice or killing a process tree. If shutdown cannot
