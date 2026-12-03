@@ -56,3 +56,12 @@ No inherited duplicate test suites. Actual checks from this candidate directory:
 files, then check/diff/no-cache passed14files. No native operations or integration
 acceptance. CU1-6 corrections await one focused independent recheck; apply remains
 disabled, no production extraction, personal data access or merge.
+
+## CU-7 checkpoint — 2026-12-03
+
+Focused review of dd07ee9c..8d77abbc verified CU-1 through CU-5 and D-A/D-B.
+CU-6 stale prose corrected to reference actual coordinator evidence. CU-7 found
+standalone publish replacement shape not tied to store; now operations requires
+absence and identity requires a replaced object. Both invalid shapes are tested.
+43 pure tests pass in 0.012 seconds, no skips; Black 26.10.1 check passes 14 files.
+No native acceptance is implied. Focused CU-7 recheck pending.

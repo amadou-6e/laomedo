@@ -365,6 +365,13 @@ class PublicationStepTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "step_name"):
                     self.rebuild(step, **changes)
 
+    def test_publish_replacement_matches_store_contract(self):
+        operations, identity_step = plan()[2], plan()[5]
+        for step, replaced in ((operations, identity(99)), (identity_step, None)):
+            with self.subTest(store=step.store):
+                with self.assertRaisesRegex(ValidationError, "step_inconsistent"):
+                    self.rebuild(step, replaced=replaced)
+
     def test_refuses_aliased_directories_and_objects(self):
         archive, _, publish = plan(wal=True, shm=False)[3:]
         with self.assertRaisesRegex(ValidationError, "step_directories"):

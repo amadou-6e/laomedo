@@ -291,7 +291,11 @@ class PublicationStep(CustodyModel):
             valid = sidecar and self.moved is None and self.replaced is None
             expected_name = None
         else:
-            valid = not sidecar and self.moved is not None
+            valid = (
+                not sidecar
+                and self.moved is not None
+                and (self.replaced is None) == (self.store is StoreRole.OPERATIONS)
+            )
             expected_name = self.store.stage_name()
         if not valid:
             raise ValueError("custody_step_inconsistent")

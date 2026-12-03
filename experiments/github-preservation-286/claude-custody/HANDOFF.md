@@ -1,3 +1,10 @@
+> Coordinator update (2026-12-03): this implementation-session report below is
+> historical. Corrections were committed and pushed at `8d77abbc`; 42 pure tests
+> and formatting passed as recorded in `CHECKS.md`. Standalone test helpers also
+> moved into `tests/custody_support/fixtures.py`. The focused review verified
+> CU-1..CU-5 and D-A/D-B, and found CU-7 (store-specific replacement shape),
+> corrected in the next checkpoint. No native apply readiness is claimed.
+
 # Handoff: Claude custody candidate (#286 / draft PR 287), revision 2
 
 **Reviewer status:**
@@ -10,7 +17,7 @@
 
 | Item | Revision |
 |---|---|
-| Reviewed head / this revision's base | `dd07ee9c` (uncommitted edits on top) |
+| Reviewed head / this revision's base | `dd07ee9c` to committed `8d77abbc` |
 | Production read (bounded copy) | `7b4bebb52721714f504f8cda6f401b6e771482d9` |
 | Specs | `18209a4cbf6b77129b6d99b6b01159ff21b45412` (via `node-contract.md` copy) |
 
@@ -34,12 +41,12 @@ All paths are under `experiments/github-preservation-286/claude-custody/`:
 - **Docs:** `README.md` (revised first), `HANDOFF.md`
 - **`custody/`:** `settings.py`, `errors.py`, `models.py`, `transport.py`,
   `admission.py`
-- **`tests/custody_support/`:** `observations.py`, `fake_transport.py`
+- **`tests/custody_support/`:** `observations.py`, `fake_transport.py`, `fixtures.py`
 - **`tests/test_custody/`:** `test_models.py`, `test_admission.py`
 - **Unchanged:** `custody/__init__.py`, the test package `__init__.py` files and
   `CHECKS.md` (coordinator-authored)
 
-There were no commits, pushes or edits outside this directory.
+Claude made no commits or pushes. The coordinator subsequently committed and pushed this directory; see the update above.
 
 ## Completed reads (this revision)
 
@@ -52,8 +59,7 @@ I'd already read the remaining sources earlier in this session.
 ## Checks
 
 - **Previous revision:** `CHECKS.md` records 24 passing tests and Black.
-- **This revision:** no tests, Black or import check has been run. The tools
-  can't execute commands.
+- **This revision:** coordinator tests and formatting passed; see `CHECKS.md`. Claude's implementation tools could not execute commands.
 - **Formatting:** I wrote to Black's style, but the pinned formatter may still
   reflow some lines.
 - **No native work:** no native, filesystem, SQLite or probe operation was

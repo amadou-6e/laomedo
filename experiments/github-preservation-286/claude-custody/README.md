@@ -193,7 +193,7 @@ They make no filesystem, process, network or native call.
 - **Previous revision:** the coordinator recorded its actual checks in
   `CHECKS.md` (24 tests passed, Black passing). They covered only the previous
   revision.
-- **This revision:** its tests and formatting are **not yet run**.
+- **This revision:** coordinator tests and formatting passed; see the correction checkpoints in `CHECKS.md`.
 
 The coordinator's command, run from this directory:
 
