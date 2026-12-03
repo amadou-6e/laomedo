@@ -43,3 +43,16 @@ exclusion, durable publication and reconciliation proofs remain technical work.
 The human's settings deferral remains in force. Any later personal apply still
 needs its exact report and separate approval. This experiment is retained evidence,
 not a dependency for production tests and not a production-ready migration tool.
+
+## Correction checkpoint — 2026-12-03
+
+Independent review of67a27715..dd07ee9c completed: REVISE, CU1-6. Retained
+reviewer session d7256d4a; no quota refusal. Claude implementation continued in
+session4e1178e7 and corrected candidate source/docs/tests, without execution.
+Coordinator inspected all changed executable code, moved standalone test helpers
+into function-only tests/custody_support/fixtures.py to preserve module cohesion.
+No inherited duplicate test suites. Actual checks from this candidate directory:
+42 pure unittest tests passed in0.011s/no skips; pinned Black26.10.1 formatted3
+files, then check/diff/no-cache passed14files. No native operations or integration
+acceptance. CU1-6 corrections await one focused independent recheck; apply remains
+disabled, no production extraction, personal data access or merge.

@@ -8,9 +8,11 @@ from custody.models import (
     CustodyManifest,
     DirectoryObservation,
     FileIdentity,
+    StageObservation,
     StoreObservation,
     StoreRole,
 )
+from custody.settings import ANCHOR_NAME
 
 OPERATION_ID = UUID("00000000-0000-4000-8000-000000000286")
 
@@ -20,19 +22,29 @@ def identity(number: int, volume: int = 7) -> FileIdentity:
     return FileIdentity(volume=volume, file_id=f"{number:032x}")
 
 
-def directory(number: int, **changes) -> DirectoryObservation:
-    """Held anchored directory; anchor uses number + 1000."""
+def directory(number: int, name: str, **changes) -> DirectoryObservation:
+    """Held directory anchored in place; anchor uses number + 1000."""
     values = dict(
         identity=identity(number),
+        name=name,
         reparse=False,
         local_fixed_ntfs=True,
         final_path_matches=True,
         delete_sharing_denied=True,
         anchor=identity(number + 1000),
+        anchor_parent=identity(number),
+        anchor_name=ANCHOR_NAME,
         anchor_exclusive=True,
     )
     values.update(changes)
     return DirectoryObservation(**values)
+
+
+def maintenance(
+    number: int = 30, name: str = str(OPERATION_ID), **changes
+) -> DirectoryObservation:
+    """Held `maintenance/<OPERATION_ID>` directory."""
+    return directory(number, name, **changes)
 
 
 def present(role: ArtifactRole, number: int, volume: int = 7) -> ArtifactObservation:
@@ -55,7 +67,7 @@ def source_store(wal: bool = True, shm: bool = True) -> StoreObservation:
     """Identity source with a present main and selected sidecars."""
     return StoreObservation(
         store=StoreRole.IDENTITY,
-        directory=directory(10),
+        directory=directory(10, StoreRole.IDENTITY.directory_name()),
         artifacts=(
             present(ArtifactRole.MAIN, 11),
             present(ArtifactRole.WAL, 12) if wal else absent(ArtifactRole.WAL),
@@ -68,7 +80,7 @@ def destination_store() -> StoreObservation:
     """Empty operations destination."""
     return StoreObservation(
         store=StoreRole.OPERATIONS,
-        directory=directory(20),
+        directory=directory(20, StoreRole.OPERATIONS.directory_name()),
         artifacts=tuple(absent(role) for role in ArtifactRole),
     )
 
@@ -79,5 +91,21 @@ def manifest(wal: bool = True, shm: bool = True) -> CustodyManifest:
         operation_id=OPERATION_ID,
         identity=source_store(wal, shm),
         operations=destination_store(),
-        maintenance=directory(30),
+        maintenance=maintenance(),
     )
+
+
+def stage(store: StoreRole, number: int, **changes) -> StageObservation:
+    """Held stage at its fixed name inside the maintenance directory (30)."""
+    values = dict(
+        store=store,
+        identity=identity(number),
+        parent=identity(30),
+        name=store.stage_name(),
+        regular=True,
+        reparse=False,
+        links=1,
+        exclusive=True,
+    )
+    values.update(changes)
+    return StageObservation(**values)

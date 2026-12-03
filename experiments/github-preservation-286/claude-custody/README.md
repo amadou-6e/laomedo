@@ -1,142 +1,205 @@
 # Claude custody candidate: handle-anchored admission for #286
 
-Experimental only, on `exp` (starts at `67a2771`). No production module or
-test imports this directory. It does not execute the earlier probe and does not
-contain any native filesystem code. Status: **fully unreviewed — reviewer pending.**
+Experimental only, on `exp`. This revision corrects the independent review of
+`67a27715..dd07ee9c` (findings CU-1..CU-6). No production module or test imports
+this directory. It does not execute the earlier probe and contains no native
+filesystem code. **Status: revision unreviewed; independent focused recheck pending.**
 
-## Design decision: what custody can and cannot claim
+## Contract position
+
+The agreed contract is unchanged by this candidate:
+
+- Proven OS-level writer exclusion is required; without it, no enabled apply
+  path is built (`node-contract.md` "Offline preservation").
+- Hostile same-user substitution is listed in the production maintenance README
+  as a separate apply prerequisite.
+
+**Apply therefore stays disabled.** This candidate does not propose a weaker
+default guarantee and asks the owner for no decision. Everything below is a
+pure model of the *prerequisites* a future native transport and publisher must
+meet. Every native protection remains unproved.
+
+## Design
 
 ### Assessment
 
 1. **You can't trust paths between checks.** Every check that goes by absolute
-   path is a TOCTOU window. The existing `validate_private_path` / `lstat` /
-   `is_dir` sequence is lexical and races with same-user changes (MJ-1 records
-   this).
+   path is a TOCTOU window. The existing lexical `validate_private_path` /
+   `lstat` / `is_dir` sequence races with same-user changes (MJ-1).
 2. **Sharing modes alone don't protect a directory.** In v1.8, a
-   `FILE_WRITE_ATTRIBUTES` open turned a held directory into a junction despite
-   the held handle's sharing mode.
-3. **Anchoring blocks one attack only.** v1.9 showed that an owned anchor, held
-   without delete sharing, keeps a directory nonempty. NTFS then refused to turn
-   it into a junction (error 145). That only covers converting *that* directory
-   in place. It says nothing about the ancestor directories, or about an empty
-   leaf before its anchor exists.
-4. **The fix is to make the effects relative to held handles, not to protect the
-   whole parent chain.** Take every archive or publish effect (named rename with
-   `RootDirectory` = a held directory handle, single-component name) relative to
-   a held, anchored directory. Then renaming or junctioning an ancestor cannot
-   redirect the effect: the held handle still refers to the same directory
-   object. Once that directory is anchored, it cannot become a reparse point.
-   This replaces the proof of "parent-chain confinement" with a narrower
-   property that can be checked.
-5. **Ancestor substitution is detected, not prevented.** The handles do not
-   prevent ancestor substitution, so the user-visible path could later point to
-   a different directory. The transport therefore re-resolves each held
-   handle's final path (`final_path_matches`). Admission and `confirm` refuse on
-   any difference. The startup marker stays pending, so a detected substitution
-   ends in a stopped state, not in a redirected launch.
-6. **No guarantee is possible against a hostile process running as the same
-   user.** Such a process has the same token as the maintenance process. It can
-   open the maintenance process for injection or termination, rewrite DACLs it
-   owns, and write files after handles are released. No handle, anchor or ACL
-   check at this layer can prevent that. **Missing authority:** a distinct OS
-   principal that owns the state root, with the interactive user denied write.
-   Alternatively, an owner-confirmed session where no other code of that user
-   runs. Choosing either changes the deployment and threat model, so it is an
-   **owner decision** (see HANDOFF). Until then, apply stays disabled and the
-   supported claim is limited to the guarantees below.
+   `FILE_WRITE_ATTRIBUTES` open set a junction on a held directory despite the
+   handle's sharing mode.
+3. **Anchoring covers one case only.** v1.9 showed that an owned anchor, held
+   without delete sharing, keeps *that* directory nonempty, and NTFS refused to
+   convert it (error 145). That says nothing about the ancestor directories, or
+   about an empty leaf before its anchor exists.
+4. **Proposed narrowing: make the effects relative to held handles.** Every
+   archive and publish effect is described as a rename through held, anchored
+   directory handles, using fixed single-component names. If P2 and P3 are
+   proved, renaming or junctioning an ancestor cannot redirect an effect.
+5. **Ancestor substitution is detected, not prevented.** The transport
+   re-resolves each held handle's final path. Any difference refuses, and the
+   pending startup marker keeps the root stopped.
+6. **Hostile same-user code.** A process running with the same token can inject
+   into or terminate the maintenance process, rewrite DACLs it owns, and write
+   after handles are released. Nothing at this layer is claimed to prevent that.
+   This is the existing open apply prerequisite (P7). It keeps apply disabled.
+   It is not a reason to narrow the contract.
 
-### Supported guarantee (once the native transport is proved, not now)
+### What the pure models can and cannot establish
 
-The guarantee covers cooperative and accidental concurrency: the old launcher,
-the unrestricted viewer, SQLite clients, and accidental renames or junctions.
+- **What they do:** the models validate the facts a transport *reports*:
+  - object identities
+  - handle sharing
+  - anchor placement
+  - directory and file names
+  - operation binding
+  - stage containment
+  - journal phase
 
-- **Concurrent SQLite access:**
-  - Each main file is held denying read/write sharing *before* its sidecars are
-    inventoried.
-  - Later SQLite opens fail and cannot create sidecars (v1.3 evidence).
-- **Directory identity:** directories are bound to their 128-bit `FILE_ID_INFO`
-  identity and anchored before they are reported.
-- **Object identity:** effects name exact object identities. Publication
-  replaces exactly the admitted main. When `replaced` is `None`, publication
-  requires the name to be absent: no replace flag, so an occupied destination
-  fails instead of being overwritten.
-- **Ordering:** sidecars are handled in an explicit order before each main
-  file. A present sidecar is archived by handle into `maintenance/<op>/`. An
-  absent sidecar is recorded as absent. Destination sidecars are never replayed
-  over a prepared main.
-- **Change detection:** any observed difference refuses. There is no adoption,
-  retry, rollback or deletion.
+  They refuse inconsistent or incomplete reports.
+- **What they cannot do:** they cannot prove a report is true, fresh, or still
+  true after the call. No field, boolean or equality result creates custody,
+  exclusion or permission. The plan is a description of required effects, not
+  authority to execute them.
 
-Against a hostile same-user process, the only claims are best-effort detection
-and stopping safely.
+### Fixed names (in `settings.py`)
+
+| Location | Fixed names |
+|---|---|
+| Store directories (below the admitted root) | `langflow/` (identity store), `operations/` (operations store) |
+| Store artifacts | `flow.db`, `flow.db-wal`, `flow.db-shm` |
+| Inside every held directory | anchor `custody-anchor` |
+| `maintenance/<operation-id>/` | stage `<store>-flow.db.stage` |
+| `maintenance/<operation-id>/` | archive `<store>-flow.db-wal.archived` and `<store>-flow.db-shm.archived` |
+
+The maintenance directory name must equal the manifest's operation UUID.
+
+### Publication plan prerequisites
+
+The plan is built by `CustodyAdmission.plan(manifest, operation_id,
+journal_phase)`. It requires all of the following:
+
+1. The journal is at `staged` for the same operation UUID. The caller passes
+   these from the production `MaintenanceRecord` on extraction. The journal
+   attests reported progress only.
+2. A new transport re-observation is equal to the admitted manifest. The model
+   can only check that equality. That the transport actually re-read held
+   handles is a native obligation (P1).
+3. Both stage observations are admitted: held exclusively, regular, not a
+   reparse point, `links == 1`, inside the held maintenance directory under
+   their fixed names, distinct from every admitted object, and on one volume.
+
+The six steps follow the production journal order. Operations goes first, then
+identity. Within each store, WAL, then SHM, then main. Each step is bound by a
+fixed phase table to exactly one store and role:
+
+| Action | Meaning |
+|---|---|
+| `archive_sidecar` | A present sidecar moves to its fixed archive name. |
+| `confirm_sidecar_absent` | Records an absent-sidecar transition. |
+| `publish_main` | The stage moves from its fixed stage name to `flow.db`. It replaces exactly the admitted main, or requires absence when there is none (operations). |
+
+The current reviewed journal *replaces* the identity main. Every original row
+is preserved by the verified backup (contract requirement). An alternative is to
+archive the old main by handle before publishing without replacement. That is a
+technical hardening option for the reviewers of a future publisher, requiring a
+new journal phase. It is not an owner decision and is not adopted here.
+
+`confirm` only succeeds before the first step, because later observations
+differ by design. A per-step expected-state projection for the publisher and
+reconciler is not designed yet.
+
+### Refusal boundary (CU-5 disposition)
+
+`CustodyAdmission` translates exactly these into `CustodyRefused`, with
+suppressed cause and fixed code:
+
+- `OSError` from the transport. Its domain contract: native failures, plus
+  `CustodyTransportError` for unsupported or uncertain results.
+- `ValidationError`, from invalid observations.
+
+Any other exception is a programming defect, and it propagates unchanged on
+purpose: catching it would hide bugs. It is still fail-closed, because the
+pending journal blocks startup. Keeping such diagnostics out of user-visible
+output belongs to the future maintenance CLI boundary, which does not exist in
+this block.
 
 ## Maintained vs experimental boundaries
 
-- **Maintained (production 7b4bebb5, untouched here):**
+- **Maintained (production `7b4bebb5`, untouched):**
   - the journal
   - `MaintenancePhase`
+  - `MaintenanceRecord`
   - `MaintenanceError`
   - the startup gate
   - the private-directory helper
-- **Experimental (this directory):**
-  - observation/manifest models
-  - the publication-plan projection
-  - the transport protocol
-  - the admission object
-  - inert tests
-
-  `PublicationPhase` mirrors the six production phase *values* only so these
-  tests can run. On extraction it must be replaced by `MaintenancePhase`, and
-  `CustodyRefused` must become a documented `MaintenanceError` subclass.
-- **Out of scope for this block:**
-  - SQLite content admission: incoming-reference tables, project
-    `auth_settings`, schema/version, integrity. These remain blockers owned by
-    the inspect phase. This block does not open any database.
+- **Experimental (this directory):** models, transport protocol, admission,
+  errors and tests.
+  - `JournalPhase` mirrors production `MaintenancePhase` *values* only, so these
+    tests can run. On extraction, use `MaintenancePhase`/`MaintenanceRecord`.
+  - `CustodyRefused` and `CustodyTransportError` become documented subclasses of
+    the production errors.
+- **Out of scope:**
+  - SQLite content admission. Populated unclassified incoming-reference tables
+    and project `auth_settings` stay blockers of the inspect phase. No database
+    is opened here.
   - backup, staging, durability
   - the reconciler
   - credentials and vault references, which are never touched
 
 ## Objects and method outcomes
 
-| Object (file) | Method | Outcome |
+| Object | Method | Outcome |
 |---|---|---|
-| `FileIdentity` (models) | validation | volume + full 128-bit ID; null ID refused |
-| `ArtifactRole` / `StoreRole` | `file_name()` / `directory_name()` | fixed single-component names from `settings.py` |
+| `FileIdentity` | validation | volume + 128-bit ID; null ID refused |
+| `ArtifactRole` | `file_name()` | `flow.db`, `flow.db-wal`, `flow.db-shm` |
+| `StoreRole` | `directory_name()`, `stage_name()`, `archive_name(role)` | fixed names; archive names only for sidecars |
+| `JournalPhase` | `publication_target()` | (store, role) for the six publication phases, otherwise `None` |
 | `ArtifactObservation` | validation | absent is explicit; present must be regular, non-reparse, `links == 1`, held exclusively |
-| `DirectoryObservation` | validation | refuses reparse, non-local-NTFS, moved final path, delete sharing not denied, missing/unheld anchor, anchor collision or volume mismatch |
-| `StoreObservation` | validation, `artifact(role)`, `identities()` | exact main/WAL/SHM order; one volume; refuses an orphan sidecar |
-| `CustodyManifest` | validation | identity main present; operations destination wholly absent (never adopted); all objects distinct; one volume |
+| `DirectoryObservation` | validation | refuses reparse, non-local-NTFS, moved final path, delete sharing not denied, unnamed/multi-component name, missing/unheld anchor, anchor not a child named `custody-anchor` of this directory, collision, volume mismatch |
+| `StoreObservation` | validation, `artifact`, `identities` | fixed directory name, exact role order, one volume, distinct identities, no orphan sidecar |
+| `StageObservation` | validation | fixed stage name, admitted held regular file, parent distinct, same volume |
+| `CustodyManifest` | validation | maintenance name equals the operation UUID; source main present; destination wholly absent; all objects distinct; one volume |
 | `CustodyManifest` | `confirm(observed)` | exact equality, else `CustodyRefused` |
-| `CustodyManifest` | `publication_plan(identity_stage, operations_stage)` | six steps in production journal order; refuses reused, colliding or cross-volume stages |
-| `PublicationStep` | validation | archive / confirm-absent / publish shapes are mutually exclusive |
-| `CustodyTransport` (transport) | `observe_store`, `observe_maintenance` | **protocol only**; documented native obligations; failure = `OSError` |
-| `CustodyAdmission` (admission) | `admit(op)` | observes source, then destination, then maintenance; any `OSError`/`ValidationError` becomes `CustodyRefused` with no cause or diagnostics |
-| `CustodyAdmission` | `confirm(manifest)` | fresh re-observation must equal the manifest |
-| `CustodyRefused` (errors) | — | fixed code `operational_maintenance_refused`; pickles without arguments |
+| `CustodyManifest` | `publication_plan(identity_stage, operations_stage, journal_phase)` | requires `staged`, stages in the maintenance directory and distinct/same volume; six phase-bound steps |
+| `PublicationStep` | validation | phase table binding, names, action shape, distinct directories, moved/replaced distinct from each other and from directories, one volume |
+| `CustodyTransport` | `observe_store`, `observe_maintenance`, `observe_stage` | **protocol only**; failures raise `OSError` |
+| `CustodyAdmission` | `admit(op)` | source, then destination, then maintenance; domain failures become `CustodyRefused` |
+| `CustodyAdmission` | `confirm(manifest)` | new re-observation must equal the manifest |
+| `CustodyAdmission` | `plan(manifest, op, phase)` | operation/phase precondition, `confirm`, stage observation, plan |
+| `CustodyRefused`, `CustodyTransportError` | — | fixed code; pickle without arguments |
 
-A plan is a description, not permission. There is no publisher, no
-marker-clear and no restore API.
+There is no publisher, no marker-clear API and no restore API.
 
 ## Missing proofs (each blocks apply)
 
 | ID | Missing proof |
 |---|---|
-| P1 | Native transport implementation: `NtCreateFile` with `RootDirectory` (documented in `winternl.h`/WDK), `FILE_OPEN_REPARSE_POINT`, `GetFinalPathNameByHandleW`, `FileIdInfo`, `FileAttributeTagInfo`. Each needs an independent review before it is written into production. |
-| P2 | Handle-relative rename (`FILE_RENAME_INFO.RootDirectory` with a relative name) across two held directories. Must be verified on the pinned runtime. v1.3 proved only `RootDirectory = NULL` with absolute names. |
-| P3 | That a relative create or rename through a held directory handle is unaffected by ancestor rename or junctioning. This is expected from NT object semantics but not observed here. |
-| P4 | Empty-leaf bootstrap: create the directory relative to the root handle (`FILE_CREATE` returns its handle), create the anchor relative to it, then check `FileAttributeTagInfo` for no reparse. This is detect-and-refuse; the window before the anchor exists is not prevented. |
-| P5 | Whether NTFS refuses renaming an ancestor that has held descendants. This is not relied on, only reported. |
-| P6 | Durability, power loss, paired reconciliation, ACL verification by handle (not by name, unlike the current `GetNamedSecurityInfo`), capacity. |
-| P7 | The hostile same-user boundary (owner decision above). |
+| P1 | Native transport: relative `NtCreateFile` (`RootDirectory`), `FILE_OPEN_REPARSE_POINT`, `GetFinalPathNameByHandleW`, `FileIdInfo`, `FileAttributeTagInfo`, anchor placement and stage containment by handle, and re-reading held handles for `confirm`. |
+| P2 | Handle-relative rename (`FILE_RENAME_INFO.RootDirectory`) across two held directories on the pinned runtime. v1.3 covered only `RootDirectory = NULL` with absolute names. |
+| P3 | Relative effects unaffected by ancestor rename or junctioning. |
+| P4 | Empty-leaf bootstrap (create relative to the root, anchor, then check the reparse tag). Detect-and-refuse only; the window before the anchor exists is not prevented. |
+| P5 | Root-chain acquisition and parent binding of the store/maintenance directories. These are not modeled here. |
+| P6 | Durability, power loss, paired reconciliation, ACL verification by handle, capacity. |
+| P7 | Hostile same-user resistance (existing contract prerequisite). |
+| P8 | Sidecar re-creation between the absence check and publication by non-SQLite same-user code. v1.3 covers SQLite clients only. |
 
-## Tests (inert; not run)
+## Checks
 
-`tests/test_custody/` uses synthetic identities and `FakeTransport`. There is no
-filesystem, process, network or native call. Suggested command for the
-coordinator:
+Pure tests in `tests/test_custody/` use synthetic identities and `FakeTransport`.
+They make no filesystem, process, network or native call.
+
+- **Previous revision:** the coordinator recorded its actual checks in
+  `CHECKS.md` (24 tests passed, Black passing). They covered only the previous
+  revision.
+- **This revision:** its tests and formatting are **not yet run**.
+
+The coordinator's command, run from this directory:
 
 ```powershell
-python -I -m unittest discover -s experiments/github-preservation-286/claude-custody/tests -t experiments/github-preservation-286/claude-custody
+C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -B -m unittest discover -s tests -t . -v
 ```
 
-It requires `pydantic` v2 in the interpreter.
+Then run the pinned `black --check --diff --no-cache .`. Passing tests establish
+only pure model/admission behaviour, never native protection.

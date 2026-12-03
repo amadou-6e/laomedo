@@ -1,8 +1,9 @@
 """Canonical custody observations, admission manifest and publication plan.
 
-Observations are reported by a native transport from HELD handles. These models
-decide admission and derive the ordered, handle-relative publication plan; they
-perform no filesystem IO and grant no authority to publish.
+Observations are facts a native transport REPORTS from held handles. These
+models refuse inconsistent or incomplete reports and derive the ordered,
+handle-relative publication plan. They perform no IO, cannot prove a report is
+true or fresh, and grant no authority to publish.
 """
 
 from enum import Enum
@@ -12,10 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from custody.errors import CustodyRefused
 from custody.settings import (
+    ANCHOR_NAME,
+    ARCHIVE_SUFFIX,
     IDENTITY_DIRECTORY,
     MAIN_NAME,
     OPERATIONS_DIRECTORY,
     SHM_SUFFIX,
+    STAGE_SUFFIX,
     WAL_SUFFIX,
 )
 
@@ -69,19 +73,47 @@ class StoreRole(str, Enum):
             return IDENTITY_DIRECTORY
         return OPERATIONS_DIRECTORY
 
+    def stage_name(self) -> str:
+        """Fixed stage name inside the held maintenance directory."""
+        return f"{self.value}-{MAIN_NAME}{STAGE_SUFFIX}"
 
-class PublicationPhase(str, Enum):
-    """Journal checkpoints this plan reaches, valued as production MaintenancePhase.
+    def archive_name(self, role: ArtifactRole) -> str:
+        """Fixed sidecar archive name inside the held maintenance directory."""
+        if role is ArtifactRole.MAIN:
+            raise CustodyRefused()
+        return f"{self.value}-{role.file_name()}{ARCHIVE_SUFFIX}"
 
-    Exp-only mirror of 7b4bebb5 values; extraction must use MaintenancePhase.
+
+class JournalPhase(str, Enum):
+    """Exp-only mirror of production MaintenancePhase values at 7b4bebb5.
+
+    Extraction must use MaintenancePhase itself, never this duplicate.
     """
 
+    INTENT = "intent"
+    BACKED_UP = "backed_up"
+    STAGED = "staged"
     OPERATIONS_WAL_ARCHIVED = "operations_wal_archived"
     OPERATIONS_SHM_ARCHIVED = "operations_shm_archived"
     OPERATIONS_PUBLISHED = "operations_published"
     IDENTITY_WAL_ARCHIVED = "identity_wal_archived"
     IDENTITY_SHM_ARCHIVED = "identity_shm_archived"
     IDENTITY_PUBLISHED = "identity_published"
+    VERIFIED = "verified"
+    COMPLETED = "completed"
+
+    def publication_target(self) -> tuple[StoreRole, ArtifactRole] | None:
+        """Fixed store/role a publication phase reaches; None for other phases."""
+        operations, identity = StoreRole.OPERATIONS, StoreRole.IDENTITY
+        main, wal, shm = ArtifactRole.MAIN, ArtifactRole.WAL, ArtifactRole.SHM
+        return {
+            JournalPhase.OPERATIONS_WAL_ARCHIVED: (operations, wal),
+            JournalPhase.OPERATIONS_SHM_ARCHIVED: (operations, shm),
+            JournalPhase.OPERATIONS_PUBLISHED: (operations, main),
+            JournalPhase.IDENTITY_WAL_ARCHIVED: (identity, wal),
+            JournalPhase.IDENTITY_SHM_ARCHIVED: (identity, shm),
+            JournalPhase.IDENTITY_PUBLISHED: (identity, main),
+        }.get(self)
 
 
 class PublicationAction(str, Enum):
@@ -93,7 +125,7 @@ class PublicationAction(str, Enum):
 
 
 class ArtifactObservation(CustodyModel):
-    """One artifact name as seen through its held store directory handle."""
+    """One artifact name as reported through its held store directory handle."""
 
     role: ArtifactRole
     identity: FileIdentity | None = Field(description="None means absent.")
@@ -101,7 +133,7 @@ class ArtifactObservation(CustodyModel):
     reparse: bool = False
     links: int = Field(default=0, ge=0)
     exclusive: bool = Field(
-        default=False, description="Held denying read and write sharing."
+        default=False, description="Reported held denying read and write sharing."
     )
 
     @model_validator(mode="after")
@@ -118,23 +150,28 @@ class ArtifactObservation(CustodyModel):
 
 
 class DirectoryObservation(CustodyModel):
-    """One held, anchored directory; every check is through its own handle."""
+    """One held, anchored directory as reported through its own handle."""
 
     identity: FileIdentity
+    name: str = Field(pattern=r"^[^\\/:*?\"<>|]+$", description="Final component.")
     reparse: bool
     local_fixed_ntfs: bool
     final_path_matches: bool = Field(
-        description="Handle's final path equals the expected admitted path now."
+        description="Reported: handle's final path equals the expected path."
     )
     delete_sharing_denied: bool
     anchor: FileIdentity | None
+    anchor_parent: FileIdentity | None
+    anchor_name: str | None
     anchor_exclusive: bool = Field(
-        description="Owned nonsecret anchor held without delete sharing."
+        description="Reported: anchor held without delete sharing."
     )
 
     @model_validator(mode="after")
     def check_admitted(self) -> "DirectoryObservation":
-        """Sharing alone is insufficient (v1.8); require a held nonempty anchor."""
+        """Sharing alone is insufficient (v1.8); require an in-place held anchor."""
+        if self.name in (".", ".."):
+            raise ValueError("custody_directory_name")
         if self.reparse:
             raise ValueError("custody_directory_reparse")
         if not self.local_fixed_ntfs:
@@ -145,6 +182,9 @@ class DirectoryObservation(CustodyModel):
             raise ValueError("custody_directory_not_held")
         if self.anchor is None or not self.anchor_exclusive:
             raise ValueError("custody_directory_unanchored")
+        # v1.9 protects only the directory the anchor keeps nonempty.
+        if self.anchor_parent != self.identity or self.anchor_name != ANCHOR_NAME:
+            raise ValueError("custody_anchor_misplaced")
         if self.anchor == self.identity:
             raise ValueError("custody_identity_collision")
         if self.anchor.volume != self.identity.volume:
@@ -161,15 +201,16 @@ class StoreObservation(CustodyModel):
 
     @model_validator(mode="after")
     def check_admitted(self) -> "StoreObservation":
-        """Require ordered roles, one volume and no sidecar without its main."""
+        """Fixed name, ordered roles, one volume, distinct objects, no orphan."""
+        if self.directory.name != self.store.directory_name():
+            raise ValueError("custody_directory_name")
         if tuple(a.role for a in self.artifacts) != tuple(ArtifactRole):
             raise ValueError("custody_artifact_roles")
-        for artifact in self.artifacts:
-            if (
-                artifact.identity is not None
-                and artifact.identity.volume != self.directory.identity.volume
-            ):
-                raise ValueError("custody_volume_mismatch")
+        identities = self.identities()
+        if len(set(identities)) != len(identities):
+            raise ValueError("custody_identity_collision")
+        if len({i.volume for i in identities}) != 1:
+            raise ValueError("custody_volume_mismatch")
         if self.artifacts[0].identity is None and any(
             a.identity is not None for a in self.artifacts[1:]
         ):
@@ -186,20 +227,50 @@ class StoreObservation(CustodyModel):
         return (self.directory.identity, self.directory.anchor, *present)
 
 
+class StageObservation(CustodyModel):
+    """One prepared stage as reported through the held maintenance directory."""
+
+    store: StoreRole
+    identity: FileIdentity
+    parent: FileIdentity
+    name: str
+    regular: bool
+    reparse: bool
+    links: int = Field(ge=0)
+    exclusive: bool = Field(description="Reported held denying read/write sharing.")
+
+    @model_validator(mode="after")
+    def check_admitted(self) -> "StageObservation":
+        """Fixed name; one held, unaliased regular file beside its parent."""
+        if self.name != self.store.stage_name():
+            raise ValueError("custody_stage_name")
+        if not self.regular or self.reparse or self.links != 1:
+            raise ValueError("custody_stage_unadmitted")
+        if not self.exclusive:
+            raise ValueError("custody_stage_not_excluded")
+        if self.parent == self.identity:
+            raise ValueError("custody_identity_collision")
+        if self.parent.volume != self.identity.volume:
+            raise ValueError("custody_volume_mismatch")
+        return self
+
+
 class PublicationStep(CustodyModel):
     """One journaled effect bound to exact held-directory and object identities.
 
-    ARCHIVE moves `moved` from the store directory into the maintenance
-    directory. CONFIRM records an absent-sidecar transition. PUBLISH moves the
-    stage from the maintenance directory to the main name, replacing exactly
-    `replaced` (or requiring absence when None).
+    ARCHIVE renames `moved` from `name` in the store directory to
+    `maintenance_name` in the maintenance directory. CONFIRM records an
+    absent-sidecar transition. PUBLISH renames the stage from
+    `maintenance_name` to `name`, replacing exactly `replaced` (or requiring
+    absence when None). A step describes; it never authorizes.
     """
 
-    phase: PublicationPhase
+    phase: JournalPhase
     store: StoreRole
     role: ArtifactRole
     action: PublicationAction
     name: str
+    maintenance_name: str | None
     store_directory: FileIdentity
     maintenance_directory: FileIdentity
     moved: FileIdentity | None
@@ -207,18 +278,33 @@ class PublicationStep(CustodyModel):
 
     @model_validator(mode="after")
     def check_consistent(self) -> "PublicationStep":
-        """Each action has exactly its own role and identity shape."""
+        """Phase table, fixed names, action shape and distinct objects."""
+        if self.phase.publication_target() != (self.store, self.role):
+            raise ValueError("custody_step_phase")
         if self.name != self.role.file_name():
             raise ValueError("custody_step_name")
         sidecar = self.role is not ArtifactRole.MAIN
         if self.action is PublicationAction.ARCHIVE_SIDECAR:
             valid = sidecar and self.moved is not None and self.replaced is None
+            expected_name = self.store.archive_name(self.role) if sidecar else None
         elif self.action is PublicationAction.CONFIRM_SIDECAR_ABSENT:
             valid = sidecar and self.moved is None and self.replaced is None
+            expected_name = None
         else:
             valid = not sidecar and self.moved is not None
+            expected_name = self.store.stage_name()
         if not valid:
             raise ValueError("custody_step_inconsistent")
+        if self.maintenance_name != expected_name:
+            raise ValueError("custody_step_name")
+        directories = (self.store_directory, self.maintenance_directory)
+        if directories[0] == directories[1]:
+            raise ValueError("custody_step_directories")
+        objects = tuple(i for i in (self.moved, self.replaced) if i is not None)
+        if len(set(objects)) != len(objects) or set(objects) & set(directories):
+            raise ValueError("custody_identity_collision")
+        if len({i.volume for i in (*directories, *objects)}) != 1:
+            raise ValueError("custody_volume_mismatch")
         return self
 
 
@@ -232,12 +318,14 @@ class CustodyManifest(CustodyModel):
 
     @model_validator(mode="after")
     def check_admitted(self) -> "CustodyManifest":
-        """Source present, destination wholly absent, distinct objects, one volume."""
+        """Bound operation, source present, destination absent, distinct, one volume."""
         if (
             self.identity.store is not StoreRole.IDENTITY
             or self.operations.store is not StoreRole.OPERATIONS
         ):
             raise ValueError("custody_store_roles")
+        if self.maintenance.name != str(self.operation_id):
+            raise ValueError("custody_operation_unbound")
         if self.identity.artifact(ArtifactRole.MAIN).identity is None:
             raise ValueError("custody_source_missing")
         if any(a.identity is not None for a in self.operations.artifacts):
@@ -259,53 +347,48 @@ class CustodyManifest(CustodyModel):
         )
 
     def confirm(self, observed: "CustodyManifest") -> None:
-        """Require an exactly unchanged re-observation; never adopt a difference."""
+        """Require an exactly equal re-observation; equality is not freshness."""
         if observed != self:
             raise CustodyRefused()
 
     def publication_plan(
-        self, identity_stage: FileIdentity, operations_stage: FileIdentity
+        self,
+        identity_stage: StageObservation,
+        operations_stage: StageObservation,
+        journal_phase: JournalPhase,
     ) -> tuple[PublicationStep, ...]:
-        """Derive the journal-ordered plan: each store's sidecars before its main.
+        """Derive the journal-ordered plan from STAGED: sidecars before each main.
 
-        Stages must be distinct new objects on the same volume. The plan is a
-        description, not permission: no publisher exists in this block.
+        Stages must be reported inside the held maintenance directory, distinct
+        from every admitted object and on its volume. A description only.
         """
+        if journal_phase is not JournalPhase.STAGED:
+            raise CustodyRefused()
         stages = (identity_stage, operations_stage)
         known = set(self.identities())
+        maintenance = self.maintenance.identity
         if (
-            identity_stage == operations_stage
-            or any(stage in known for stage in stages)
-            or any(stage.volume != self.maintenance.identity.volume for stage in stages)
+            identity_stage.store is not StoreRole.IDENTITY
+            or operations_stage.store is not StoreRole.OPERATIONS
+            or identity_stage.identity == operations_stage.identity
+            or any(s.parent != maintenance for s in stages)
+            or any(s.identity in known for s in stages)
+            or any(s.identity.volume != maintenance.volume for s in stages)
         ):
             raise CustodyRefused()
         ordered = (
-            (
-                self.operations,
-                operations_stage,
-                (
-                    PublicationPhase.OPERATIONS_WAL_ARCHIVED,
-                    PublicationPhase.OPERATIONS_SHM_ARCHIVED,
-                    PublicationPhase.OPERATIONS_PUBLISHED,
-                ),
-            ),
-            (
-                self.identity,
-                identity_stage,
-                (
-                    PublicationPhase.IDENTITY_WAL_ARCHIVED,
-                    PublicationPhase.IDENTITY_SHM_ARCHIVED,
-                    PublicationPhase.IDENTITY_PUBLISHED,
-                ),
-            ),
+            (self.operations, operations_stage, JournalPhase.OPERATIONS_WAL_ARCHIVED),
+            (self.identity, identity_stage, JournalPhase.IDENTITY_WAL_ARCHIVED),
         )
+        phases = tuple(JournalPhase)
         steps = []
-        for store, stage, phases in ordered:
-            for role, phase in zip((ArtifactRole.WAL, ArtifactRole.SHM), phases):
+        for store, stage, first in ordered:
+            start = phases.index(first)
+            for offset, role in enumerate((ArtifactRole.WAL, ArtifactRole.SHM)):
                 present = store.artifact(role).identity
                 steps.append(
                     PublicationStep(
-                        phase=phase,
+                        phase=phases[start + offset],
                         store=store.store,
                         role=role,
                         action=(
@@ -314,6 +397,9 @@ class CustodyManifest(CustodyModel):
                             else PublicationAction.CONFIRM_SIDECAR_ABSENT
                         ),
                         name=role.file_name(),
+                        maintenance_name=(
+                            store.store.archive_name(role) if present else None
+                        ),
                         store_directory=store.directory.identity,
                         maintenance_directory=self.maintenance.identity,
                         moved=present,
@@ -322,14 +408,15 @@ class CustodyManifest(CustodyModel):
                 )
             steps.append(
                 PublicationStep(
-                    phase=phases[2],
+                    phase=phases[start + 2],
                     store=store.store,
                     role=ArtifactRole.MAIN,
                     action=PublicationAction.PUBLISH_MAIN,
                     name=ArtifactRole.MAIN.file_name(),
+                    maintenance_name=store.store.stage_name(),
                     store_directory=store.directory.identity,
                     maintenance_directory=self.maintenance.identity,
-                    moved=stage,
+                    moved=stage.identity,
                     replaced=store.artifact(ArtifactRole.MAIN).identity,
                 )
             )

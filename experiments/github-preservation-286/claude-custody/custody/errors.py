@@ -1,4 +1,4 @@
-"""Safe custody refusal; mirrors the production maintenance refusal contract."""
+"""Safe custody refusals; mirror the production maintenance refusal contract."""
 
 
 class CustodyRefused(ValueError):
@@ -18,4 +18,24 @@ class CustodyRefused(ValueError):
 
     def __reduce__(self):
         """Round-trip the fixed refusal without admitting arbitrary diagnostics."""
+        return type(self), ()
+
+
+class CustodyTransportError(OSError):
+    """A transport cannot report a supported, certain observation.
+
+    Transport-domain failures are OSError: native call failures, or this
+    error for unsupported/uncertain results that have no native error. It
+    carries no arguments and is always translated to CustodyRefused by
+    admission. Any other exception from a transport is a defect, not domain.
+    """
+
+    code = "operational_maintenance_refused"
+
+    def __init__(self) -> None:
+        """Carry no native diagnostics."""
+        super().__init__()
+
+    def __reduce__(self):
+        """Round-trip without arguments."""
         return type(self), ()

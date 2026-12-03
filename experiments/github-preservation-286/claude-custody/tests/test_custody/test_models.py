@@ -2,28 +2,34 @@
 
 import pickle
 import unittest
+from uuid import UUID
 
 from pydantic import ValidationError
 
-from custody.errors import CustodyRefused
+from custody.errors import CustodyRefused, CustodyTransportError
 from custody.models import (
     ArtifactObservation,
     ArtifactRole,
     CustodyManifest,
     FileIdentity,
+    JournalPhase,
     PublicationAction,
+    PublicationStep,
     StoreObservation,
     StoreRole,
 )
+from tests.custody_support.fixtures import plan
 from tests.custody_support.observations import (
     OPERATION_ID,
     absent,
     destination_store,
     directory,
     identity,
+    maintenance,
     manifest,
     present,
     source_store,
+    stage,
 )
 
 
@@ -66,77 +72,135 @@ class DirectoryObservationTest(unittest.TestCase):
             (dict(delete_sharing_denied=False), "directory_not_held"),
             (dict(anchor=None, anchor_exclusive=False), "directory_unanchored"),
             (dict(anchor_exclusive=False), "directory_unanchored"),
-            (dict(anchor=identity(5)), "identity_collision"),
+            # v1.9 protects only the directory its anchor keeps nonempty.
+            (dict(anchor_parent=identity(99)), "anchor_misplaced"),
+            (dict(anchor_parent=None), "anchor_misplaced"),
+            (dict(anchor_name="other"), "anchor_misplaced"),
+            (dict(anchor=identity(5), anchor_parent=identity(5)), "collision"),
             (dict(anchor=identity(1005, volume=8)), "volume_mismatch"),
         )
         for changes, code in cases:
             with self.subTest(code=code):
                 with self.assertRaisesRegex(ValidationError, code):
-                    directory(5, **changes)
+                    directory(5, "langflow", **changes)
+
+    def test_refuses_relative_or_multi_component_names(self):
+        for name in ("..", ".", "a\\b", "a/b", "C:x", ""):
+            with self.subTest(name=name):
+                with self.assertRaises(ValidationError):
+                    directory(5, name)
 
 
 class StoreObservationTest(unittest.TestCase):
+    def store(self, artifacts, name="langflow"):
+        return StoreObservation(
+            store=StoreRole.IDENTITY,
+            directory=directory(10, name),
+            artifacts=artifacts,
+        )
+
+    def test_requires_fixed_directory_name(self):
+        with self.assertRaisesRegex(ValidationError, "directory_name"):
+            self.store(tuple(absent(role) for role in ArtifactRole), name="operations")
+
     def test_requires_exact_role_order(self):
         with self.assertRaisesRegex(ValidationError, "artifact_roles"):
-            StoreObservation(
-                store=StoreRole.IDENTITY,
-                directory=directory(10),
-                artifacts=(
+            self.store(
+                (
                     present(ArtifactRole.MAIN, 11),
                     absent(ArtifactRole.SHM),
                     absent(ArtifactRole.WAL),
-                ),
+                )
             )
 
     def test_refuses_sidecar_without_main(self):
         with self.assertRaisesRegex(ValidationError, "orphan_sidecar"):
-            StoreObservation(
-                store=StoreRole.OPERATIONS,
-                directory=directory(20),
-                artifacts=(
+            self.store(
+                (
                     absent(ArtifactRole.MAIN),
-                    present(ArtifactRole.WAL, 22),
+                    present(ArtifactRole.WAL, 12),
                     absent(ArtifactRole.SHM),
-                ),
+                )
             )
 
     def test_refuses_artifact_on_another_volume(self):
         with self.assertRaisesRegex(ValidationError, "volume_mismatch"):
-            StoreObservation(
-                store=StoreRole.IDENTITY,
-                directory=directory(10),
-                artifacts=(
+            self.store(
+                (
                     present(ArtifactRole.MAIN, 11, volume=8),
                     absent(ArtifactRole.WAL),
                     absent(ArtifactRole.SHM),
-                ),
+                )
             )
+
+    def test_refuses_aliased_objects_within_one_store(self):
+        for aliased in (11, 10, 1010):
+            with self.subTest(aliased=aliased):
+                with self.assertRaisesRegex(ValidationError, "identity_collision"):
+                    self.store(
+                        (
+                            present(ArtifactRole.MAIN, 11),
+                            present(ArtifactRole.WAL, aliased),
+                            absent(ArtifactRole.SHM),
+                        )
+                    )
+
+
+class StageObservationTest(unittest.TestCase):
+    def test_admits_held_stage_at_fixed_name(self):
+        self.assertEqual(stage(StoreRole.IDENTITY, 40).name, "identity-flow.db.stage")
+
+    def test_refuses_unadmitted_stage_reports(self):
+        cases = (
+            (dict(name="flow.db"), "stage_name"),
+            (dict(name="operations-flow.db.stage"), "stage_name"),
+            (dict(links=2), "stage_unadmitted"),
+            (dict(reparse=True), "stage_unadmitted"),
+            (dict(regular=False), "stage_unadmitted"),
+            (dict(exclusive=False), "stage_not_excluded"),
+            (dict(parent=identity(40)), "identity_collision"),
+            (dict(parent=identity(30, volume=8)), "volume_mismatch"),
+        )
+        for changes, code in cases:
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(ValidationError, code):
+                    stage(StoreRole.IDENTITY, 40, **changes)
 
 
 class CustodyManifestTest(unittest.TestCase):
+    def build(self, **changes):
+        values = dict(
+            operation_id=OPERATION_ID,
+            identity=source_store(),
+            operations=destination_store(),
+            maintenance=maintenance(),
+        )
+        values.update(changes)
+        return CustodyManifest(**values)
+
     def test_admits_present_source_and_empty_destination(self):
         for wal, shm in ((True, True), (True, False), (False, False)):
             with self.subTest(wal=wal, shm=shm):
                 manifest(wal, shm)
 
+    def test_binds_maintenance_directory_to_operation(self):
+        other = maintenance(name=str(UUID(int=1)))
+        with self.assertRaisesRegex(ValidationError, "operation_unbound"):
+            self.build(maintenance=other)
+
     def test_refuses_missing_source_main(self):
         empty = StoreObservation(
             store=StoreRole.IDENTITY,
-            directory=directory(10),
+            directory=directory(10, "langflow"),
             artifacts=tuple(absent(role) for role in ArtifactRole),
         )
         with self.assertRaisesRegex(ValidationError, "source_missing"):
-            CustodyManifest(
-                operation_id=OPERATION_ID,
-                identity=empty,
-                operations=destination_store(),
-                maintenance=directory(30),
-            )
+            self.build(identity=empty)
 
     def test_never_adopts_an_occupied_destination(self):
         occupied = StoreObservation(
             store=StoreRole.OPERATIONS,
-            directory=directory(20),
+            directory=directory(20, "operations"),
             artifacts=(
                 present(ArtifactRole.MAIN, 21),
                 absent(ArtifactRole.WAL),
@@ -144,50 +208,31 @@ class CustodyManifestTest(unittest.TestCase):
             ),
         )
         with self.assertRaisesRegex(ValidationError, "destination_occupied"):
-            CustodyManifest(
-                operation_id=OPERATION_ID,
-                identity=source_store(),
-                operations=occupied,
-                maintenance=directory(30),
-            )
+            self.build(operations=occupied)
 
     def test_refuses_swapped_store_roles(self):
         with self.assertRaisesRegex(ValidationError, "store_roles"):
-            CustodyManifest(
-                operation_id=OPERATION_ID,
-                identity=destination_store(),
-                operations=source_store(),
-                maintenance=directory(30),
-            )
+            self.build(identity=destination_store(), operations=source_store())
 
-    def test_refuses_aliased_objects(self):
+    def test_refuses_objects_aliased_across_stores(self):
         # The maintenance directory reported as the same object as the source dir.
         with self.assertRaisesRegex(ValidationError, "identity_collision"):
-            CustodyManifest(
-                operation_id=OPERATION_ID,
-                identity=source_store(),
-                operations=destination_store(),
-                maintenance=directory(10),
-            )
+            self.build(maintenance=maintenance(10))
 
     def test_refuses_cross_volume_maintenance(self):
-        other = directory(
-            30, identity=identity(30, volume=8), anchor=identity(1030, volume=8)
+        other = maintenance(
+            identity=identity(30, volume=8),
+            anchor=identity(1030, volume=8),
+            anchor_parent=identity(30, volume=8),
         )
         with self.assertRaisesRegex(ValidationError, "volume_mismatch"):
-            CustodyManifest(
-                operation_id=OPERATION_ID,
-                identity=source_store(),
-                operations=destination_store(),
-                maintenance=other,
-            )
+            self.build(maintenance=other)
 
     def test_confirm_requires_exact_reobservation(self):
         admitted = manifest()
         admitted.confirm(manifest())
-        changed = admitted.model_copy(update={"maintenance": directory(31)})
         with self.assertRaises(CustodyRefused):
-            admitted.confirm(changed)
+            admitted.confirm(manifest(wal=False))
 
 
 class PublicationPlanTest(unittest.TestCase):
@@ -201,56 +246,156 @@ class PublicationPlanTest(unittest.TestCase):
             "identity_shm_archived",
             "identity_published",
         ]
-        plan = manifest().publication_plan(identity(40), identity(41))
-        self.assertEqual([step.phase.value for step in plan], expected)
+        self.assertEqual([step.phase.value for step in plan()], expected)
+
+    def test_requires_staged_journal_phase(self):
+        admitted = manifest()
+        for phase in JournalPhase:
+            if phase is JournalPhase.STAGED:
+                continue
+            with self.subTest(phase=phase):
+                with self.assertRaises(CustodyRefused):
+                    admitted.publication_plan(
+                        stage(StoreRole.IDENTITY, 40),
+                        stage(StoreRole.OPERATIONS, 41),
+                        phase,
+                    )
 
     def test_destination_records_absent_sidecars_and_requires_absent_main(self):
-        plan = manifest().publication_plan(identity(40), identity(41))
+        steps = plan()[:3]
         self.assertEqual(
-            [step.action for step in plan[:3]],
+            [step.action for step in steps],
             [
                 PublicationAction.CONFIRM_SIDECAR_ABSENT,
                 PublicationAction.CONFIRM_SIDECAR_ABSENT,
                 PublicationAction.PUBLISH_MAIN,
             ],
         )
-        self.assertEqual(plan[2].moved, identity(41))
-        self.assertIsNone(plan[2].replaced)
-        self.assertEqual(plan[2].store_directory, identity(20))
+        self.assertEqual([s.maintenance_name for s in steps[:2]], [None, None])
+        publish = steps[2]
+        self.assertEqual(publish.moved, identity(41))
+        self.assertIsNone(publish.replaced)
+        self.assertEqual(publish.store_directory, identity(20))
+        self.assertEqual(publish.maintenance_name, "operations-flow.db.stage")
 
     def test_source_archives_each_present_sidecar_before_its_main(self):
-        plan = manifest(wal=True, shm=False).publication_plan(
-            identity(40), identity(41)
-        )
-        archive, confirm, publish = plan[3:]
+        archive, confirm, publish = plan(wal=True, shm=False)[3:]
         self.assertEqual(archive.action, PublicationAction.ARCHIVE_SIDECAR)
         self.assertEqual(archive.moved, identity(12))
         self.assertEqual(archive.name, "flow.db-wal")
+        self.assertEqual(archive.maintenance_name, "identity-flow.db-wal.archived")
         self.assertEqual(archive.maintenance_directory, identity(30))
         self.assertEqual(confirm.action, PublicationAction.CONFIRM_SIDECAR_ABSENT)
         self.assertEqual(confirm.name, "flow.db-shm")
         self.assertEqual(publish.replaced, identity(11))
         self.assertEqual(publish.moved, identity(40))
+        self.assertEqual(publish.maintenance_name, "identity-flow.db.stage")
         self.assertEqual(publish.store_directory, identity(10))
 
-    def test_refuses_reused_or_cross_volume_stages(self):
+    def test_refuses_misplaced_reused_or_cross_volume_stages(self):
         admitted = manifest()
-        for stages in (
-            (identity(40), identity(40)),
-            (identity(11), identity(41)),
-            (identity(40), identity(1030)),
-            (identity(40), identity(41, volume=8)),
-        ):
+        cases = (
+            (stage(StoreRole.IDENTITY, 40), stage(StoreRole.OPERATIONS, 40)),
+            (stage(StoreRole.IDENTITY, 11), stage(StoreRole.OPERATIONS, 41)),
+            (stage(StoreRole.IDENTITY, 40), stage(StoreRole.OPERATIONS, 1030)),
+            (stage(StoreRole.OPERATIONS, 40), stage(StoreRole.OPERATIONS, 41)),
+            (
+                stage(StoreRole.IDENTITY, 40, parent=identity(10)),
+                stage(StoreRole.OPERATIONS, 41),
+            ),
+            (
+                stage(StoreRole.IDENTITY, 40),
+                stage(
+                    StoreRole.OPERATIONS,
+                    41,
+                    identity=identity(41, volume=8),
+                    parent=identity(30, volume=8),
+                ),
+            ),
+        )
+        for stages in cases:
             with self.subTest(stages=stages):
                 with self.assertRaises(CustodyRefused):
-                    admitted.publication_plan(*stages)
+                    admitted.publication_plan(*stages, JournalPhase.STAGED)
 
 
-class CustodyRefusedTest(unittest.TestCase):
-    def test_exposes_only_fixed_code_and_round_trips(self):
-        error = pickle.loads(pickle.dumps(CustodyRefused()))
-        self.assertEqual(str(error), "operational_maintenance_refused")
-        self.assertEqual(error.code, "operational_maintenance_refused")
+class PublicationStepTest(unittest.TestCase):
+    def rebuild(self, step, **changes):
+        return PublicationStep(**{**dict(step), **changes})
+
+    def test_every_planned_step_revalidates_standalone(self):
+        for step in plan(wal=True, shm=False):
+            with self.subTest(phase=step.phase):
+                self.assertEqual(self.rebuild(step), step)
+
+    def test_phase_table_binds_store_and_role(self):
+        wal = plan()[0]  # operations WAL, absent.
+        cases = (
+            dict(phase=JournalPhase.IDENTITY_PUBLISHED),
+            dict(phase=JournalPhase.STAGED),
+            dict(phase=JournalPhase.OPERATIONS_SHM_ARCHIVED),
+            dict(store=StoreRole.IDENTITY),
+        )
+        for changes in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValidationError, "step_phase"):
+                    self.rebuild(wal, **changes)
+
+    def test_refuses_wrong_action_shape_and_names(self):
+        steps = plan(wal=True, shm=False)
+        archive, confirm, publish = steps[3:]
+        cases = (
+            (publish, dict(action=PublicationAction.CONFIRM_SIDECAR_ABSENT)),
+            (archive, dict(action=PublicationAction.PUBLISH_MAIN)),
+            (confirm, dict(moved=identity(13))),
+        )
+        for step, changes in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValidationError, "step_inconsistent"):
+                    self.rebuild(step, **changes)
+        named = (
+            (archive, dict(maintenance_name="identity-flow.db.stage")),
+            (archive, dict(maintenance_name=None)),
+            (confirm, dict(maintenance_name="identity-flow.db-shm.archived")),
+            (publish, dict(maintenance_name="operations-flow.db.stage")),
+            (publish, dict(name="flow.db-wal")),
+        )
+        for step, changes in named:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValidationError, "step_name"):
+                    self.rebuild(step, **changes)
+
+    def test_refuses_aliased_directories_and_objects(self):
+        archive, _, publish = plan(wal=True, shm=False)[3:]
+        with self.assertRaisesRegex(ValidationError, "step_directories"):
+            self.rebuild(publish, maintenance_directory=identity(10))
+        cases = (
+            (publish, dict(moved=identity(11))),
+            (publish, dict(replaced=identity(30))),
+            (archive, dict(moved=identity(10))),
+            (archive, dict(moved=identity(30))),
+        )
+        for step, changes in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValidationError, "identity_collision"):
+                    self.rebuild(step, **changes)
+
+    def test_refuses_cross_volume_effect(self):
+        publish = plan()[5]
+        with self.assertRaisesRegex(ValidationError, "volume_mismatch"):
+            self.rebuild(publish, moved=identity(40, volume=8))
+
+
+class ErrorContractTest(unittest.TestCase):
+    def test_refusals_expose_only_fixed_code_and_round_trip(self):
+        for error_type in (CustodyRefused, CustodyTransportError):
+            with self.subTest(error_type=error_type):
+                error = pickle.loads(pickle.dumps(error_type()))
+                self.assertIsInstance(error, error_type)
+                self.assertEqual(error.code, "operational_maintenance_refused")
+        self.assertEqual(str(CustodyRefused()), "operational_maintenance_refused")
+        self.assertEqual(CustodyTransportError().args, ())
+        self.assertTrue(issubclass(CustodyTransportError, OSError))
 
 
 if __name__ == "__main__":

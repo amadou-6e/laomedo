@@ -1,124 +1,98 @@
-# Handoff: Claude custody candidate (#286 / draft PR 287)
+# Handoff: Claude custody candidate (#286 / draft PR 287), revision 2
 
-**Reviewer status:** fully unreviewed, reviewer pending. I cannot approve my own
-work.
+**Reviewer status:**
+- The independent review of `67a27715..dd07ee9c` returned **changes requested**.
+- This revision addresses CU-1..CU-6 and the D-A/D-B framing.
+- It is not reviewed yet: **recheck pending**.
+- I cannot approve my own work.
 
-## Exact revisions
+## Revisions
 
 | Item | Revision |
 |---|---|
-| exp checkout base | `67a277155dde32809d111c87b4e7eb0454add34f` (uncommitted additions only) |
-| Production read (bounded copy) | `7b4bebb52721714f504f8cda6f401b6e771482d9` (feat286) |
-| Specs referenced | `18209a4cbf6b77129b6d99b6b01159ff21b45412` (via `node-contract.md` copy) |
+| Reviewed head / this revision's base | `dd07ee9c` (uncommitted edits on top) |
+| Production read (bounded copy) | `7b4bebb52721714f504f8cda6f401b6e771482d9` |
+| Specs | `18209a4cbf6b77129b6d99b6b01159ff21b45412` (via `node-contract.md` copy) |
 
-## Changed paths (all new)
+## Finding dispositions (each checked against the code before editing)
+
+| Finding | Confirmed | Disposition |
+|---|---|---|
+| CU-1 step underconstrained | yes | `JournalPhase.publication_target()` binds each phase to one store and role. The step also checks fixed names, action shape, distinct directories, that moved/replaced are distinct from each other and from the directories, and one volume. Standalone-step tests added. |
+| CU-2 implicit prerequisites | yes | New `StageObservation` (fixed name, held, regular, `links == 1`, parent). Stages must sit in the maintenance directory. Fixed stage/archive names in `settings.py`; steps carry `maintenance_name`. `CustodyAdmission.plan` requires the bound operation UUID, a `staged` journal, a new equal re-observation, then stage observations. Docs state that equality is not freshness and no flag creates custody. |
+| CU-3 anchor/operation binding | yes | `DirectoryObservation` adds `name`, `anchor_parent`, `anchor_name`. The anchor must be a `custody-anchor` child of the same directory. Store directory names are fixed. The maintenance name must equal the operation UUID. All of these are still transport-reported (P1). |
+| CU-4 store aliases | yes | `StoreObservation` refuses duplicate identities and mixed volumes within one store. |
+| CU-5 partial sanitising | yes | No blanket catch. I defined the transport domain explicitly: `OSError`, including the new argument-free `CustodyTransportError`. Domain errors and `ValidationError` become `CustodyRefused`. Other exceptions are defects and propagate; a test pins this boundary. README states the CLI boundary owns presentation. |
+| CU-6 contradictory docs | yes | README "Checks" now cites `CHECKS.md` for the previous revision, states that this revision is unrun, and uses the coordinator's actual command. `CHECKS.md` is listed below as coordinator-authored; I did not edit it. |
+| D-B framing | yes | Not an owner decision. The current journal's replace plus the verified backup meets the contract. Archiving the old main is a technical hardening option for future publisher review; it is not adopted. |
+| D-A framing | yes | Apply stays disabled under the existing contract. No weaker default and no owner question. Hostile same-user resistance remains an open prerequisite (P7). |
+
+## Changed paths (this revision)
 
 All paths are under `experiments/github-preservation-286/claude-custody/`:
 
-- `README.md`, `HANDOFF.md`
-- `custody/`: `__init__.py`, `settings.py`, `errors.py`, `models.py`,
-  `transport.py`, `admission.py`
-- `tests/`: `__init__.py`, `custody_support/{__init__,observations,fake_transport}.py`,
-  `test_custody/{__init__,test_models,test_admission}.py`
+- **Docs:** `README.md` (revised first), `HANDOFF.md`
+- **`custody/`:** `settings.py`, `errors.py`, `models.py`, `transport.py`,
+  `admission.py`
+- **`tests/custody_support/`:** `observations.py`, `fake_transport.py`
+- **`tests/test_custody/`:** `test_models.py`, `test_admission.py`
+- **Unchanged:** `custody/__init__.py`, the test package `__init__.py` files and
+  `CHECKS.md` (coordinator-authored)
 
-Nothing outside that directory was modified. No commit or push was made.
+There were no commits, pushes or edits outside this directory.
 
-## Completed reads
+## Completed reads (this revision)
 
-**From the experiment:**
-- `experiments/github-preservation-286/README.md`
-- `probe.py` (in full)
-- `v1.8-native-observation.json`, `v1.9-native-observation.json`
+- `.local/claude-preservation-input/independent-review.md`
+- `CHECKS.md`
+- the current `custody/models.py`
 
-**From `.local/claude-preservation-input/`:**
-- `TASK.md`, `journal-review.md`, `prior-preservation-plan.md`, `node-contract.md`
-- `production/AGENTS.md`
-- maintenance `README.md`, `models.py`, `errors.py`, `journal.py`, `settings.py`, `utils.py`
-- `host/private_state/utils.py`, `host/private_state/windows.py`
+I'd already read the remaining sources earlier in this session.
 
-**Not read:**
-- `empty-mcp.json`
-- v1–v1.7 observation JSONs (I used the README's summary of them)
-- `private_state/models.py` and `errors.py` (not in the packet)
+## Checks
 
-## Checks NOT run
-
-No tests, formatter (Black), type check or import check were run. The tools
-cannot execute commands. Pydantic behaviour, including strict-mode handling of
-nested instances and the validator names, is reasoned about, not observed. No
-native, filesystem, SQLite or probe execution took place.
-
-## Remaining safety questions
-
-1. **Hostile same-user resistance is impossible at this layer.** README item 6
-   explains why. Apply must stay disabled until the owner picks a boundary.
-2. **Main-file replacement destroys the original main file object.**
-   Replace-by-rename (current journal) removes it once handles close. Every row
-   survives only in the BACKED_UP snapshot/backup.
-   - **Safer alternative:** archive the old main by handle into
-     `maintenance/<op>/`, then publish without a replace flag. The original
-     object would be retained, and a concurrent creation would be detected
-     instead of overwritten.
-   - **Cost:** this needs a new journal phase in reviewed production code.
-3. **The name is only checked once for absence.** After a sidecar is archived or
-   confirmed absent, nothing holds its name until the main is published.
-   - SQLite cannot create a sidecar while the main is held (v1.3), but a
-     non-SQLite same-user process could.
-   - **Proposal:** re-enumerate through the held directory handle after
-     publication, under exclusion, and refuse if any sidecar appears.
-   - Placeholder files were considered and rejected as more complex. A reviewer
-     should confirm this.
-4. **Per-step expected-state projection for the reconciler is not designed
-   yet.** `confirm` covers only the state before the first step.
-5. **ACL verification is by path.** `GetNamedSecurityInfo` should become
-   handle-based (`GetSecurityInfo`) under custody.
-
-## Owner decisions needed
-
-- **D-A (threat model):** choose one of:
-  - (a) Accept "cooperative/accidental concurrency prevented, hostile same-user
-    only detected" as the supported claim for the personal apply. This narrows
-    the claim, so it needs your explicit approval.
-  - (b) Provide a distinct OS principal or service account that owns the state
-    root. This is a deployment and ownership change.
-  - (c) Keep apply disabled.
-
-  **Recommendation:** (a), with apply executed only in an owner-confirmed
-  session where no other of your processes run. Item (b) is the only real
-  prevention, if you ever need it.
-- **D-B:** whether to add the "archive old main, then publish without replace"
-  phase (question 2) to the production journal.
+- **Previous revision:** `CHECKS.md` records 24 passing tests and Black.
+- **This revision:** no tests, Black or import check has been run. The tools
+  can't execute commands.
+- **Formatting:** I wrote to Black's style, but the pinned formatter may still
+  reflow some lines.
+- **No native work:** no native, filesystem, SQLite or probe operation was
+  performed or added.
 
 ## Next executable verification steps
 
-1. Coordinator runs the unittest command from the README with an interpreter
-   that has pydantic v2, then runs Black on the directory.
-2. An independent reviewer assesses this design, the code and the threat-model
-   claim.
-3. After approval, a new bounded fixture protocol (v2.0, written before
-   collection) tests P2, P3 and P4 inside a marked temporary root only. The
-   `RootDirectory` rename and the junction on a fixture ancestor must be
-   created only in owned temp directories. This needs explicit approval
-   because it creates reparse points.
-4. Only then: native `CustodyTransport`, review, and extraction into production
-   with `MaintenancePhase`/`MaintenanceError`.
+1. From this directory:
+   `C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -B -m unittest discover -s tests -t . -v`
+2. Then the pinned `black .` and `black --check --diff --no-cache .`. Record the
+   results in `CHECKS.md`.
+3. Independent focused recheck of CU-1..CU-6 and the D-A/D-B wording.
+4. Later, a written-before-collection fixture protocol for P2–P4 inside a marked
+   temporary root only. It needs its own approval, because it creates reparse
+   points.
+
+## Remaining safety questions (technical, not owner gates)
+
+- P1–P8 in the README, all native and unproved.
+- Per-step expected-state projection for the publisher and reconciler. `confirm`
+  holds only before step one.
+- Sidecar re-creation between the absence check and publication (P8).
+- ACL verification by handle.
 
 ## Where we are
 
-A pure admission manifest and publication-plan candidate exists, with inert
-tests. It narrows the custody claim to handle-relative effects plus
-detect-and-refuse. Nothing has been run or reviewed, and there is no native
-transport.
+The pure models now bind phases, names, anchors, the operation, stages and the
+journal precondition. They refuse inconsistent reports, and the transport error
+domain is explicit. Apply remains disabled under the existing contract, and all
+native protection is unproved.
 
 ## Still open
 
-- Hostile same-user boundary (D-A)
-- Main-file archive phase (D-B)
-- Native proofs P1–P6
-- Reconciler step projection
-- Handle-based ACL verification
+- Coordinator test and format run
+- Independent recheck
+- Native proofs P1–P8
+- Step projection for the publisher/reconciler
 
 ## Next step
 
-The coordinator runs the inert tests, and an independent reviewer reviews this
-candidate. Meanwhile the owner answers D-A and D-B.
+The coordinator runs the unittest and Black commands above, then requests the
+independent focused recheck.
