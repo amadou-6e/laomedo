@@ -10,3 +10,4 @@ STAGE_SUFFIX = ".stage"
 ARCHIVE_SUFFIX = ".archived"
 PUBLICATION_NAME = "publication.json"
 PUBLICATION_PENDING_NAME = "publication.json.pending"
+MAX_PUBLICATION_RECORD_BYTES = 65536

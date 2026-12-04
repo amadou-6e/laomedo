@@ -106,6 +106,47 @@ object at L15, in addition to the separate backup of its rows.
 tables (10 phases) for four scenarios: WAL+SHM, WAL only, none, and SHM only. It
 does not derive expectations from `expected()`.
 
+## Publication-record codec (pure; unreviewed)
+
+**Status:** source only. Its checks have **not been run**, and the delta is
+**fully unreviewed — reviewer pending**. No file is read, written, flushed or
+renamed; the native record fixture is a separate, future packet.
+
+| Method | Outcome |
+|---|---|
+| `PublicationRecord.to_record_bytes()` | Canonical UTF-8 `model_dump_json()` bytes. Raises `CustodyRefused` if they would exceed `MAX_PUBLICATION_RECORD_BYTES` (65536, a fixed protocol value in `settings.py`, not configurable). |
+| `PublicationRecord.parse_record(raw, expected_operation_id, held_identity)` | Returns the validated v2 record, or raises `CustodyRefused` (fixed code, suppressed cause, no input echoed). See the checks below. |
+
+**`parse_record` checks, in order:**
+1. `raw` must be exactly `bytes`. A `str`, `bytearray` or `memoryview` is
+   refused, never converted.
+2. The size is checked **before** any parsing.
+3. Strict UTF-8.
+4. Structural JSON check: a top-level object and integer version token, no duplicate keys at any depth, no
+   `NaN`/`Infinity`, no trailing data.
+5. The same bytes go through `model_validate_json`, so all strict model
+   validation applies, including `version: Literal[2]`.
+6. Two bindings, both required:
+   - `operation_id == expected_operation_id` (the journal's UUID)
+   - `record_identity == held_identity` (the exact R observed through the held
+     handle)
+
+   The UUID and R are separate typed fields; the UUID does not encode R.
+
+Decoder `UnicodeDecodeError`, `json.JSONDecodeError`, `RecursionError` and Pydantic `ValidationError`
+are translated. Programming defects propagate. Constructing `PublicationRecord`
+directly still raises `ValidationError`; only `parse_record` translates it.
+
+**Limits:**
+- There is no self-hash or authentication.
+- It cannot detect a rewrite of the same object, and it proves no freshness,
+  custody or authenticity (P7a stays open).
+- A missing record is the caller's case and is always stopped. A malformed or
+  unknown-version record maps to `unobservable` at a future invocation boundary.
+- There is no retry, rollback or delete.
+
+**Tests:** `tests/test_custody/test_record_codec.py`.
+
 ## Raw reports and classification (reconciliation design §3.2, §4)
 
 **Status:** this block is independently approved through `19440243`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
@@ -456,3 +497,11 @@ maintenance README47-49 addresses filesystem substitution, not generic host
 compromise. This corrects an experimental attribution error, not the requirements.
 The model's self-reported R remains no proof of record authenticity; native
 record custody and all required exclusion/isolation acceptance remain unproved.
+
+Codec coordinator corrections: structural parsing translates decoder recursion
+and integer-digit-limit refusals into the same safe domain refusal, without
+catching programming errors in model validation. The raw version must be a JSON
+integer before Literal[2] validation; this prevents Literal equality accepting
+2.0. Test helpers are methods on their owning TestCase (no mixed class/function
+module). Uppercase mutation uses an anchor ID containing A-F and rejects no-op
+mutations. These are current input-boundary checks, not compatibility states.

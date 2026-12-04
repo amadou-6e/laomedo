@@ -169,3 +169,23 @@ AV1-AV4 documentation corrections: unknown-version coverage99 only, actual check
 status, archive-main naming/object table and v2 oracle attribution, UTF8 encoding.
 No executable change after reviewed44caf5df except test docstring attribution.
 Documentation correction recheck pending. Apply remains incomplete and disabled.
+
+
+## Publication-record codec delta — pending
+
+File-only session 4e1178e7 added `PublicationRecord.to_record_bytes()` /
+`parse_record()`, `MAX_PUBLICATION_RECORD_BYTES` and `test_record_codec.py`.
+The author ran no checks. Coordinator subsequently inspected/completed the
+source and ran actual current checks:83puretestsPASS0.328s/no skips;
+Black26.10.1 format/check/diff/no-cache19filesPASS;gitdiffcheckPASS. Current source
+is fully unreviewed - reviewer pending. No native fixture, IO or production change.
+
+Coordinator corrections: decimal-digit-limit JSON ValueError translated inside
+integerhook, decoder RecursionError isolated from model-programming defects,
+rawversionintkind required (Literal2 alone accepts2.0), actualuppercase anchorID
+containingA-F, no-op mutations refused, no modulefunctions mixed withtestclasses.
+Removed patched-smallserializer-limit test as implementation-mirroring; actual
+64KiB raw ceiling and canonical serialized lengths are exercised. Roundtrips cover
+all4sidecars, independentpayloadshape, wrongUUID/R, unknown99, malformedJSON/UTF8,
+nestedduplicates, overflow/nonfinite values, invalidtypes/fields, depthrefusal,
+and programming defects propagated. No selfhash/auth/freshness guarantee claimed.

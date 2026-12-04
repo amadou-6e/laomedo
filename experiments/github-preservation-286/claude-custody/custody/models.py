@@ -7,10 +7,12 @@ true or fresh, and grant no authority to publish.
 """
 
 from enum import Enum
+import json
+import math
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from custody.errors import CustodyRefused
 from custody.settings import (
@@ -18,6 +20,7 @@ from custody.settings import (
     ARCHIVE_SUFFIX,
     IDENTITY_DIRECTORY,
     MAIN_NAME,
+    MAX_PUBLICATION_RECORD_BYTES,
     OPERATIONS_DIRECTORY,
     PUBLICATION_NAME,
     PUBLICATION_PENDING_NAME,
@@ -633,6 +636,82 @@ class PublicationRecord(CustodyModel):
         if self.record_identity.volume != self.manifest.maintenance.identity.volume:
             raise ValueError("custody_volume_mismatch")
         return self
+
+    def to_record_bytes(self) -> bytes:
+        """Canonical UTF-8 JSON of this record, bounded by the protocol ceiling.
+
+        Not a self-hash or signature; it proves nothing about the file it lands in.
+        """
+        data = self.model_dump_json().encode("utf-8")
+        if len(data) > MAX_PUBLICATION_RECORD_BYTES:
+            raise CustodyRefused()
+        return data
+
+    @classmethod
+    def parse_record(
+        cls, raw: bytes, expected_operation_id: UUID, held_identity: FileIdentity
+    ) -> "PublicationRecord":
+        """Strictly parse record bytes bound to the journal UUID and held R.
+
+        Refuses (CustodyRefused, no input echoed): non-bytes, oversize before
+        parsing, invalid UTF-8, non-object JSON, duplicate keys at any depth,
+        NaN/Infinity, trailing data, any model validation failure, and a UUID or
+        R that differs from the expected binding. Proves no freshness, custody
+        or authenticity; same-object rewrites are not detectable.
+        """
+        if type(raw) is not bytes or len(raw) > MAX_PUBLICATION_RECORD_BYTES:
+            raise CustodyRefused()
+        try:
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=cls.unique_object,
+                parse_constant=cls.refuse_constant,
+                parse_float=cls.finite_float,
+                parse_int=cls.json_integer,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            raise CustodyRefused() from None
+        if not isinstance(document, dict) or type(document.get("version")) is not int:
+            raise CustodyRefused()
+        try:
+            record = cls.model_validate_json(raw)
+        except ValidationError:
+            raise CustodyRefused() from None
+        if (
+            record.operation_id != expected_operation_id
+            or record.record_identity != held_identity
+        ):
+            raise CustodyRefused()
+        return record
+
+    @staticmethod
+    def unique_object(pairs: list) -> dict:
+        """JSON object hook: refuse any repeated key, at any nesting depth."""
+        keys = [key for key, _ in pairs]
+        if len(set(keys)) != len(keys):
+            raise CustodyRefused()
+        return dict(pairs)
+
+    @staticmethod
+    def refuse_constant(_constant: str):
+        """JSON constant hook: refuse NaN, Infinity and -Infinity."""
+        raise CustodyRefused()
+
+    @staticmethod
+    def json_integer(text: str) -> int:
+        """JSON integer hook: translate the runtime's decimal-digit limit refusal."""
+        try:
+            return int(text)
+        except ValueError:
+            raise CustodyRefused() from None
+
+    @staticmethod
+    def finite_float(text: str) -> float:
+        """JSON float hook: refuse numbers that overflow to infinity (e.g. 1e999)."""
+        value = float(text)
+        if not math.isfinite(value):
+            raise CustodyRefused()
+        return value
 
     def expected(self, phase: JournalPhase) -> tuple[ExpectedLocation, ...]:
         """L1-L15 expected contents for STAGED..COMPLETED; refuse earlier phases.
