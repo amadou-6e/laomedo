@@ -1,6 +1,6 @@
 # Empty-sidecar-v1 synthetic protocol: fresh zero-byte -wal/-shm beside a rollback main
 
-**Status:** protocol draft only. Fully unreviewed, reviewer pending. No source,
+**Status:** protocol corrections after c47213ec (ES-1..6); focused recheck pending. No source,
 tests or collection exist. Native collection may follow only after the
 coordinator has inspected the source and an independent source review has
 approved it.
@@ -100,20 +100,19 @@ case after that point is recorded. No retry or fallback.
 ## Case 1 `fresh_empty_sidecars`
 
 1. Create M; run `initialize_source` (DELETE mode, literal rows, commit, close).
-2. `observe(clean)`. Expected: journal, wal and shm `absent`; header `1/1`.
+2. `observe(clean)`. Require M label `M`, length 100..4096, header `1/1`, and journal/wal/shm `absent` before proceeding.
 3. Create `flow.db-wal` (W) and then `flow.db-shm` (H), each zero bytes, each
-   handle closed. `observe(created)`: W and H present with length 0.
+   handle closed. `observe(created)`: require M label `M`, length 100..4096, header `1/1`, journal absent, W and H at their exact created identities with length 0 before C1.
 4. **C1** (`mode=rw`): configure, read `PRAGMA journal_mode`, read the literal
    rows, close. Then `observe(after_read)`.
-5. **C2** (`mode=rw`): configure, `PRAGMA foreign_keys=ON`, the single insert,
-   commit, close. Then `observe(after_write)`.
+5. **C2** (`mode=rw`): configure, query and record `PRAGMA journal_mode` before the insert; refuse further writes unless exactly `delete`. Set and verify `PRAGMA foreign_keys=ON`, perform the single literal insert, commit, query and record `PRAGMA journal_mode` again, close. Then `observe(after_write)`.
 6. **C3** (`mode=ro`): configure, `PRAGMA journal_mode`, read all rows,
    `integrity_check`, `foreign_key_check`, close. Then `observe(final)`.
 
 ## Case 2 `no_sidecar_baseline` (own fresh root)
 
 Steps 1, 2, 4, 5 and 6 without step 3. The sidecar names are expected `absent`
-at every point. This separates SQLite's normal behaviour from any effect of the
+at every point. Its independent literal oracle requires M label `M`, length 100..4096 and header `1/1` at every point; journal/wal/shm absent at every point; every journal-mode query exactly `delete`; pre-insert account/flow rows exactly 2/3, post-insert rows exactly 3/3 with the literal values above, exact schema, integrity `ok` and empty foreign-key check. The baseline must fully complete and match every requirement for a positive result. This separates SQLite's normal behaviour from any effect of the
 pre-created files.
 
 ## Facts and answer
@@ -129,19 +128,25 @@ The report records actual Python and SQLite versions and Windows build, plus
 private-content digests, row contents or exception messages. Source-module hashes are the explicit non-private exception. Lifecycle errors keep partial
 facts and make the report `incomplete`.
 
-Derived `rollback_ignores_empty_sidecars`, with one of these values:
-- `ignored`: case 1 header `1/1` and `journal_mode == delete` at every point; W
-  and H the same identities and length 0 at every point after creation;
-  journal `absent` at clean and final; exact rows and checks; and case 2
-  consistent.
-- `adopted_wal`: any header `2/2` or `journal_mode == wal`.
-- `sidecars_changed`: W or H absent or with non-zero length, without
-  WAL adoption.
-- `unclassified`: anything else, including stops, codes and incomplete facts.
+Derived `rollback_ignores_empty_sidecars` has only two values:
+- `ignored`: BOTH cases fully complete. At every observation M label is `M`,
+  length 100..4096 and header `1/1`; journal is absent. Every journal-mode query
+  is exactly `delete`. Case 1 keeps W and H at the same created identities with
+  length 0 at every point after creation. Its exact pre/post rows, schema,
+  integrity and foreign-key checks match. The independent baseline matches
+  every literal requirement above.
+- `unclassified`: ANY other result, missing fact, stop, code, changed/missing
+  sidecar, wrong mode, lifecycle failure or baseline deviation. Actual recorded
+  mode/identity/length facts remain available; no derived adverse taxonomy or
+  completeness exemptions are needed.
 
-`collected` means the facts are present, not that anything passed. A single
-run answers this fixture question only.
-
+Each fixed observation point has a reached boolean (initially false, set true
+only once its observation starts). Unreached values stay `None`. Report status
+is `collected` only when both cases reach all their expected points and every
+required fact is recorded, without a lifecycle error; otherwise `incomplete`.
+A complete but mismatching oracle remains `unclassified`, never positive.
+Any unsafe/unknown observation stops that case before another SQLite operation.
+A single run answers this fixture question only.
 ## Required pure tests (before any collection)
 
 All of these use a fake SQLite module and fake native handles only:
@@ -154,7 +159,7 @@ All of these use a fake SQLite module and fake native handles only:
   unknown code stopping the case
 - the 100..4096 main-length bound stopping the case
 - the literal insert and row oracle, not taken from observed rows
-- each derived answer from hand-written fact tables, with every required-fact
+- positive and negative outcomes from hand-written fact tables, with every required-fact
   mutant giving `unclassified`
 - fact-shape and integer-key limits
 - `migration_ready` always false
@@ -171,13 +176,11 @@ All of these use a fake SQLite module and fake native handles only:
 - An `ignored` answer would not decide contract adoption. Canonical "no stale
   sidecars" still needs owner/coordinator interpretation.
 
-Coordinator clarifications: safe header values are integers 0..255, read only
-after confirming the minimum main length. Record exactly which points were
-reached; early stop never becomes `ignored`. `adopted_wal` and
-`sidecars_changed` are adverse observations, not permission to continue writing.
-If C1 already reports a non-delete mode or changed sidecar, do not run C2; keep
-the partial observation and classify only the known adverse condition. Unknown
-identity/code takes precedence and remains `unclassified`; no inferred repair.
-The baseline must complete before any positive comparison. The read-only C3
-still uses ordinary SQLite semantics and may affect sidecars; this is disclosed,
-not treated as proof of read-only filesystem effects.
+Coordinator corrections for ES-1..6: keep only `ignored`/`unclassified` rather
+than inventing partial-completeness exemptions. Pure tests must show C1 `wal`
+skips C2/C3 and remains incomplete/unclassified; a sidecar change after C2
+skips C3 and remains incomplete/unclassified; journal present at ANY point,
+a deviating baseline, and each required-fact mutation never produce `ignored`.
+Keep header integers 0..255 only from the bounded buffer; discard other bytes.
+The read-only C3 uses ordinary SQLite semantics and may affect sidecars; this
+is disclosed, not treated as proof of read-only filesystem effects.
