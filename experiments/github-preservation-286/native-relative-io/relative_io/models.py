@@ -10,6 +10,10 @@ from relative_io.settings import (
     CASES,
     ACCOUNT_ROWS,
     BACKUP_MAX_CALLBACKS,
+    EMPTY_CASES,
+    EMPTY_FACT_PATTERN,
+    EMPTY_MIN_MAIN_BYTES,
+    ROLLBACK_FORMAT_VERSION,
     ERROR_SHARING_VIOLATION,
     FILE_ATTRIBUTE_DIRECTORY,
     FLOW_ROWS,
@@ -1142,6 +1146,237 @@ class FrozenCopyReport:
             status=self.status,
             backup_access_feasible=self.backup_access_feasible,
             sqlite_open_refused=self.sqlite_open_refused,
+            migration_ready=self.migration_ready,
+        )
+        return json.dumps(payload, indent=2)
+
+
+@dataclass(frozen=True)
+class EmptySidecarCase:
+    """One empty-sidecar-v1 case: fixed ordered fact keys with safe values only.
+
+    Labels (M/W/H/other/absent), journal-mode labels (delete/wal/other),
+    "succeeded", raw codes, booleans, None when not reached; non-negative ints
+    ONLY at main/sidecar length keys and 0..255 ONLY at header-byte keys.
+    """
+
+    POINT_KEYS = (
+        "reached",
+        "main_label",
+        "main_length",
+        "header_same_object",
+        "header_18",
+        "header_19",
+        "journal_label",
+        "wal_label",
+        "shm_label",
+    )
+    SIDECAR_LENGTH_KEYS = ("wal_length", "shm_length")
+    POINTS = ("clean", "created", "after_read", "after_write", "final")
+    PHASE_FACTS = (
+        "c1",
+        "c1_journal_mode",
+        "c1_account_rows_match",
+        "c1_flow_rows_match",
+        "c2",
+        "c2_mode_before",
+        "c2_foreign_keys_on",
+        "c2_inserted",
+        "c2_mode_after",
+        "c3",
+        "c3_journal_mode",
+        "c3_account_rows_match",
+        "c3_flow_rows_match",
+        "c3_schema_matches",
+        "c3_integrity_ok",
+        "c3_foreign_keys_ok",
+    )
+    FACTS = {
+        "fresh_empty_sidecars": (
+            "m_created",
+            "source_initialized",
+            *(f"clean_{key}" for key in POINT_KEYS),
+            "w_create",
+            "h_create",
+            "sidecars_distinct_same_volume",
+            *(f"created_{key}" for key in POINT_KEYS + SIDECAR_LENGTH_KEYS),
+            *PHASE_FACTS[:4],
+            *(f"after_read_{key}" for key in POINT_KEYS + SIDECAR_LENGTH_KEYS),
+            *PHASE_FACTS[4:9],
+            *(f"after_write_{key}" for key in POINT_KEYS + SIDECAR_LENGTH_KEYS),
+            *PHASE_FACTS[9:],
+            *(f"final_{key}" for key in POINT_KEYS + SIDECAR_LENGTH_KEYS),
+        ),
+        "no_sidecar_baseline": (
+            "m_created",
+            "source_initialized",
+            *(f"clean_{key}" for key in POINT_KEYS),
+            *PHASE_FACTS[:4],
+            *(f"after_read_{key}" for key in POINT_KEYS),
+            *PHASE_FACTS[4:9],
+            *(f"after_write_{key}" for key in POINT_KEYS),
+            *PHASE_FACTS[9:],
+            *(f"final_{key}" for key in POINT_KEYS),
+        ),
+    }
+    LENGTH_SUFFIXES = ("_main_length", "_wal_length", "_shm_length")
+    HEADER_SUFFIXES = ("_header_18", "_header_19")
+
+    case: str
+    fixture_name: str | None
+    facts: dict
+    lifecycle_error_type: str | None = None
+    lifecycle_winerror: int | None = None
+
+    @classmethod
+    def new_facts(cls, case: str) -> dict:
+        """Fresh facts: every point's `reached` False, every other fact None."""
+        return {
+            key: False if key.endswith("_reached") else None for key in cls.FACTS[case]
+        }
+
+    def __post_init__(self) -> None:
+        """Fixed case and keys; integers only at named keys; structured strings."""
+        if self.case not in EMPTY_CASES:
+            raise ValueError("empty_case_unknown")
+        if tuple(self.facts) != self.FACTS[self.case]:
+            raise ValueError("empty_facts_unknown")
+        for key, value in self.facts.items():
+            if value is None:
+                continue
+            if key.endswith(self.LENGTH_SUFFIXES):
+                if type(value) is not int or not 0 <= value < 1 << 63:
+                    raise ValueError("empty_fact_unsafe")
+            elif key.endswith(self.HEADER_SUFFIXES):
+                if type(value) is not int or not 0 <= value <= 255:
+                    raise ValueError("empty_fact_unsafe")
+            elif type(value) is bool:
+                continue
+            elif type(value) is not str or not re.fullmatch(EMPTY_FACT_PATTERN, value):
+                raise ValueError("empty_fact_unsafe")
+
+
+@dataclass(frozen=True)
+class EmptySidecarReport:
+    """empty-sidecar-v1 report: observed facts and one narrow derived answer.
+
+    "collected" means every fact was recorded, never a safety pass;
+    migration_ready is always False.
+    """
+
+    STEP_FACTS = frozenset(
+        {"m_created", "source_initialized", "w_create", "h_create", "c1", "c2", "c3"}
+    )
+    MODE_FACTS = frozenset(
+        {"c1_journal_mode", "c2_mode_before", "c2_mode_after", "c3_journal_mode"}
+    )
+    TRUE_FACTS = frozenset(
+        {
+            "sidecars_distinct_same_volume",
+            "c1_account_rows_match",
+            "c1_flow_rows_match",
+            "c2_foreign_keys_on",
+            "c2_inserted",
+            "c3_account_rows_match",
+            "c3_flow_rows_match",
+            "c3_schema_matches",
+            "c3_integrity_ok",
+            "c3_foreign_keys_ok",
+        }
+    )
+
+    protocol: str
+    source_sha256: dict
+    python: str
+    sqlite_version: str | None
+    windows_build: int
+    cases: tuple[EmptySidecarCase, ...]
+
+    def __post_init__(self) -> None:
+        """Require every fixed case once, in order, and a safe SQLite version."""
+        if tuple(c.case for c in self.cases) != EMPTY_CASES:
+            raise ValueError("report_cases_incomplete")
+        if self.sqlite_version is not None and (
+            type(self.sqlite_version) is not str
+            or not re.fullmatch(SQLITE_VERSION_PATTERN, self.sqlite_version)
+        ):
+            raise ValueError("report_sqlite_version_unsafe")
+
+    @property
+    def status(self) -> str:
+        """Collected only if every point was reached, every fact is present and
+        no lifecycle error occurred."""
+        if any(
+            c.lifecycle_error_type is not None
+            or any(
+                value is not True if key.endswith("_reached") else value is None
+                for key, value in c.facts.items()
+            )
+            for c in self.cases
+        ):
+            return "incomplete"
+        return "collected"
+
+    def expected(self, case: str, key: str):
+        """The literal expected value of one non-length fact."""
+        if key in self.STEP_FACTS:
+            return "succeeded"
+        if key in self.MODE_FACTS:
+            return "delete"
+        if key in self.TRUE_FACTS:
+            return True
+        point = next(p for p in EmptySidecarCase.POINTS if key.startswith(p + "_"))
+        field = key[len(point) + 1 :]
+        created = case == "fresh_empty_sidecars" and point != "clean"
+        return {
+            "reached": True,
+            "main_label": "M",
+            "header_same_object": True,
+            "header_18": ROLLBACK_FORMAT_VERSION,
+            "header_19": ROLLBACK_FORMAT_VERSION,
+            "journal_label": "absent",
+            "wal_label": "W" if created else "absent",
+            "shm_label": "H" if created else "absent",
+            "wal_length": 0,
+            "shm_length": 0,
+        }[field]
+
+    def case_matches(self, case: EmptySidecarCase) -> bool:
+        """Every fact equals its literal expectation; main length in 100..4096."""
+        if case.lifecycle_error_type is not None:
+            return False
+        for key, value in case.facts.items():
+            if key.endswith("_main_length"):
+                if type(value) is not int or not (
+                    EMPTY_MIN_MAIN_BYTES <= value <= MAX_FIXTURE_BYTES
+                ):
+                    return False
+                continue
+            expected = self.expected(case.case, key)
+            if type(value) is not type(expected) or value != expected:
+                return False
+        return True
+
+    @property
+    def rollback_ignores_empty_sidecars(self) -> str:
+        """ignored only if BOTH complete cases match every literal fact."""
+        if self.status == "collected" and all(
+            self.case_matches(case) for case in self.cases
+        ):
+            return "ignored"
+        return "unclassified"
+
+    @property
+    def migration_ready(self) -> bool:
+        """This fixture can never establish migration readiness."""
+        return False
+
+    def to_json(self) -> str:
+        """Serialize safe fields and the derived answer; no paths, IDs or contents."""
+        payload = asdict(self)
+        payload.update(
+            status=self.status,
+            rollback_ignores_empty_sidecars=self.rollback_ignores_empty_sidecars,
             migration_ready=self.migration_ready,
         )
         return json.dumps(payload, indent=2)

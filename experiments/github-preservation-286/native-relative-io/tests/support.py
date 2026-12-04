@@ -7,6 +7,8 @@ from relative_io.native import OwnedHandle
 from relative_io.models import (
     ArchiveCase,
     ArchiveReport,
+    EmptySidecarCase,
+    EmptySidecarReport,
     FrozenCopyCase,
     FrozenCopyReport,
     InplaceCase,
@@ -19,6 +21,7 @@ from relative_io.models import (
 from relative_io.settings import (
     ARCHIVE_CASES,
     CASES,
+    EMPTY_CASES,
     FROZEN_CASES,
     INPLACE_CASES,
     REPLACEMENT_CASES,
@@ -348,6 +351,93 @@ def frozen_report(changes=None, lifecycle=None, sqlite_version="3.45.3"):
                 lifecycle.get(case),
             )
             for case in FROZEN_CASES
+        ),
+    )
+
+
+def empty_point(prefix, wal, shm, lengths):
+    """Hand-written facts of one safe observation point (literal, not from models)."""
+    facts = {
+        f"{prefix}_reached": True,
+        f"{prefix}_main_label": "M",
+        f"{prefix}_main_length": 2048,
+        f"{prefix}_header_same_object": True,
+        f"{prefix}_header_18": 1,
+        f"{prefix}_header_19": 1,
+        f"{prefix}_journal_label": "absent",
+        f"{prefix}_wal_label": wal,
+        f"{prefix}_shm_label": shm,
+    }
+    if lengths:
+        facts.update({f"{prefix}_wal_length": 0, f"{prefix}_shm_length": 0})
+    return facts
+
+
+def empty_report(changes=None, lifecycle=None):
+    """Synthetic empty-sidecar-v1 report; `changes` maps case -> fact overrides.
+
+    Defaults are hypothetical facts (both cases complete and ignored), not
+    observations.
+    """
+    ok = "succeeded"
+    phases = {
+        "c1": ok,
+        "c1_journal_mode": "delete",
+        "c1_account_rows_match": True,
+        "c1_flow_rows_match": True,
+        "c2": ok,
+        "c2_mode_before": "delete",
+        "c2_foreign_keys_on": True,
+        "c2_inserted": True,
+        "c2_mode_after": "delete",
+        "c3": ok,
+        "c3_journal_mode": "delete",
+        "c3_account_rows_match": True,
+        "c3_flow_rows_match": True,
+        "c3_schema_matches": True,
+        "c3_integrity_ok": True,
+        "c3_foreign_keys_ok": True,
+    }
+    start = {"m_created": ok, "source_initialized": ok}
+    defaults = {
+        "fresh_empty_sidecars": {
+            **start,
+            **empty_point("clean", "absent", "absent", False),
+            "w_create": ok,
+            "h_create": ok,
+            "sidecars_distinct_same_volume": True,
+            **empty_point("created", "W", "H", True),
+            **empty_point("after_read", "W", "H", True),
+            **empty_point("after_write", "W", "H", True),
+            **empty_point("final", "W", "H", True),
+            **phases,
+        },
+        "no_sidecar_baseline": {
+            **start,
+            **empty_point("clean", "absent", "absent", False),
+            **empty_point("after_read", "absent", "absent", False),
+            **empty_point("after_write", "absent", "absent", False),
+            **empty_point("final", "absent", "absent", False),
+            **phases,
+        },
+    }
+    for case, facts in (changes or {}).items():
+        defaults[case].update(facts)
+    lifecycle = lifecycle or {}
+    return EmptySidecarReport(
+        protocol="empty-sidecar-v1",
+        source_sha256={"empty_sidecar.py": "0" * 64},
+        python="3.12.13",
+        sqlite_version="3.53.1",
+        windows_build=19045,
+        cases=tuple(
+            EmptySidecarCase(
+                case,
+                "laomedo-286-empty-sidecar-abc",
+                {key: defaults[case][key] for key in EmptySidecarCase.FACTS[case]},
+                lifecycle.get(case),
+            )
+            for case in EMPTY_CASES
         ),
     )
 

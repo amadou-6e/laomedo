@@ -1,7 +1,7 @@
 # Empty-sidecar-v1 synthetic protocol: fresh zero-byte -wal/-shm beside a rollback main
 
-**Status:** protocol corrections after c47213ec (ES-1..6); focused recheck pending. No source,
-tests or collection exist. Native collection may follow only after the
+**Status:** protocol approved through `0039b345` (95ca2a2b; ES-1..6 fixed). Source and
+pure tests are newly authored, fully unreviewed — reviewer pending; no collection exists. Native collection may follow only after the
 coordinator has inspected the source and an independent source review has
 approved it.
 

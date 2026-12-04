@@ -133,6 +133,21 @@ BACKUP_PAGES_PER_STEP = 1
 BACKUP_MAX_CALLBACKS = 64
 BACKUP_MAX_SECONDS = 10.0
 
+# empty-sidecar-v1 (EMPTY-SIDECAR-PROTOCOL.md); one fresh root per case.
+EMPTY_PROTOCOL = "empty-sidecar-v1"
+EMPTY_PREFIX = "laomedo-286-empty-sidecar-"
+EMPTY_CASES = ("fresh_empty_sidecars", "no_sidecar_baseline")
+EMPTY_FACT_PATTERN = (
+    r"(?:M|W|H|other|absent|delete|wal|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+"
+    r"|sqlite:[0-9]+|error:[A-Za-z_][A-Za-z0-9_]*)"
+)
+EMPTY_INSERTED_ACCOUNT = (3, "gamma")
+EMPTY_MIN_MAIN_BYTES = 100
+# Database header bytes 18/19 (write/read format version): 1 legacy, 2 WAL.
+HEADER_WRITE_VERSION_OFFSET = 18
+HEADER_READ_VERSION_OFFSET = 19
+ROLLBACK_FORMAT_VERSION = 1
+
 CASES = (
     "fixture_root_admitted",
     "held_directories_distinct_same_volume",

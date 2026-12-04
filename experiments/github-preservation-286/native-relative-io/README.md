@@ -288,3 +288,26 @@ regressions are retained with source a06a8646; see ARCHIVE-PROTOCOL.md and CHECK
 Positive archival/publication and both collision refusals observed with originals
 intact. Fifty supporting pure tests and Black21files pass. Source/protocol/narrow evidence approved for inspected scope at e3e0002;
 remaining settings/tests review and normalization clarification pending. This does not establish writer exclusion or enable apply.
+
+## Empty-sidecar rollback experiment
+
+`EMPTY-SIDECAR-PROTOCOL.md` is independently approved through `0039b345`
+(review `95ca2a2b`, ES-1..6 closed). The source below is newly authored and
+**fully unreviewed — reviewer pending**. No native collection exists.
+It is an isolated experiment, never imported by production or the custody engine.
+
+| Defining module | Object | Methods and outcomes |
+| --- | --- | --- |
+| `relative_io/empty_sidecar.py` | `EmptySidecarProtocol` | `main` refuses arguments/unsupported runtime before IO; `run` collects two separate roots; `run_case` admits and retains only a fresh fixture; `sequence` stops before another SQLite operation on an unsafe fact. |
+| same | same | `attributes` binds identity and length through one handle; `header` binds a bounded read to that main and keeps only bytes 18/19; `observe` records exact labels/lengths and returns whether the next phase may proceed. |
+| same | same | `mode` projects the queried journal mode; `read_phase`, `write_phase`, `verify_phase` use the reviewed `FrozenCopyProtocol` connection/configuration methods by composition. Every file handle closes before SQLite, every connection before observation; directory holders remain held. |
+| `relative_io/models.py` | `EmptySidecarCase` | `new_facts` initializes reached flags false and other facts unreached; validation admits only fixed safe facts. |
+| same | `EmptySidecarReport` | `status` requires every expected point/fact and no lifecycle failure; `expected`/`case_matches` check the literal oracle; `rollback_ignores_empty_sidecars` is positive only if BOTH cases match; `to_json` emits safe facts; `migration_ready` is always false. |
+| `relative_io/settings.py` | fixed values only | Prefix, fixed cases, literal insert and header offsets; existing 4096-byte bound and native allowlist are unchanged. |
+| `tests/test_relative_io/test_empty_sidecar.py`, `tests/support.py` | fakes and handwritten oracles | Support pure ordering, fail-closed and report checks; no actual SQLite or Windows call. Existing helper refusal tests are reused. |
+
+This asks only whether ordinary SQLite ignores fresh empty sidecars beside a
+clean rollback main. It proves no WAL-mode, writer/mapping, old-launcher,
+durability, maintenance-journal or personal-data behavior. Retained-guard
+contract adoption stays unresolved. Independent source review and coordinator
+inspection are required before any synthetic collection.
