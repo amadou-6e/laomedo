@@ -9,7 +9,7 @@ filesystem code.
 - The admission and plan models (CU-1..CU-7) are approved at `e5dac7f`; the
   evidence is in `CHECKS.md`.
 - The publication-record projection block added below implements §0 of the
-  approved reconciliation design at `fea89fb5`. It is **unreviewed**; coordinator tests and formatting passed as recorded in `CHECKS.md`.
+  approved reconciliation design at `fea89fb5`. Implementation independently approved through `901ea24a`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
 
 ## Publication-record projection (reconciliation design §0)
 
@@ -254,3 +254,11 @@ approved through `549c97c` and demonstrates relative opens, full object IDs,
 non-replacing relative rename and collision refusal on synthetic fixture files.
 That is narrow P1/P2 supporting evidence, not the complete custody, replacement,
 content-verification, durability or P3-P8 guarantees listed above.
+
+
+ExpectedLocation scope (PJ-1): it is a value returned by PublicationRecord.expected,
+not an admission boundary for caller-supplied locations. Only expected() binds the
+file name to the record's directory roles. Future report/classification consumers
+must obtain expectations through that method, never construct them from raw input.
+Raw observations use distinct Reported* types. A standalone ExpectedLocation does
+not establish custody or a directory role.

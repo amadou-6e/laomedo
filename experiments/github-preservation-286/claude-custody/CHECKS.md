@@ -82,3 +82,17 @@ including SHM-only. No oracle derives contents from expected(). Existing43 tests
 still pass. No IO, classifier, persistence, native effects, journal advances or
 personal state access added. Implementation review pending; design review does
 not cover executable code. Prior native evidence remains a separate packet.
+
+
+## Projection independent review — 2026-12-04
+
+Reviewer d7256d4a APPROVE implementation and design adherence for
+fea89fb..901ea24. Full diff and oracle rows inspected; no execution by reviewer.
+55 tests and formatting are coordinator evidence. RC-9 wrapping confirmed.
+PJ-1 Low: standalone ExpectedLocation lacks directory-role context. Intentional
+scope clarified using the reviewer's documentation alternative: it is ONLY an
+output of expected(), never raw-input admission. A future classifier must compare
+raw reports against expected() results, not construct ExpectedLocation from them.
+PJ-2 optional invalid-phase typing remains a documented typed-caller contract;
+invalid values fail closed. No code change after reviewed901ea24, documentation
+only. Native apply readiness remains INCOMPLETE; no production extraction.
