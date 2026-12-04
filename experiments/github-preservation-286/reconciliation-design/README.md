@@ -7,8 +7,7 @@ and the production journal at `7b4bebb5`. It changes neither.
 **Status:**
 - The initial design review (`b96eaa2d → da2bd187`) returned **REVISE**
   (RC-1..RC-7).
-- This revision applies corrections. **The corrections are unreviewed**; a
-  focused recheck is pending.
+- Corrected design independently approved at `fea89fb5`. Projection implementation was approved at `901ea24a`; raw reports/classification and TM-1 attribution correction were approved at `19440243`. Native effects remain unimplemented/unproved.
 - Nothing here makes migration or apply ready. Required native exclusion/isolation proofs remain open, so apply stays disabled. Filesystem substitution under custody (P7a) is distinct from arbitrary same-account host compromise (P7b), which is not stated by the canonical contract; no guarantee or owner acceptance of P7b is asserted.
 
 ## 0. Scope of the next implementable block (RC-1 decision)
@@ -414,7 +413,7 @@ These tests establish pure behaviour only.
 
 **Contract prerequisites (unchanged):**
 - Proven writer exclusion.
-- Filesystem substitution protection under admitted custody (P7a), plus required graph-worker isolation. Apply stays disabled pending proof. Arbitrary host compromise (P7b) is not claimed or established as an owner requirement.
+- Canonical contract: writer exclusion, graph-worker isolation and refusal of links/reparse/ambiguous paths. Production maintenance README47-49 additionally identifies filesystem-substitution races as apply proof work (P7a). Apply stays disabled. Arbitrary host compromise (P7b) has no asserted guarantee or owner requirement.
 
 No new owner choice is proposed.
 
@@ -428,7 +427,7 @@ No new owner choice is proposed.
 | RC-4 | Accepted. Relative temp, flush, then non-replacing rename. L13/L14 added; R is bound from the held temp handle without a self-hash. |
 | RC-5 | Recorded as an explicit unproved prerequisite. No probe; no weakening. |
 | RC-6 | Accepted. Domains and no-authority semantics are explicit, and the oracle asserts exclusivity. |
-| RC-7 | Accepted. 64 KiB ceiling proposed with capacity accounting; the substitution limit is named under P7. |
+| RC-7 | Accepted. 64 KiB ceiling proposed with capacity accounting; record integrity remains a model limitation; see the P7a/P7b distinction. |
 
 
 ## TM-1 requirements traceability correction

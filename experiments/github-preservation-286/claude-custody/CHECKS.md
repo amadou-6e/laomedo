@@ -124,3 +124,16 @@ Decision0009 inspected and full canonical contract grep closes the audit's named
 source gaps for explicit C wording. No canonical requirement was weakened and no
 OS ownership, credentials, personal apply or production changes were made.
 TM-1 corrections await focused review alongside this implementation packet.
+
+
+## Classification and TM-1 independent review — 2026-12-04
+
+Reviewer d7256d4a APPROVE implementation, design adherence and documentation for
+2845477..1944024. Complete substantive diff, tests/oracle and changed docs inspected;
+no execution by reviewer. No false at_recorded_phase or authority found; all81
+literal WAL+SHM matrix cells recomputed and group oracle accepted. TM-1 attribution
+correction verified-fixed, no required safeguard weakened or owner choice invented.
+Coordinator evidence remains68puretestsPASS and Black18filesPASS. CL1/CL2 stale
+status and CL3 source-attribution wording corrected exactly as suggested afterward,
+non-executable docs only. No code change since reviewed1944024. Full native apply
+and graph-worker isolation acceptance remain incomplete; no production extraction.

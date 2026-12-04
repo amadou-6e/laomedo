@@ -10,7 +10,7 @@ filesystem code.
   evidence is in `CHECKS.md`.
 - The publication-record projection block added below implements §0 of the
   approved reconciliation design at `fea89fb5`. Implementation independently approved through `901ea24a`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
-- The raw-report/classification block (below) is **unreviewed**; coordinator checks are recorded in `CHECKS.md`.
+- The raw-report/classification block is independently approved through `19440243`; coordinator checks are recorded in `CHECKS.md`.
 
 ## Publication-record projection (reconciliation design §0)
 
@@ -46,7 +46,7 @@ manifest also admits. It does not derive expectations from `expected()`.
 
 ## Raw reports and classification (reconciliation design §3.2, §4)
 
-**Status:** this block is unreviewed; coordinator tests and formatting passed as recorded in `CHECKS.md`.
+**Status:** this block is independently approved through `19440243`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
 
 It is pure. There is no IO, persistence, record reader/writer, transport,
 publisher, native effect or production change. **No complete recovery command
