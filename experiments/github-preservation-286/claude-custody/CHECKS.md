@@ -171,7 +171,7 @@ No executable change after reviewed44caf5df except test docstring attribution.
 Documentation correction recheck pending. Apply remains incomplete and disabled.
 
 
-## Publication-record codec delta — pending
+## Publication-record codec delta
 
 File-only session 4e1178e7 added `PublicationRecord.to_record_bytes()` /
 `parse_record()`, `MAX_PUBLICATION_RECORD_BYTES` and `test_record_codec.py`.
@@ -189,3 +189,12 @@ Removed patched-smallserializer-limit test as implementation-mirroring; actual
 all4sidecars, independentpayloadshape, wrongUUID/R, unknown99, malformedJSON/UTF8,
 nestedduplicates, overflow/nonfinite values, invalidtypes/fields, depthrefusal,
 and programming defects propagated. No selfhash/auth/freshness guarantee claimed.
+
+
+Independent reviewb770c1e4 APPROVE implementation/specification for complete
+011d3705..b17ed551 codec diff413lines and currenttests, no blockingIDs. PC1 stale
+status corrected exactly as requested; documentation-only followup, no executable
+change. PC2 serializeroversizeguard defensive/unreachable undercurrentvalidfields
+is not countedastested; PC3 noncanonicalvalidJSON remains supported bystrictparse,
+no byte-authenticity claim. Nativepersistence/writerexclusion/P3-P8 and fullPR
+readiness remain incomplete. No merge or personalstate effects.

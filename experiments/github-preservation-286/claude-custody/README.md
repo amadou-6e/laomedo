@@ -106,7 +106,7 @@ object at L15, in addition to the separate backup of its rows.
 tables (10 phases) for four scenarios: WAL+SHM, WAL only, none, and SHM only. It
 does not derive expectations from `expected()`.
 
-## Publication-record codec (pure; unreviewed)
+## Publication-record codec (pure; independently reviewed)
 
 **Status:** source only. Its checks have **not been run**, and the delta is
 **fully unreviewed — reviewer pending**. No file is read, written, flushed or
