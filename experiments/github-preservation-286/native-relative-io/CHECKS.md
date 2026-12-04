@@ -167,3 +167,14 @@ reviewer pending, to be queued under the original independent reviewer session.
 This is feasibility/collision evidence only. OS-level exclusion over the vacancy,
 sidecar safety, power-loss durability, root/ancestor custody, record integrity,
 production extraction and any personal apply remain incomplete. Apply disabled.
+
+
+## Retained native review at e3e0002 - 2026-12-04
+
+Independent queued review5c8a7b6a completed: source APPROVE for inspected lines,
+protocol APPROVE, evidence APPROVE as narrow feasibility/collision only. It read
+archive.py/shared helper/models/evidence but left settings/tests, replacement tail
+and replacement-v3 unread (AN3). AN1 stale README corrected; AN2 exact CRLF-only
+normalization method and both normalized digests in archive-normalization-v1.json.
+Original raw hashes/observations unchanged. Focused remaining-coverage/recheck
+pending. No executable change or new native run, apply remains disabled.

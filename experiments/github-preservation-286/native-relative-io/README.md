@@ -38,7 +38,8 @@ by the custody candidate or production.
 
 - **`archive-publish-v1`** (`ARCHIVE-PROTOCOL.md`, `archive.py`):
   - implements main-archive design §7
-  - **new source, unrun and unreviewed**, with no results yet
+  - **collected and partly reviewed**; source/evidence approved for inspected
+    scope at e3e0002, remaining settings/tests coverage awaits focused review
   - three fresh roots: a positive archive-then-publish case, a publish collision
     and an archive collision
   - uses only existing handle methods, and only non-replacing moves; it never
@@ -225,5 +226,5 @@ See CHECKS.md; earlier unrun statements are precollection author status only.
 Current archive packet: actual archive-publish-v1 collection and affected native
 regressions are retained with source a06a8646; see ARCHIVE-PROTOCOL.md and CHECKS.md.
 Positive archival/publication and both collision refusals observed with originals
-intact. Fifty supporting pure tests and Black21files pass. Fully unreviewed -
-reviewer pending. This does not establish writer exclusion or enable apply.
+intact. Fifty supporting pure tests and Black21files pass. Source/protocol/narrow evidence approved for inspected scope at e3e0002;
+remaining settings/tests review and normalization clarification pending. This does not establish writer exclusion or enable apply.
