@@ -165,7 +165,7 @@ class ReplacementCase:
             if (
                 isinstance(value, str)
                 and re.fullmatch(
-                    r"(?:M|S|X|other|absent|0x[0-9A-F]{8}|winerror:[0-9]+|error:[A-Za-z_][A-Za-z0-9_]*)",
+                    r"(?:M|S|X|other|absent|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+|error:[A-Za-z_][A-Za-z0-9_]*)",
                     value,
                 )
                 is None

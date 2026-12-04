@@ -124,8 +124,7 @@ class ReplacementProtocol:
         except Exception as error:
             facts[key] = self.code(error)
             return False, None
-        status = result if isinstance(result, int) else 0
-        facts[key] = format_status(status)
+        facts[key] = format_status(result) if isinstance(result, int) else "succeeded"
         return True, result
 
     @staticmethod

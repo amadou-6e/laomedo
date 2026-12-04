@@ -32,7 +32,7 @@ class AnswerTest(unittest.TestCase):
             ({"replace": "winerror:5"}, "unclassified"),
             ({"target_holder_bytes_unchanged": False}, "unclassified"),
             ({"target_name": "other"}, "unclassified"),
-            ({"independent_delete_open": "0x00000000"}, "unclassified"),
+            ({"independent_delete_open": "succeeded"}, "unclassified"),
         )
         for changes, expected in cases:
             with self.subTest(changes=changes):
@@ -99,6 +99,19 @@ class FixtureAdmissionTest(unittest.TestCase):
         root.create_directory.assert_not_called()
         self.assertEqual(case.lifecycle_error_type, "ValueError")
         self.assertTrue(all(value is None for value in case.facts.values()))
+
+
+class AttemptLabelTest(unittest.TestCase):
+    def test_handle_success_is_not_labelled_as_raw_status(self):
+        protocol = ReplacementProtocol(None)
+        facts = {}
+        handle = object()
+        succeeded, result = protocol.attempt(facts, "open", lambda: handle)
+        self.assertTrue(succeeded)
+        self.assertIs(result, handle)
+        self.assertEqual(facts["open"], "succeeded")
+        protocol.attempt(facts, "rename", lambda: 0)
+        self.assertEqual(facts["rename"], "0x00000000")
 
 
 class CaseValidationTest(unittest.TestCase):

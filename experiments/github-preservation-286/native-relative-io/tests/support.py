@@ -45,7 +45,7 @@ def replacement_report(changes=None, lifecycle=None):
             "target_holder_bytes_unchanged": True,
         },
         "interleaved_target_substitution": {
-            "independent_delete_open": "0x00000000",
+            "independent_delete_open": "succeeded",
             "archive_move": "0x00000000",
             "replace": "0x00000000",
             "target_name": "S",

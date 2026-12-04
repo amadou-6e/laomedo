@@ -91,3 +91,23 @@ This refutes exact-M binding for the tested by-name POSIX candidate. It establis
 no broader exclusion, legacy replacement, durability or migration readiness.
 Source/interpretation independently unreviewed — reviewer pending. No production
 extraction, personal apply or merge.
+
+
+## RP-1/RP-2 correction checkpoint — 2026-12-04
+
+Independent review a9d3d8a..d8d7d3b APPROVE source/protocol/negative evidence.
+RP-1 Low: successful independent opens returned a handle and adapter had fabricated
+0x00000000; it meant only succeeded, not a retained NtCreateFile status. Now labelled
+succeeded, while rename results and failed opens retain actual status codes.
+A pure regression proves that distinction. Original evidence retained with this
+qualification; its target-binding conclusion remains sound per reviewer.
+RP-2 stale README author status corrected to point at actual reviewed evidence.
+
+Actual checks after correction:39 pure tests PASS0.026s/no skips; Black26.10.1
+format/check18files PASS. Fresh replacement-observations-v2.json: collected,
+independent open labelled succeeded, native move/replace statuses unchanged,
+target_binding=disproved and migration_ready=false. All9 source hashes match
+executed files (replacement-source-binding-v2.json). Only new synthetic temp
+fixtures; no private state or previously blocked reparse/ACL operations.
+Executable label correction awaits focused recheck. Archive-then-publish remains
+an unbuilt alternative with journal/projection/vacancy/sidecar/durability gaps.

@@ -70,8 +70,7 @@ Only allowlisted names are used:
 
 ## Cases and predefined classifications
 
-Every step records its raw NTSTATUS (`0xXXXXXXXX`) or Win32 code, or a Python
-exception type name. Outcomes are safe labels (`M`, `S`, `X`, `other`,
+Native rename results and failed opens record their raw NTSTATUS (`0xXXXXXXXX`) or Win32 code, or a Python exception type name. A successful open returns a handle, so its label is `succeeded`, not an invented raw status. Outcomes are safe labels (`M`, `S`, `X`, `other`,
 `absent`) and booleans.
 
 ### A. `target_held_denying_delete`
@@ -218,3 +217,10 @@ name; replacement then affected X, while M remained archived and intact.
 Thus this POSIX by-name candidate does not bind replacement to admitted M.
 Migration readiness remains false. This does not test legacy class-10 replacing
 semantics and does not authorize an alternative publisher without review.
+
+
+RP-1 correction: the original successful independent open was labelled 0x00000000
+by the adapter without retaining NtCreateFile's raw status. It means only that the
+open succeeded. The original observation remains as historical evidence with this
+qualification; fresh replacement-observations-v2.json uses succeeded explicitly.
+No native access/share/rename behaviour changed in this correction.
