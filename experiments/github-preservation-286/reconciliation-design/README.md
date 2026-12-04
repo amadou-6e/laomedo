@@ -4,53 +4,89 @@
 based on the approved pure custody candidate (`../claude-custody`, `e5dac7f`)
 and the production journal at `7b4bebb5`. It changes neither.
 
-**Status:** unreviewed. It does not make migration or apply ready. P1–P8 stay
-open. In particular, hostile same-user resistance (P7) remains an unmet contract
-prerequisite, so apply stays disabled.
+**Status:**
+- The initial design review (`b96eaa2d → da2bd187`) returned **REVISE**
+  (RC-1..RC-7).
+- This revision applies corrections. **The corrections are unreviewed**; a
+  focused recheck is pending.
+- Nothing here makes migration or apply ready. P1–P8 stay open, and hostile
+  same-user resistance (P7) remains an unmet contract prerequisite, so apply
+  stays disabled.
 
-## 1. Fixed inputs (unchanged)
+## 0. Scope of the next implementable block (RC-1 decision)
 
-### Journal phases
+The **only** next pure block is:
 
-The phase values and order are exactly production `MaintenancePhase`, mirrored
-by `JournalPhase`:
+- `ExpectedLocation`
+- `PublicationRecord` (validation only)
+- `PublicationRecord.expected(phase)`
 
-`intent → backed_up → staged → operations_wal_archived → operations_shm_archived
-→ operations_published → identity_wal_archived → identity_shm_archived →
-identity_published → verified → completed`
+It is tested by an independent literal oracle (§7.1–7.2). It stays pure and
+effect-free.
 
-- `MaintenanceRecord.advance` accepts only the immediate successor.
-- A record carries only the operation UUID and the phase: no identities, paths
-  or digests.
-- Startup refuses while the pending marker exists.
-- No marker-clear API exists.
+**Deferred**, described in this design but not to be implemented yet:
+- raw observation models (§3.2)
+- `classify` (§4)
+- record persistence (§3.1), which is an unimplemented native prerequisite
+- every native effect
+
+## 1. Fixed inputs (verified against the bounded production source)
+
+### Journal
+
+- **Phases:** values and order are exactly production `MaintenancePhase`
+  (`models.py`), mirrored by `JournalPhase`:
+
+  `intent → backed_up → staged → operations_wal_archived →
+  operations_shm_archived → operations_published → identity_wal_archived →
+  identity_shm_archived → identity_published → verified → completed`
+
+- **Record fields:** a production `MaintenanceRecord` carries `version`
+  (`Literal[1]`), `operation_id` and `phase`. It has no identities, paths or
+  digests.
+- **`advance`:** accepts only the immediate successor.
+- **`MaintenanceJournal.read(operation_id)`:**
+  - checks that the intent marker's UUID equals the requested UUID
+  - checks that the journal record's UUID equals it too
+  - does both under the cooperative lock
+- **How the journal writes:**
+  - The intent marker is written by path with `open("xb")` (`journal.py`).
+  - Records are published by a path-based temporary file plus `MoveFileEx`.
+    That leaves `<uuid4>.tmp` names in `maintenance/<op>/`, and those are never
+    auto-deleted.
+  - These path-based writes are a known accepted risk (MJ-1). They are **not**
+    a precedent for the publication record below.
+- **Ceiling:** `MAX_RECORD_BYTES = 4096` (`settings.py`), for journal records
+  only.
+- **Startup and clearing:** startup refuses while the marker exists. There is no
+  marker-clear API.
 
 ### Plan
 
-`CustodyManifest.publication_plan` gives six steps in that order:
+`CustodyManifest.publication_plan(identity_stage, operations_stage, STAGED)`
+gives six steps:
 - For each sidecar: `archive_sidecar` if present, `confirm_sidecar_absent` if
   absent.
 - Then `publish_main` for that store, operations first.
 
-### Identity-main replacement (existing semantics)
+### Identity-main replacement (existing semantics, unchanged)
 
 `identity_published` *replaces* `langflow/flow.db`. The admitted old main's
-object is unlinked by the rename and is **not** moved to an archive. Every
+object M is unlinked by the replacing rename and is **not** archived. Every
 original row survives only in the verified backup (`backed_up`), which is the
 contract requirement.
 
-After that step:
-- The old main's identity is unobservable.
-- Recovery can only check that the main name now holds the identity-stage
-  object, and that the stage name is absent.
-
-Archiving the old main by handle stays a technical hardening option. It would
-need a new journal phase and is not modelled here.
+- After that step, M is unobservable.
+- Archiving M by handle remains an optional technical hardening that would need
+  a new journal phase. It is not modelled here, and no new phase or owner gate
+  is proposed.
+- The native semantics of a *replacing* relative rename are unproved (RC-5,
+  §8).
 
 ## 2. Locations and expected state
 
-A **location** is a (held directory identity, fixed single name) pair. Its
-expected content is an object identity or `absent`.
+A **location** is a pair: (held directory identity, fixed single-component
+name). Its expected content is either one object identity or `absent`.
 
 | # | Directory | Name | Content at `staged` |
 |---|---|---|---|
@@ -66,188 +102,333 @@ expected content is an object identity or `absent`.
 | L10 | maintenance/<op> | `identity-flow.db-shm.archived` | absent |
 | L11 | maintenance/<op> | `operations-flow.db-wal.archived` | absent |
 | L12 | maintenance/<op> | `operations-flow.db-shm.archived` | absent |
+| L13 | maintenance/<op> | `publication.json` | publication record object R |
+| L14 | maintenance/<op> | `publication.json.pending` | absent |
 
-**Invariant parts of every expected state:**
-- the three directory identities
-- their three anchors (`custody-anchor`, same identities)
+**Invariant in every expected state:**
+- the three directory identities and their three `custody-anchor` identities
 - maintenance directory name = operation UUID
+
+L13 and L14 names are fixed. They differ from `journal.json`, the anchor, and
+the journal's `<uuid4>.tmp` pattern. The journal's own files are **not**
+locations here.
 
 ### Projection `E(J)`
 
-Each phase J from `staged` to `completed` is `E(staged)` with these step effects
-applied. Operations sidecars are always absent, because the destination must be
-wholly absent at admission.
+`expected(J)` is defined only for J in the publication domain, the **nine**
+phases from `staged` to `completed`. For `intent` and `backed_up` it raises
+`CustodyRefused`; no state is predicted there.
 
-| Journal phase reached | Effect relative to the predecessor's E |
+| J | Effect relative to the predecessor's E |
 |---|---|
 | `staged` | baseline (table above) |
-| `operations_wal_archived` | none: confirm-absent (L5 and L11 stay absent) |
-| `operations_shm_archived` | none: confirm-absent (L6 and L12 stay absent) |
-| `operations_published` | So moves from L8 to L4; L8 becomes absent |
-| `identity_wal_archived` | if W is present, W moves L2 → L9; otherwise none (confirm L2/L9 absent) |
+| `operations_wal_archived` | none: confirm-absent |
+| `operations_shm_archived` | none: confirm-absent |
+| `operations_published` | So moves L8 → L4 |
+| `identity_wal_archived` | if W is present, W moves L2 → L9; otherwise none |
 | `identity_shm_archived` | if S is present, S moves L3 → L10; otherwise none |
-| `identity_published` | Si moves L7 → L1; M leaves every location (backup only); L7 becomes absent |
-| `verified`, `completed` | none: same as `identity_published`; these record pure checks only |
+| `identity_published` | Si moves L7 → L1, replacing M; M leaves all locations |
+| `verified`, `completed` | none |
 
-**Conservation rule:** in each E, every identity in the record appears in at
-most one location. All except M appear in exactly one location. M is absent
-from `identity_published` onward.
+L13 = R and L14 = absent in every E.
 
-## 3. Missing facts (current models cannot express them)
+**Conservation:** in each E, every recorded identity occupies at most one
+location. All except M occupy exactly one. M occupies none from
+`identity_published` onward.
 
-| Gap | Why it is safety-critical | Minimal proposal (extends canonical models, no duplicates) |
+## 3. Facts the current models cannot express, and proposals
+
+### 3.1 Publication record (next block: model only; persistence deferred)
+
+`PublicationRecord(CustodyModel)` reuses the canonical models without
+duplicating them:
+
+| Field | Type |
+|---|---|
+| `version` | `Literal[1]` |
+| `operation_id` | `UUID` |
+| `manifest` | `CustodyManifest` |
+| `identity_stage` | `StageObservation` |
+| `operations_stage` | `StageObservation` |
+| `record_identity` | `FileIdentity` (R) |
+
+**Validation:**
+- `manifest.operation_id == operation_id`
+- `manifest.publication_plan(identity_stage, operations_stage, STAGED)`
+  succeeds. The plan is a derivability check only.
+- R is distinct from every manifest and stage identity, and on the same volume.
+
+These fields were admitted facts *when they were recorded*. Re-reading a record
+re-validates its shape and those historical admissions. It does **not** prove
+that they are true now.
+
+**Binding R without a self-hash.** R is the `FileIdInfo` of the held temporary
+file, read through its own handle **before** the content is serialized. That
+same object is then renamed, which retains identity, as the narrow `549c97c`
+evidence shows for non-replacing moves. No digest of the record's own content
+is used, so nothing is circular.
+
+R is self-reported. A same-user writer could produce a valid-looking record
+with a matching R and UUID. Detecting that substitution is part of P7, and it is
+an **accepted, unsolved limit** of this design.
+
+**Size:** propose `MAX_PUBLICATION_RECORD_BYTES = 65536`.
+- **Estimate:** around 22 identities at about 100 bytes of JSON each, plus
+  fields, is a few KiB, which leaves a wide margin.
+- **Over the limit:** a larger serialization refuses before any write.
+- **Capacity check:** the pre-preparation capacity check must include 64 KiB for
+  this record, in addition to the backup, the stages and the journal. The
+  temporary file is the same object renamed, so it is counted once.
+
+**Publication order** (fixed; native mechanism unimplemented, RC-3/RC-4):
+
+1. The journal reaches `staged`, after staging is verified, through the existing
+   `advance`.
+2. Relative to the **held, anchored maintenance directory handle**, create
+   L14 `publication.json.pending` with `FILE_CREATE`, exclusive sharing and
+   `FILE_OPEN_REPARSE_POINT`. Read R from that handle.
+3. Serialize the record (including R) within the ceiling. Write it and flush it
+   (`FlushFileBuffers` on that handle).
+4. Rename that same handle, without replacement, to L13 `publication.json`
+   under the held maintenance directory.
+5. Flush the directory. The mechanism and guarantee for a Windows directory
+   flush are **unproved** (P6).
+6. Only then perform the first publication effect.
+
+No path-based `xb` write is used.
+
+**Crash windows.** None of them leads to automatic retry or recovery:
+
+| Window | Observable leftover | Result |
 |---|---|---|
-| G1: the manifest and stage identities are not persisted | After a crash, the journal holds only UUID+phase. E cannot be rebuilt, so recovery would have to trust paths. | `PublicationRecord(CustodyModel)`: `operation_id`, `manifest: CustodyManifest`, `identity_stage` and `operations_stage: StageObservation`. It is validated by `manifest.publication_plan(..., STAGED)` at construction. It is written once, exclusively (`xb`), into `maintenance/<op>/publication.json` before the first effect, with a dedicated byte ceiling (4096 is likely too small). A missing, extra or invalid record means stopped. |
-| G2: `StageObservation` cannot be absent, and no model observes archive names | It cannot express L7–L12 after their transitions. | `LocationObservation(CustodyModel)`: `directory: FileIdentity`, `name: str` (one of the fixed names for that directory), `artifact: ArtifactObservation`. It reuses the existing role/absent/admission rules: a stage has role `main`, an archive has its sidecar's role. |
-| G3: `CustodyManifest` validation (destination absent) is wrong after `operations_published` | It cannot be reused for mid-publication observations. | `ObservedState(CustodyModel)`: `operation_id`, three `DirectoryObservation`s, and exactly twelve `LocationObservation`s in L1–L12 order. It is validated for fixed names, distinct identities and one volume, but not for phase. |
-| G4: no expected-state type | — | `ExpectedLocation(CustodyModel)`: `directory`, `name`, `identity: FileIdentity \| None`. `PublicationRecord.expected(phase) -> tuple[ExpectedLocation, ...]` returns E(J) per §2. Its only input is the record; it does no IO. |
-| G5: the journal is not bound to the record | A journal and a record from different operations could be paired. | The classifier requires `record.operation_id ==` journal intent UUID `==` maintenance directory name. The journal schema is unchanged; a digest in the journal would be a production schema change for later review. |
+| before step 2 | journal `staged`, no L13, no L14 | stopped |
+| steps 2–4 | L14 present (possibly partial), no L13 | stopped |
+| after step 4 | L13 present and L14 absent | the only state from which classification may proceed |
 
-## 4. Classification
+A **missing record at journal ≥ `staged` is always stopped.**
+- The window before the first effect can happen. It cannot be told apart from a
+  record lost after effects, because without the record the identities needed
+  to prove `E(staged)` don't exist.
+- No `record_absent_no_effect` claim is adopted, and no state is inferred from
+  path names.
+- A completed record requires L14 to be absent. If L14 is present, the result
+  conservatively stops.
 
-`PublicationRecord.classify(journal_phase, observed: ObservedState) ->
-RecoveryClass` is pure. It compares identities and absences only. It never
-selects an effect, never retries and never advances the journal.
+### 3.2 Raw observations: shape versus trust (deferred, RC-1)
 
-**Order of checks:** the first matching row wins.
+Strict admission models refuse divergent facts *before* classification:
+- `ArtifactObservation` refuses `links ≠ 1` and non-exclusive objects.
+- `DirectoryObservation` refuses a moved path and a misplaced anchor.
 
-| # | Condition | Class |
+So observations given to a future classifier must be **raw reports**, validated
+for **shape only**:
+- types
+- a well-formed `FileIdentity` (malformed identities stay a shape error)
+- fixed names in L1–L14 order
+- three directory reports
+
+| Proposed model | Fields, as reported |
+|---|---|
+| `ReportedLocation` | `directory: FileIdentity`, `name`, `identity: FileIdentity \| None`, `regular`, `reparse`, `links`, `exclusive_held` |
+| `ReportedDirectory` | `identity`, `name`, `reparse`, `final_path_matches`, `delete_sharing_denied`, `anchor`, `anchor_parent`, `anchor_name`, `anchor_exclusive` |
+| `ReportedState` | `version`, `operation_id`, three `ReportedDirectory`, fourteen `ReportedLocation` |
+
+These are a distinct concept: untrusted reports, not admitted custody. Any
+future admission projection must be checked against them, not duplicated. Trust
+decisions belong to `classify` alone.
+
+## 4. Classification (described; not implemented in the next block)
+
+**Signature:** `PublicationRecord.classify(journal: JournalRecord, observed:
+ReportedState) -> RecoveryClass`.
+
+`JournalRecord` is an exp mirror of production `MaintenanceRecord`: `version:
+Literal[1]`, `operation_id`, `phase`. On extraction the caller passes the
+`MaintenanceRecord` returned by `MaintenanceJournal.read(operation_id)`, which
+has already bound the intent UUID. A transport error, a `ValidationError` from
+shape, or a missing/invalid/oversized record never reaches `classify`: the
+caller maps it to `unobservable`.
+
+The function is pure. It never selects an effect, retries or advances the
+journal. The first matching row wins.
+
+| # | Domain / condition | Class |
 |---|---|---|
-| 1 | record missing/invalid, or observation failed/invalid (transport `OSError` or `ValidationError`) | `unobservable` |
-| 2 | operation UUIDs differ (journal, record, maintenance directory name) | `unbound` |
-| 3 | journal phase is `intent` or `backed_up` while a record exists | `record_before_staged` |
-| 4 | any directory or anchor identity differs from the record, or a final path doesn't match | `custody_changed` |
-| 5 | observed equals `E(J)` | `at_recorded_phase` |
-| 6 | J is `staged`…`identity_shm_archived`, and observed equals `E(successor(J))` ≠ `E(J)` | `effect_ahead_of_record` (crash between effect and journal advance) |
-| 7 | observed equals `E(predecessor(J))` ≠ `E(J)` | `record_ahead_of_effect` (protocol violation: records follow effects) |
-| 8 | anything else: an unknown identity at any location (collision or substitution), a recorded identity missing or in two places, a present sidecar where absence was recorded (P8), or a changed artifact | `divergent` |
+| 1 (boundary, before the typed method) | unsupported version or other malformed shape rejected while parsing journal, record or report | caller returns `unobservable`; `classify` is not called |
+| 2 | `journal.operation_id`, `record.operation_id`, `observed.operation_id`, the manifest's maintenance directory name and the observed maintenance directory name are not all equal | `unbound` |
+| 3 | `journal.phase` ∈ {`intent`, `backed_up`} (a record exists, which violates the §3.1 ordering) | `record_before_staged` |
+| 4 | a directory or anchor identity differs from the record; or any directory reports reparse, a moved final path, delete sharing not denied, a misplaced anchor or an unheld anchor | `custody_changed` |
+| 5 | every location matches `E(J)`, and every present object is reported regular, non-reparse, `links == 1` and exclusively held | `at_recorded_phase` |
+| 6 | J ∈ `staged`…`identity_shm_archived`, `E(succ J) ≠ E(J)`, and the observation matches `E(succ J)` with the same admission | `effect_ahead_of_record` |
+| 7 | J ∈ `operations_wal_archived`…`identity_published`, `E(pred J) ≠ E(J)`, and the observation matches `E(pred J)` with the same admission | `record_ahead_of_effect` |
+| 8 | anything else | `divergent` |
 
-### Equality
+### Rule domains (RC-6)
 
-Equality means the same identity at each of L1–L12, or the same absence. Each
-present object must also be admitted: regular, not a reparse point,
-`links == 1`, re-held exclusively at observation time.
+- **Rule 6** excludes `identity_published`, because its successor `verified` has
+  no effect. It also excludes `verified`/`completed`, which have no
+  publication successor.
+- **Rule 7** excludes `staged`, because `E(backed_up)` is undefined, and
+  `verified`/`completed`, whose predecessor state is equal.
+- **No predicate is evaluated below `staged`.**
 
-A matching *path* or file *name* alone is never a match. Only identity
-comparisons through re-acquired held handles count (native obligation P1).
+### What rule 8 covers
 
-### Absent-sidecar transitions
+- an unknown identity at any location (collision or substitution)
+- a recorded identity missing
+- one identity at two locations, or `links ≥ 2`: the reported facts are kept,
+  not rejected
+- an object not exclusively held, such as a sidecar SQLite still holds, which
+  means exclusion was lost
+- reparse or non-regular objects
+- a sidecar present where absence was recorded (P8)
+- M present after `identity_published`
+- L14 present
 
-A confirm-absent step has no physical effect, so `E(J) == E(successor(J))`. In
-that case rule 5 applies and rule 6 cannot (the `≠` clause). The journal phase
-stays authoritative; the observation can neither confirm nor refute the record.
+### Non-effect phases
 
-A sidecar appearing at L2, L3, L5 or L6 after its absence was recorded is
-`divergent`. A SQLite-created sidecar is also divergent: it means exclusion was
-lost.
+When `E(J) == E(succ J)` (confirm-absent steps, and `identity_published` →
+`verified` → `completed`), the observation cannot distinguish the adjacent
+phases.
 
-### Single rename per effect
+`at_recorded_phase` then means only that the *physical state* matches. It
+provides **no authority**:
+- not to advance
+- not to treat the confirm check as performed
+- not to treat verification as done
 
-Each non-confirm step is one rename, assumed atomic in visibility. So after a
-crash exactly E(J) or E(successor(J)) is expected. Anything partial is
-`divergent`.
+The journal phase is reported progress, not proof.
 
-Whether the rename is durable across power loss is not proved (P6). A rename
-reverting after power loss would show as `at_recorded_phase`, or as
-`record_ahead_of_effect` if the journal write survived. Both are classified,
-and neither is acted on.
+### Mutual exclusivity
 
-### Collision examples
+- Rules 6 and 7 apply only when their state differs from `E(J)`.
+- `E(pred J) ≠ E(succ J)` always holds when both differ from `E(J)`, because
+  effects are moves that are never undone.
+- So rules 5–7 match disjoint observations, and the oracle must assert this.
 
-- **L4 occupied** by an identity other than So while expecting absent:
-  divergent. Publication without replacement would have refused it, and the
-  reconciler must not merge it.
-- **L1 holds neither M nor Si:** divergent.
+### Single-rename assumption
+
+Each physical step is one rename, assumed atomic in visibility. Power-loss
+durability is unproved (P6). A reverted rename shows up as rule 5 or rule 7, and
+is never acted on.
 
 ## 5. Terminal outcomes
 
-Every classification ends the reconciler invocation. None performs or
-authorizes an effect. The pending marker remains in every case.
+Every class ends the invocation, leaves the pending marker and all artifacts in
+place, and authorizes nothing.
 
-| Class | Terminal meaning | What could ever follow (all unbuilt, need review + native proofs) |
+| Class | Terminal meaning | What could ever follow (unbuilt; each needs review and native proofs) |
 |---|---|---|
-| `unobservable`, `unbound`, `record_before_staged`, `custody_changed`, `record_ahead_of_effect`, `divergent` | **stopped, diagnosis required**: artifacts retained, no rollback/restore/deletion | human diagnosis with safe codes; a new scope decision if real data is involved |
-| `at_recorded_phase` with J between `staged` and `identity_shm_archived` | **stopped, exact state known** | a reviewed publisher continuation from J, after full re-custody (P1–P3, P5) |
-| `effect_ahead_of_record` | **stopped, exact single explanation** | a reviewed journal catch-up (`advance` to the successor) only after a fresh re-classification; never inferred from a path |
-| `at_recorded_phase` with J `identity_published` | **stopped, publication complete** | paired SQLite verification (content, foreign keys, integrity), then `verified`. Not designed here. |
-| `at_recorded_phase` with J `verified` or `completed` | **stopped, awaiting marker clear** | a marker-clear operation, which does not exist and is a technical gap |
+| `unobservable`, `unbound`, `record_before_staged`, `custody_changed`, `record_ahead_of_effect`, `divergent` | stopped, diagnosis required | diagnosis with safe codes; a new scope decision if real data is involved |
+| `at_recorded_phase`, J ∈ `staged`…`identity_shm_archived` | stopped, physical state matches | a reviewed publisher continuation after full re-custody |
+| `effect_ahead_of_record` | stopped, single physical explanation | a reviewed journal catch-up after fresh re-classification |
+| `at_recorded_phase`, J = `identity_published` | stopped, publication state matches | paired SQLite verification (not designed) |
+| `at_recorded_phase`, J ∈ {`verified`, `completed`} | stopped, awaiting marker clear | a marker-clear operation (does not exist) |
 
-If the observation matches more than one *different* candidate, the result is
-`divergent`. This cannot happen by construction: rules 5–7 exclude each other
-when the states differ.
+## 6. Named objects and outcomes
 
-## 6. Named objects and outcomes (proposed)
+| Object / method | Block | Outcome |
+|---|---|---|
+| `ExpectedLocation(directory, name, identity \| None)` | **next** | one fixed location's expected content |
+| `PublicationRecord` validation | **next** | version 1; UUID bound to the manifest; plan derivable at `staged`; R distinct and on the same volume |
+| `PublicationRecord.expected(phase)` | **next** | 14 `ExpectedLocation`s in L1–L14 order for the nine-phase domain; `CustodyRefused` otherwise |
+| `JournalRecord`, `ReportedLocation`, `ReportedDirectory`, `ReportedState` | deferred | shape-only reports |
+| `PublicationRecord.classify(journal, observed)` / `RecoveryClass` | deferred | per §4 |
+| record persistence, transport `report_locations` | deferred, native | per §3.1, unimplemented |
 
-| Object / method | Outcome |
-|---|---|
-| `PublicationRecord` validation | plan derivable at `staged`; UUID bound to the manifest |
-| `PublicationRecord.expected(phase)` | E(J) as twelve `ExpectedLocation`s; `CustodyRefused` before `staged` |
-| `ObservedState` validation | three anchored directories, twelve fixed locations, distinct identities, one volume |
-| `PublicationRecord.classify(phase, observed)` | exactly one `RecoveryClass`; pure |
-| `RecoveryClass` (str Enum) | the eight classes above |
-| Transport extension | `observe_locations(record) -> ObservedState`; protocol only; errors stay `OSError` |
+`CustodyManifest.confirm` is unchanged and valid only before the first effect.
 
-`CustodyManifest.confirm` is unchanged and stays valid only before the first
-effect. Classification replaces it after `staged`.
+## 7. Independent oracle plan
 
-## 7. Independent test oracle plan (pure, for a later implementation)
+The oracle never calls `expected()` to produce its expectations.
 
-The oracle must not call `expected()` to compute its own expectations.
+**Next block (§7.1–7.2):**
 
-1. **Hand-written tables.**
+1. **Literal tables.**
    - Scenarios: (a) W and S present; (b) W present, S absent; (c) both absent.
-   - Each row is the literal L1–L12 contents for all nine phases from
-     `staged`.
+   - For each of the nine phases, write the 14 contents literally using
+     synthetic identities.
    - Assert that `expected()` equals each row.
-2. **Step-delta property.**
-   - Consecutive E differ only at the locations named in §2's table: archive
-     changes 2, publish changes 2 (plus M leaving at identity), confirm changes
-     0.
-   - Conservation holds at every phase.
-3. **Classification matrix.** For every J and scenario:
-   - `classify(E(J)) == at_recorded_phase`
-   - `classify(E(succ)) == effect_ahead_of_record` when the states differ
-   - `classify(E(pred)) == record_ahead_of_effect` when the states differ
-   - `classify(E(J+2))` is `divergent` unless it equals one of those
-4. **Mutations**, each expected to be `divergent` or the named class:
-   - unknown identity at each empty location
-   - removal of each present identity
-   - duplication into two locations
-   - swapping Si and So
-   - a reappearing sidecar after confirm
-   - M present after `identity_published`
-   - a directory or anchor identity change (`custody_changed`)
-   - UUID mismatches (`unbound`)
-   - a record with journal at `backed_up` (`record_before_staged`)
-   - a failed transport (`unobservable`)
-5. **Guards against misreading by name.** Same names with fresh identities are
-   always `divergent`. A record with the right paths but different stage
-   identities is never `at_recorded_phase`.
+   - Assert that `intent`/`backed_up` raise `CustodyRefused`.
+2. **Properties over the same domain.**
+   - Consecutive states differ only at the §2 delta locations: a move changes 2
+     locations (plus M leaving at identity), a no-effect step changes 0.
+   - Conservation holds.
+   - L13 = R and L14 = absent throughout.
+   - Record validation refuses: a UUID mismatch, R colliding with any
+     identity, R on another volume, and version ≠ 1.
 
-These tests would establish only pure classification. Native observation
-(P1–P3), durability (P6) and same-user resistance (P7) stay unproved.
+**Deferred (with `classify`):**
+
+3. **Domain and exclusivity.**
+   - Rules 6 and 7 are never evaluated outside their domains.
+   - For every J and scenario, at most one of rules 5–7 matches.
+4. **Matrix.** E(J) → 5; E(succ) → 6 where it differs; E(pred) → 7 where it
+   differs; E(J±2) → 8 unless equal.
+5. **Raw-fact mutations, each reaching its class rather than a validation
+   error:**
+   - duplicate identity or `links = 2` → `divergent`
+   - non-exclusive sidecar → `divergent`
+   - moved final path or misplaced anchor → `custody_changed`
+   - UUID mismatches → `unbound`
+   - version ≠ 1 is rejected by the typed parsing boundary → caller returns `unobservable`, without invoking `classify`
+   - journal at `backed_up` → `record_before_staged`
+   - L14 present → `divergent`
+   - same names with fresh identities → `divergent`
+
+These tests establish pure behaviour only.
 
 ## 8. Remaining prerequisites
 
-**Technical (no owner decision is involved):**
-- G1–G5 implementation and review.
-- Record persistence. A G1 record is written by the same same-user-writable
-  mechanism as the journal, so its integrity against hostile same-user code is
-  part of P7, not solved here.
-- Native `observe_locations` (P1).
-- Relative rename across held directories, and resistance to ancestor changes
-  (P2, P3).
-- Re-acquiring custody after a crash.
+**Technical (no owner decision):**
+- Next block implementation and independent review (§0).
+- `JournalRecord`/raw report models and `classify`, after that review.
+- Record persistence (§3.1). Its native prerequisites:
+  - relative create, flush and non-replacing rename under the held maintenance
+    handle (only narrow P1/P2 fixture evidence exists)
+  - the directory flush mechanism (P6)
+  - L14 handling
+- **RC-5, replace-target semantics at L1.** These are unproved:
+  - whether a relative replacing rename succeeds while M is held, which needs
+    delete sharing on M's handle
+  - whether a held M with delete sharing can be renamed away and replaced by a
+    different object before the replace, so that the replace removes something
+    other than M
+  - that the rename replaces exactly M
+
+  No probe is created here. A future fixture protocol needs its own approval.
+  The contract's replace semantics are not weakened.
+- Native `report_locations` (P1); relative rename across held directories and
+  resistance to ancestor changes (P2, P3).
+- Re-custody after a crash.
 - Durability (P6).
 - P8 sidecar re-creation.
-- Paired SQLite verification before `verified`.
-- A marker-clear operation.
-- Publisher continuation and journal catch-up, each separately reviewed.
+- Paired SQLite verification.
+- Marker-clear.
+- Reviewed continuation and journal catch-up.
 - Optional old-main archive phase (production journal change).
+- Root-chain acquisition (P5).
 
-**Contract prerequisites (unchanged, not reopened):**
+**Accepted limits (not solved by this design):**
+- A same-UUID substitute record, or a forged self-reported R, is undetectable
+  without an integrity anchor outside same-user control (P7).
+- The journal carries no record digest. Adding one would be a production schema
+  change for later review.
+
+**Contract prerequisites (unchanged):**
 - Proven writer exclusion.
-- Hostile same-user resistance (P7). Apply stays disabled until it is met under
-  the existing contract.
+- Hostile same-user resistance (P7). Apply stays disabled.
 
 No new owner choice is proposed.
+
+## Finding dispositions (this revision)
+
+| ID | Disposition |
+|---|---|
+| RC-1 | Accepted. The next block is the projection only. Raw shape-only report models are separated from trust; `classify` maps divergent facts to classes. |
+| RC-2 | Accepted. `classify` takes a `JournalRecord` mirror (`version`, `operation_id`, `phase`; the production field is `version`) and binds journal, record, report and both maintenance-directory UUIDs internally. |
+| RC-3 | Accepted, with the ordering fixed. The suggested `record_absent_no_effect` was **not** adopted: a missing record is always stopped. |
+| RC-4 | Accepted. Relative temp, flush, then non-replacing rename. L13/L14 added; R is bound from the held temp handle without a self-hash. |
+| RC-5 | Recorded as an explicit unproved prerequisite. No probe; no weakening. |
+| RC-6 | Accepted. Domains and no-authority semantics are explicit, and the oracle asserts exclusivity. |
+| RC-7 | Accepted. 64 KiB ceiling proposed with capacity accounting; the substitution limit is named under P7. |
