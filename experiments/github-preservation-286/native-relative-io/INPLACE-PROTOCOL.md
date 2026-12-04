@@ -3,7 +3,9 @@
 **Protocol:** `inplace-copy-v1`. Design approved at `8c32d43` in focused
 review `757b09b1`; IP1-IP4 verified fixed. The runner and supporting code/tests
 are now authored; 85 pure tests and the pinned formatter check pass.
-Source review is required before collection. No collection has run.
+Source review is approved through `3208f74c` (c601ea54 plus 0992ed1c).
+The scoped native collection has run; see CHECKS.md and
+inplace-observations-v1.json. Interpretation of this new evidence awaits review.
 It tests a potential way to avoid the main-name vacancy. It does not replace
 the reviewed archive protocol, change production, or enable apply.
 

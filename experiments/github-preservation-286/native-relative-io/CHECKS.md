@@ -251,3 +251,40 @@ unchanged; no new native evidence or migration readiness claimed.
 Current source is fully unreviewed — reviewer pending. Independent source
 review must precede the already-scoped synthetic native collection. The known
 attributes-only/lifecycle limitations above remain explicit review inputs.
+
+## In-place source approval and actual native collection
+
+Independent review c601ea54 plus focused remaining-coverage review 0992ed1c
+approved the complete source/test packet at 3208f74c (base 8c32d430).
+IC-3 coverage closed; no blocking source findings. IC-1/IC-2 fail-closed
+attributes-only limitations are accepted. IC-4 stale README status corrected.
+IC-5 is a redundant status assertion, not a false positive: the teardown test
+directly pins captured lifecycle error and partial facts, while the separate
+complete-facts test independently pins lifecycle-only incomplete status.
+No executable change was made after the reviewed revision.
+
+Coordinator then ran Python3.12.13 -E -s -B -m relative_io.inplace on
+Windows19045, exit0, status collected, all six fresh synthetic roots retained:
+
+- Shrink96->64 and grow64->128: exact bytes and all three lengths match;
+  M identity/name and Si identity/bytes unchanged.
+- Competing reader/writer opens: winerror32; independent DELETE open C0000043;
+  attributes-only observation succeeded with matching identity.
+- Existing shared reader and writer each blocked exclusive read/write admission
+  with C0000043; M unchanged.
+- Empty guard: create collision C0000035, writer winerror32, held DELETE open
+  C0000043; after release DELETE open succeeded with the same identity/name.
+  No delete, rename or cleanup action occurred.
+
+inplace-observations-v1.json retains all raw safe facts, runtime and 12 source
+hashes. inplace-source-binding-v1.json verifies all executed raw hashes and their
+correspondence to reviewed Git3208f74c, using only explicitly recorded CRLF->LF
+normalization for Git comparisons. Old observations are unchanged. No lifecycle
+error, private state, credentials or application database access occurred.
+
+This supports only fixed in-place byte/EOF updates and the tested uncontended
+sharing/name controls. It does not establish SQLite, mappings, other processes,
+the old launcher, sidecar removal, root custody, journal recovery, record
+persistence or power-loss durability. migration_ready remains false. New evidence
+interpretation is independently unreviewed — reviewer pending; no production
+extraction, personal apply or merge.

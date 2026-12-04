@@ -1,0 +1,144 @@
+{
+  "protocol": "inplace-copy-v1",
+  "source_sha256": {
+    "__init__.py": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+    "abi.py": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+    "archive.py": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+    "errors.py": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+    "fixture_steps.py": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+    "inplace.py": "b8dd76b6bb6d2e2c9e5b3ec206450ac78655a77c2f387f4a9d35e4e606dab4a9",
+    "models.py": "e8f2dbdfab62d5222c14716bf024674c06a7f7c2bdc082d1fa0cfd1cc1d00670",
+    "native.py": "9ae03aadfd94e87961eb4752d855e28d4799a8dad4171fe5bd4c9a06fc455872",
+    "replacement.py": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+    "runner.py": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+    "settings.py": "63a999bc6066f8d730e2bd124ae208698911d533acdcb2a4893bbc66add103ab",
+    "utils.py": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+  },
+  "python": "3.12.13",
+  "windows_build": 19045,
+  "cases": [
+    {
+      "case": "shrink",
+      "fixture_name": "laomedo-286-inplace-j8d4jm7n",
+      "facts": {
+        "m_open": "succeeded",
+        "stage_open": "succeeded",
+        "stage_read_matches": true,
+        "m_rewind": "succeeded",
+        "m_write": "succeeded",
+        "m_set_length": "succeeded",
+        "m_flush": "succeeded",
+        "m_reread_rewind": "succeeded",
+        "m_bytes_equal_stage": true,
+        "m_readback_length": 64,
+        "m_held_end_of_file": 64,
+        "m_fresh_end_of_file": 64,
+        "m_identity_unchanged": true,
+        "main_name_label": "M",
+        "si_rewind": "succeeded",
+        "si_identity_unchanged": true,
+        "si_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "grow",
+      "fixture_name": "laomedo-286-inplace-f_3oef7u",
+      "facts": {
+        "m_open": "succeeded",
+        "stage_open": "succeeded",
+        "stage_read_matches": true,
+        "m_rewind": "succeeded",
+        "m_write": "succeeded",
+        "m_set_length": "succeeded",
+        "m_flush": "succeeded",
+        "m_reread_rewind": "succeeded",
+        "m_bytes_equal_stage": true,
+        "m_readback_length": 128,
+        "m_held_end_of_file": 128,
+        "m_fresh_end_of_file": 128,
+        "m_identity_unchanged": true,
+        "main_name_label": "M",
+        "si_rewind": "succeeded",
+        "si_identity_unchanged": true,
+        "si_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "competing_opens",
+      "fixture_name": "laomedo-286-inplace-xsrrd05m",
+      "facts": {
+        "m_open": "succeeded",
+        "ordinary_read_open": "winerror:32",
+        "ordinary_write_open": "winerror:32",
+        "relative_delete_open": "0xC0000043",
+        "attributes_open": "succeeded",
+        "attributes_identity_matches": true,
+        "m_rewind": "succeeded",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "main_name_label": "M"
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "existing_reader",
+      "fixture_name": "laomedo-286-inplace-psqg4edf",
+      "facts": {
+        "reader_open": "succeeded",
+        "exclusive_open": "0xC0000043",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "main_name_label": "M"
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "existing_writer",
+      "fixture_name": "laomedo-286-inplace-evlnob_y",
+      "facts": {
+        "writer_open": "succeeded",
+        "exclusive_open": "0xC0000043",
+        "fresh_reader_open": "succeeded",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "main_name_label": "M"
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "reserved_sidecar",
+      "fixture_name": "laomedo-286-inplace-njx1ra4a",
+      "facts": {
+        "guard_create": "succeeded",
+        "second_create": "0xC0000035",
+        "ordinary_write_open": "winerror:32",
+        "relative_delete_open": "0xC0000043",
+        "guard_identity_unchanged": true,
+        "guard_held_end_of_file": 0,
+        "guard_fresh_end_of_file": 0,
+        "guard_name_label": "G",
+        "guard_close": "succeeded",
+        "released_delete_open": "succeeded",
+        "released_identity_matches": true,
+        "released_name_label": "G"
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    }
+  ],
+  "status": "collected",
+  "shrink_copy_feasible": "yes",
+  "grow_copy_feasible": "yes",
+  "competing_opens_refused": "refused",
+  "existing_reader_blocks": "refused",
+  "existing_writer_blocks": "refused",
+  "sidecar_name_reserved": "reserved_while_held",
+  "migration_ready": false
+}

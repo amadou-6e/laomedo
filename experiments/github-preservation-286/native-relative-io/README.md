@@ -14,7 +14,7 @@ bootstrap, durability, ACL, same-user or sidecar property (P3–P8 stay unproved
 Nothing here imports `probe.py`, reuses its rejected operations, or is imported
 by the custody candidate or production.
 
-## Two protocols in this package
+## Fixture protocols in this package
 
 - **`relative-io-v1`** (this README, `runner.py`):
   - non-replacing relative IO
@@ -53,7 +53,7 @@ by the custody candidate or production.
 - **`inplace-copy-v1`** (`INPLACE-PROTOCOL.md`, `inplace.py`):
   - the protocol is independently approved through `8c32d43`
   - **the source is newly authored, fully unreviewed (reviewer pending), and its
-    checks are UNRUN**; no native collection is authorized or exists
+    85 pure tests pass**; source approved through 3208f74c; native results are retained in inplace-observations-v1.json and await evidence review
   - six cases (`shrink`, `grow`, `competing_opens`, `existing_reader`,
     `existing_writer`, `reserved_sidecar`), each in a fresh
     `laomedo-286-inplace-` root admitted through `fixture_steps`
@@ -190,7 +190,7 @@ only or functions only.
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
 | `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
-| `inplace.py` | `InplaceProtocol` | Six-case runner for `INPLACE-PROTOCOL.md`; no arguments; fresh admitted root per case; `control` closes unexpected successful opens without writing. Source authored, fully unreviewed (reviewer pending); 85 pure tests pass; no collection. |
+| `inplace.py` | `InplaceProtocol` | Six-case runner for `INPLACE-PROTOCOL.md`; no arguments; fresh admitted root per case; `control` closes unexpected successful opens without writing. Source approved through 3208f74c; 85 pure tests pass; native evidence collected, interpretation review pending. |
 | `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |
 
