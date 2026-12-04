@@ -1,6 +1,7 @@
 # Fixed in-place copy feasibility protocol (#286)
 
 **Protocol:** `inplace-copy-v1`. Design only: no code or collection yet.
+Initial review REVISE; IP1-IP4 corrections below await focused recheck.
 It tests a potential way to avoid the main-name vacancy. It does not replace
 the reviewed archive protocol, change production, or enable apply.
 
@@ -41,7 +42,9 @@ This fixture changes only fixed nonsecret bytes it created moments earlier.
 ## Minimal proposed primitives (not implemented)
 
 1. Relative existing-file open with `GENERIC_READ | GENERIC_WRITE`, share zero.
-   No file creation or delete access in this open.
+   No file creation or delete access in this open. `_child` adds SYNCHRONIZE
+   and FILE_SYNCHRONOUS_IO_NONALERT; the same synchronous NT handle is used for
+   Win32 seek/EOF/flush, with signed64-bit distance and64-bit output pointer.
 2. `OwnedHandle.rewind()`: `SetFilePointerEx(..., 0, ..., FILE_BEGIN)`.
 3. `OwnedHandle.set_length(length)`: require an integer in `[0,4096]`, seek to
    that length, then `SetEndOfFile` through the same handle.
@@ -52,7 +55,8 @@ This fixture changes only fixed nonsecret bytes it created moments earlier.
 All methods refuse a closed handle before calling native APIs. New prototypes
 have explicit argument/return types, including 64-bit seek distance/output.
 Existing `write_all`/`read_all` bounds remain; short writes are failures.
-Successful Win32 BOOL wrappers are labelled `succeeded`, never invented NTSTATUS
+The existing kernel32 binding uses `use_last_error=True`; wrappers collect
+GetLastError immediately and record `winerror:N`. Successful Win32 BOOL wrappers are labelled `succeeded`, never invented NTSTATUS
 zero. Native failures retain only Win32/NT machine codes. Unknown results do not
 trigger a fallback, retry or broader action.
 
@@ -73,12 +77,16 @@ Open M read/write exclusively and Si with the existing exclusive stage reader.
 Read Si, rewind M, write those exact bytes through M, set length to 64 and flush.
 Rewind/read M through that same handle. Record each operation's result, M ID
 unchanged, M bytes equal Si, M length exactly 64, the original name still labels
-M, and Si ID/bytes unchanged (rewind before its final read). No rename occurs.
+M, and Si ID/bytes unchanged (rewind before its final read). Also record actual
+`FileStandardInfo.end_of_file` through M and through a separate attributes-only
+open: both must independently equal64. No rename occurs.
 
 ### 2. `grow`
 
 The same sequence with M containing 64 `A` bytes and Si containing 128 `B` bytes.
-Require the exact final 128 bytes/length and unchanged identities/name.
+Require the exact final128 bytes/length and unchanged identities/name. Actual
+FileStandardInfo lengths through M and an independent attributes-only open must
+both equal128, independent of read_all byte count.
 
 ### 3. `competing_opens`
 
@@ -97,18 +105,31 @@ Create M, open a shared reader first, then attempt the exclusive read/write
 open. Expect `0xC0000043`. Do not copy, resize or flush in this case. Check M's
 ID and bytes through the original reader and confirm its name still labels M.
 
-### 5. `reserved_sidecar`
+### 5. `existing_writer`
+
+Create M and hold an ordinary shared writer first (`GENERIC_WRITE`, all sharing).
+Attempt the exclusive read/write open and expect `0xC0000043`; close unexpected
+success without mutation. Do not copy, resize or flush. Confirm M's ID/name and
+bytes through a fresh shared reader while the original writer remains held.
+
+### 6. `reserved_sidecar`
 
 Create a new empty `flow.db-wal` guard with the existing exclusive creation
 handle and keep it open. Attempt a second `FILE_CREATE` at that same fixed name
 (expect `0xC0000035`) and an ordinary writer open (expect `winerror:32`). Close
-unexpected successes without writing. Confirm guard identity and zero length
-using the held object and an attributes-only name observation. Do not remove the
-guard. This tests reservation, not the later guard-removal or SQLite lifecycle.
+unexpected successes without writing. Also attempt an independent relative DELETE open while the guard is held;
+expect `0xC0000043`, closing any unexpected success without deleting or renaming.
+Confirm guard identity and zero length through the held object and a separate
+attributes-only name observation. Only after those held-state observations,
+close the original guard handle and attempt a contrasting DELETE-only open:
+record success, same ID and unchanged name, then close without acting. This
+separates handle-based reservation from mere name existence. No guard is removed;
+its later removal and SQLite lifecycle remain unproved.
 
 ## Reports and stopping
 
-Fixed ordered case/fact names, bounded safe labels/statuses/booleans, source
+Fixed ordered case/fact names, bounded safe labels/statuses/booleans and nonnegative
+signed64-bit file lengths (only at explicitly named length facts), source
 hashes, runtime and fixture basename only. No raw diagnostics, paths, IDs or
 contents. Preserve partial facts on setup/teardown failure; missing facts or
 lifecycle errors make the collection incomplete. Raw unknown codes remain
