@@ -3,7 +3,8 @@
 **Design only.** There is no code, no execution, no journal or production
 change, and no native operation.
 
-**Status:** unreviewed. **The alternative stays disabled** until every proof in
+**Status:** initial review returned REVISE (MA-1/MA-2); this correction
+awaits focused recheck. **The alternative stays disabled** until every proof in
 §7 is accepted. This is technical preservation hardening of D-B. It is not an
 owner policy gate, and it asks no owner decision.
 
@@ -67,8 +68,8 @@ Insert **one** checkpoint, `identity_main_archived`, between
 
 | Phase | Store | Role | Allowed action |
 |---|---|---|---|
-| `operations_wal_archived` | operations | WAL | `ARCHIVE_SIDECAR` or `CONFIRM_SIDECAR_ABSENT` |
-| `operations_shm_archived` | operations | SHM | `ARCHIVE_SIDECAR` or `CONFIRM_SIDECAR_ABSENT` |
+| `operations_wal_archived` | operations | WAL | `CONFIRM_SIDECAR_ABSENT` only (destination admitted empty) |
+| `operations_shm_archived` | operations | SHM | `CONFIRM_SIDECAR_ABSENT` only (destination admitted empty) |
 | `operations_published` | operations | main | `PUBLISH_MAIN` only |
 | `identity_wal_archived` | identity | WAL | `ARCHIVE_SIDECAR` or `CONFIRM_SIDECAR_ABSENT` |
 | `identity_shm_archived` | identity | SHM | `ARCHIVE_SIDECAR` or `CONFIRM_SIDECAR_ABSENT` |
@@ -119,6 +120,16 @@ It is absent until `identity_main_archived`.
 - L13 = R and L14 absent throughout.
 - `expected()` refuses `intent`/`backed_up`.
 
+**Version and shape boundary (MA-1):** PublicationRecord, JournalRecord and
+ReportedState all accept only Literal[2]; ReportedState requires exactly 15 fixed
+locations. Production intent and record will also accept only version 2 in the
+separate production packet. Version agreement is enforced by that common parsing
+boundary before classify; no unreachable mixed-version predicate is added inside
+models that can only contain 2. Unsupported/mixed raw versions fail validation and
+the future invocation remains stopped/unobservable. The oracle tests unsupported
+versions at parsing, without reconstructing retired v1 states or bypassing typed
+validation. No 15-versus-14 strict zip reaches classification.
+
 **Classifier:**
 - The successor domain becomes `staged`…`identity_main_archived`.
 - The predecessor domain becomes `operations_wal_archived`…`identity_published`.
@@ -137,7 +148,7 @@ It is absent until `identity_main_archived`.
   - M still at L1 after archival
   - M absent from L15
   - an unknown X at the vacant L1 during `identity_main_archived`
-  - Si at L1 while M is also at L1 or L15 is missing
+  - Si at L1 while L15 lacks M
   - L15 occupied before archival
 - **Step loopholes:** `PUBLISH_MAIN` at `identity_main_archived`, `ARCHIVE_MAIN`
   at `identity_published`, `replaced` set on any publish, and `ARCHIVE_MAIN` for
@@ -151,6 +162,13 @@ It is absent until `identity_main_archived`.
   successor of `identity_shm_archived`, so it must be a **new protocol version**
   (`version: 2` on both intent and record). That needs a production change plus
   independent review.
+- **Choose v2-only parsing (MA-2 option a).** The new production intent/record
+  and experimental journal/record/report types are Literal[2] only. The new
+  immediate-successor tuple contains the archival phase and is used only after
+  v2 parsing. There is no v1 advance path or version-indexed compatibility table.
+  A mismatched raw intent/record pair cannot both parse; read refuses before
+  any advance and leaves bytes untouched. Tests use current v2 plus an unsupported
+  version value to verify this boundary, not a reconstruction of retired behavior.
 - **Never reinterpret.** A persisted v1 intent or record, especially one at or
   beyond `identity_shm_archived`, keeps v1 replace semantics. It is never read
   as a v2 plan, never advanced through `identity_main_archived`, and never
@@ -200,10 +218,14 @@ No reparse points are created, no ACL or process controls change, and no cleanup
 is performed. All moves are non-replacing, so no target is unlinked.
 
 **Case 1 (positive):**
-1. Hold M with `DELETE | READ_DATA | READ_ATTRIBUTES`, share 0.
+1. Open M with `DELETE | READ_DATA | READ_ATTRIBUTES`, share 0. Record
+   `succeeded` for the returned handle (not an invented raw success status),
+   or the actual failure code. If it fails, do not move anything.
 2. Move it without replacement into the held maintenance directory as
    `identity-flow.db.archived`.
-3. Hold Si exclusive with DELETE.
+3. Observe `store/flow.db` absent through the held store directory; record
+   actual `STATUS_OBJECT_NAME_NOT_FOUND` (`0xC0000034`). Then hold Si exclusive
+   with DELETE and record its open outcome.
 4. Publish it without replacement to `store/flow.db`.
 
 Record statuses, location labels for every name, identities through the held
@@ -217,6 +239,12 @@ handles, and bytes. All originals must be retained.
 Expect `0xC0000035`, with M at the archive, Si at the stage name and X at
 `flow.db`, all with intact bytes. Any other code is unclassified; there is no
 fallback.
+
+**Case 3 (archive collision):** fresh M and Si, plus unknown Y already at the
+archive name. Open M exclusively, attempt its non-replacing archival, expect
+0xC0000035 and stop before publishing. M remains at L1, Si at stage and Y at
+archive, all with original identities and bytes intact. Unknown codes remain
+unclassified; no overwrite, cleanup or fallback is attempted.
 
 **Report:** safe labels, statuses, booleans, source hashes and runtime only.
 `migration_ready` is always false.
@@ -268,3 +296,17 @@ acceptance. Until then the alternative stays disabled.
    prerequisite for new v2 operations or a reason to retain retired-state tests.
 
 Apply stays disabled. No result here is a proof.
+
+## Contract traceability (MA-3)
+
+The proposed mechanism maps the contract's same-volume replacement outcome to two same-volume
+non-replacing moves: preserve original M under maintenance, then put the same
+verified Si object/content at the original identity-main name. This changes the
+mechanism and adds preservation; it does not weaken the named-state, exact-ID,
+backup or writer-exclusion requirements. A canonical specification wording update
+will accompany any production protocol change; none is made by this experiment.
+
+MA-1/MA-2 corrections are version 2-only parsing and 15-location reporting. MA-4
+adds the exclusive-open observation, explicit vacancy observation and archive-
+collision control. MA-5 tightens operations sidecar phases to confirm-absent,
+matching current empty-destination admission. No executable code or effect exists.
