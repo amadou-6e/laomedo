@@ -111,3 +111,15 @@ executed files (replacement-source-binding-v2.json). Only new synthetic temp
 fixtures; no private state or previously blocked reparse/ACL operations.
 Executable label correction awaits focused recheck. Archive-then-publish remains
 an unbuilt alternative with journal/projection/vacancy/sidecar/durability gaps.
+
+
+## Replacement focused review closed — 2026-12-04
+
+Reviewer d7256d4a APPROVE source/protocol/negative evidence for
+d8d7d3b..53378fd. RP-1 and RP-2 verified-fixed; no recheck targets remain for this
+packet. Full correction diff, tests and new observations/binding inspected.
+Actual coordinator evidence remains39 supporting tests and fresh replacement-v2
+collection; the reviewer executes nothing. RP-3 legacy/holder-DELETE variants
+remain untested limits. Archive alternative requires its own design/proof packet.
+No code changed after reviewed53378fd; later approval wording is documentation only.
+Full native apply readiness remains incomplete; no personal/production effect.

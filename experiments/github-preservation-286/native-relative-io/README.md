@@ -23,7 +23,7 @@ by the custody candidate or production.
     `move_without_replace` never replace
 - **`replace-target-v1`** (`REPLACEMENT-PROTOCOL.md`, `replacement.py`):
   - RC-5 replace-target semantics
-  - source and negative evidence reviewed at `d8d7d3b`; the RP-1 success-label correction awaits focused recheck
+  - source and negative evidence reviewed at `d8d7d3b`; the RP-1 success-label correction is independently approved through `53378fd`
   - it adds only:
     - `FileRenameInformationEx`
     - `OwnedHandle.replace_by_name` (POSIX replace, called only by
