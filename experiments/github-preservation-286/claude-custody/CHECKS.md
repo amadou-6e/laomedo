@@ -65,3 +65,20 @@ standalone publish replacement shape not tied to store; now operations requires
 absence and identity requires a replaced object. Both invalid shapes are tested.
 43 pure tests pass in 0.012 seconds, no skips; Black 26.10.1 check passes 14 files.
 No native acceptance is implied. Focused CU-7 recheck pending.
+
+
+## Pure publication projection checkpoint — 2026-12-04
+
+Approved design fea89fb §0 implemented by file-only Claude session4e1178e7:
+canonical Pydantic ExpectedLocation and PublicationRecord validation/expected().
+Coordinator read all changed executable/test code; moved standalone oracle helper
+into existing function-only observations support, tightened fixed-name/volume
+invariants on ExpectedLocation and added direct regressions.
+
+Actual checks from this directory:55 pure tests PASS in0.039 seconds, no skips;
+pinned Black26.10.1 format plus check/diff/no-cache passes15 files. Oracle explicitly
+lists all14 locations for9 phases across4 currently admitted sidecar scenarios,
+including SHM-only. No oracle derives contents from expected(). Existing43 tests
+still pass. No IO, classifier, persistence, native effects, journal advances or
+personal state access added. Implementation review pending; design review does
+not cover executable code. Prior native evidence remains a separate packet.

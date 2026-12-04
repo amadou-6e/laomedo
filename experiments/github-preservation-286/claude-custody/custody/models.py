@@ -7,6 +7,7 @@ true or fresh, and grant no authority to publish.
 """
 
 from enum import Enum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,6 +19,8 @@ from custody.settings import (
     IDENTITY_DIRECTORY,
     MAIN_NAME,
     OPERATIONS_DIRECTORY,
+    PUBLICATION_NAME,
+    PUBLICATION_PENDING_NAME,
     SHM_SUFFIX,
     STAGE_SUFFIX,
     WAL_SUFFIX,
@@ -425,3 +428,146 @@ class CustodyManifest(CustodyModel):
                 )
             )
         return tuple(steps)
+
+
+class ExpectedLocation(CustodyModel):
+    """Expected content of one fixed name in one held directory; None is absent."""
+
+    directory: FileIdentity
+    name: str = Field(pattern=r"^[^\\/:*?\"<>|]+$")
+    identity: FileIdentity | None
+
+    @model_validator(mode="after")
+    def check_location(self) -> "ExpectedLocation":
+        """Only owned fixed names and distinct same-volume objects are expected."""
+        names = {role.file_name() for role in ArtifactRole}
+        names.update((PUBLICATION_NAME, PUBLICATION_PENDING_NAME))
+        for store in StoreRole:
+            names.add(store.stage_name())
+            names.update(
+                store.archive_name(role)
+                for role in (ArtifactRole.WAL, ArtifactRole.SHM)
+            )
+        if self.name not in names:
+            raise ValueError("custody_location_name")
+        if self.identity == self.directory:
+            raise ValueError("custody_identity_collision")
+        if self.identity is not None and self.identity.volume != self.directory.volume:
+            raise ValueError("custody_volume_mismatch")
+        return self
+
+
+class PublicationRecord(CustodyModel):
+    """Admitted facts as recorded at STAGED; describes, never proves or authorizes.
+
+    `record_identity` (R) is the self-reported identity of the record file;
+    substitution by same-user code is not detectable here (P7).
+    """
+
+    version: Literal[1] = 1
+    operation_id: UUID
+    manifest: CustodyManifest
+    identity_stage: StageObservation
+    operations_stage: StageObservation
+    record_identity: FileIdentity
+
+    @model_validator(mode="after")
+    def check_recorded(self) -> "PublicationRecord":
+        """Bound UUID, plan derivable at STAGED, R distinct and on one volume."""
+        if self.manifest.operation_id != self.operation_id:
+            raise ValueError("custody_operation_unbound")
+        try:
+            self.manifest.publication_plan(
+                self.identity_stage, self.operations_stage, JournalPhase.STAGED
+            )
+        except CustodyRefused:
+            raise ValueError("custody_record_plan_refused") from None
+        known = (
+            *self.manifest.identities(),
+            self.identity_stage.identity,
+            self.operations_stage.identity,
+        )
+        if self.record_identity in known:
+            raise ValueError("custody_identity_collision")
+        if self.record_identity.volume != self.manifest.maintenance.identity.volume:
+            raise ValueError("custody_volume_mismatch")
+        return self
+
+    def expected(self, phase: JournalPhase) -> tuple[ExpectedLocation, ...]:
+        """L1-L14 expected contents for STAGED..COMPLETED; refuse earlier phases.
+
+        Invariants: directories, names, R at L13, L14 absent. Deltas: each
+        reached effect moves one object; the identity publish replaces M.
+        """
+        phases = tuple(JournalPhase)
+        reached = phases.index(phase)
+        if reached < phases.index(JournalPhase.STAGED):
+            raise CustodyRefused()
+        operations_published = reached >= phases.index(
+            JournalPhase.OPERATIONS_PUBLISHED
+        )
+        wal_archived = reached >= phases.index(JournalPhase.IDENTITY_WAL_ARCHIVED)
+        shm_archived = reached >= phases.index(JournalPhase.IDENTITY_SHM_ARCHIVED)
+        identity_published = reached >= phases.index(JournalPhase.IDENTITY_PUBLISHED)
+        source = self.manifest.identity
+        main = source.artifact(ArtifactRole.MAIN).identity
+        wal = source.artifact(ArtifactRole.WAL).identity
+        shm = source.artifact(ArtifactRole.SHM).identity
+        identity_stage = self.identity_stage.identity
+        operations_stage = self.operations_stage.identity
+        identity, operations = StoreRole.IDENTITY, StoreRole.OPERATIONS
+        source_directory = source.directory.identity
+        destination_directory = self.manifest.operations.directory.identity
+        maintenance = self.manifest.maintenance.identity
+        contents = (
+            (
+                source_directory,
+                ArtifactRole.MAIN.file_name(),
+                identity_stage if identity_published else main,
+            ),
+            (
+                source_directory,
+                ArtifactRole.WAL.file_name(),
+                None if wal_archived else wal,
+            ),
+            (
+                source_directory,
+                ArtifactRole.SHM.file_name(),
+                None if shm_archived else shm,
+            ),
+            (
+                destination_directory,
+                ArtifactRole.MAIN.file_name(),
+                operations_stage if operations_published else None,
+            ),
+            (destination_directory, ArtifactRole.WAL.file_name(), None),
+            (destination_directory, ArtifactRole.SHM.file_name(), None),
+            (
+                maintenance,
+                identity.stage_name(),
+                None if identity_published else identity_stage,
+            ),
+            (
+                maintenance,
+                operations.stage_name(),
+                None if operations_published else operations_stage,
+            ),
+            (
+                maintenance,
+                identity.archive_name(ArtifactRole.WAL),
+                wal if wal_archived else None,
+            ),
+            (
+                maintenance,
+                identity.archive_name(ArtifactRole.SHM),
+                shm if shm_archived else None,
+            ),
+            (maintenance, operations.archive_name(ArtifactRole.WAL), None),
+            (maintenance, operations.archive_name(ArtifactRole.SHM), None),
+            (maintenance, PUBLICATION_NAME, self.record_identity),
+            (maintenance, PUBLICATION_PENDING_NAME, None),
+        )
+        return tuple(
+            ExpectedLocation(directory=directory, name=name, identity=content)
+            for directory, name, content in contents
+        )

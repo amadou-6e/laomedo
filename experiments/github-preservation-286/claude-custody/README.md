@@ -3,7 +3,47 @@
 Experimental only, on `exp`. This revision corrects the independent review of
 `67a27715..dd07ee9c` (findings CU-1..CU-6). No production module or test imports
 this directory. It does not execute the earlier probe and contains no native
-filesystem code. **Status: revision unreviewed; independent focused recheck pending.**
+filesystem code.
+
+**Status:**
+- The admission and plan models (CU-1..CU-7) are approved at `e5dac7f`; the
+  evidence is in `CHECKS.md`.
+- The publication-record projection block added below implements §0 of the
+  approved reconciliation design at `fea89fb5`. It is **unreviewed**; coordinator tests and formatting passed as recorded in `CHECKS.md`.
+
+## Publication-record projection (reconciliation design §0)
+
+The design is in `../reconciliation-design/README.md` (§0, §2, §3.1, §6, §7.1–7.2).
+This block contains only two pure models and one method. These are deferred, as
+the design says:
+- persistence
+- IO
+- native effects
+- raw report types
+- `classify`
+- journal changes
+
+| Object / method | Outcome |
+|---|---|
+| `ExpectedLocation(directory, name, identity \| None)` | One fixed location's expected content. `None` means absent. Refuses an identity equal to its own directory. |
+| `PublicationRecord(version, operation_id, manifest, identity_stage, operations_stage, record_identity)` | `version` is `Literal[1]`. Refuses a UUID different from the manifest's (`custody_operation_unbound`). The plan must be derivable at `staged`, otherwise `custody_record_plan_refused`: wrong stage role or parent, aliased stages, or a stage colliding with an admitted object. Refuses R equal to any directory, anchor, artifact or stage identity (`custody_identity_collision`), or R on another volume (`custody_volume_mismatch`). Every refusal surfaces as a Pydantic `ValidationError`. |
+| `PublicationRecord.expected(phase)` | Exactly 14 `ExpectedLocation`s in L1–L14 order, for the nine phases `staged`…`completed`, built from the §2 invariants and step deltas. `intent`/`backed_up` raise `CustodyRefused`. |
+
+**Fixed names (`settings.py`):** L13 is `publication.json` and L14 is
+`publication.json.pending` in the maintenance directory. L14 is always expected
+absent.
+
+**What the record is:** a description of admitted facts *as recorded*. It cannot
+prove native custody, freshness or record integrity: R is self-reported, and
+same-UUID substitution is part of P7. It grants no authority to publish, advance,
+continue or clear anything.
+
+The existing identity-main replacement is unchanged. From `identity_published`
+onward, the old main M is in no location and survives only in the backup.
+
+**Tests:** `tests/test_custody/test_projection.py` uses independent literal L1–L14
+tables for four scenarios: WAL+SHM, WAL only, none, and SHM only, which the
+manifest also admits. It does not derive expectations from `expected()`.
 
 ## Contract position
 
@@ -203,3 +243,14 @@ C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -B -m unittest discover -s tes
 
 Then run the pinned `black --check --diff --no-cache .`. Passing tests establish
 only pure model/admission behaviour, never native protection.
+
+
+Coordinator projection validation: `ExpectedLocation` also refuses names outside
+the owned protocol names, object/directory identity collisions, and different
+volumes. Standalone test helpers remain in function-only support modules.
+
+Native evidence update: the sibling `native-relative-io` packet is independently
+approved through `549c97c` and demonstrates relative opens, full object IDs,
+non-replacing relative rename and collision refusal on synthetic fixture files.
+That is narrow P1/P2 supporting evidence, not the complete custody, replacement,
+content-verification, durability or P3-P8 guarantees listed above.

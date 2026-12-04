@@ -8,6 +8,7 @@ from custody.models import (
     CustodyManifest,
     DirectoryObservation,
     FileIdentity,
+    PublicationRecord,
     StageObservation,
     StoreObservation,
     StoreRole,
@@ -109,3 +110,24 @@ def stage(store: StoreRole, number: int, **changes) -> StageObservation:
     )
     values.update(changes)
     return StageObservation(**values)
+
+
+def publication_record(
+    wal: bool = True, shm: bool = True, **changes
+) -> PublicationRecord:
+    """Record over manifest(wal, shm), stages 40/41 and record identity 50."""
+    values = dict(
+        version=1,
+        operation_id=OPERATION_ID,
+        manifest=manifest(wal, shm),
+        identity_stage=stage(StoreRole.IDENTITY, 40),
+        operations_stage=stage(StoreRole.OPERATIONS, 41),
+        record_identity=identity(50),
+    )
+    values.update(changes)
+    return PublicationRecord(**values)
+
+
+def optional_identity(number):
+    """Synthetic identity for a literal table entry; None stays absent."""
+    return None if number is None else identity(number)
