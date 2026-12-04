@@ -1,7 +1,9 @@
 # Fixed in-place copy feasibility protocol (#286)
 
-**Protocol:** `inplace-copy-v1`. Design only: no code or collection yet.
-Initial review REVISE; IP1-IP4 corrections below await focused recheck.
+**Protocol:** `inplace-copy-v1`. Design approved at `8c32d43` in focused
+review `757b09b1`; IP1-IP4 verified fixed. Partial supporting code is present,
+but the runner and new tests are unfinished after the author's quota stop.
+Source review is required before collection. No collection has run.
 It tests a potential way to avoid the main-name vacancy. It does not replace
 the reviewed archive protocol, change production, or enable apply.
 
@@ -39,7 +41,7 @@ This fixture changes only fixed nonsecret bytes it created moments earlier.
   control opens. All files remain. No unlink, cleanup, replacing rename,
   reparse creation, ACL change, process control, SQLite, network or real data.
 
-## Minimal proposed primitives (not implemented)
+## Minimal proposed primitives (partial implementation; unreviewed)
 
 1. Relative existing-file open with `GENERIC_READ | GENERIC_WRITE`, share zero.
    No file creation or delete access in this open. `_child` adds SYNCHRONIZE

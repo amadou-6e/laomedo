@@ -178,3 +178,37 @@ and replacement-v3 unread (AN3). AN1 stale README corrected; AN2 exact CRLF-only
 normalization method and both normalized digests in archive-normalization-v1.json.
 Original raw hashes/observations unchanged. Focused remaining-coverage/recheck
 pending. No executable change or new native run, apply remains disabled.
+
+
+## inplace-copy-v1 partial source - quota stop
+
+The protocol (`INPLACE-PROTOCOL.md`) is independently approved through
+`8c32d43` (focused review 757b09b1, IP1-IP4 verified fixed). File-only session
+4e1178e7 stopped with `429 usage_limit_reached` before completing the task.
+Only narrow native primitives, `StandardFacts.end_of_file`,
+`InplaceCase`/`InplaceReport`, settings and documentation were written.
+`inplace.py` and new pure tests do not exist yet. Earlier completion wording
+was premature author status, corrected here against the actual files.
+
+**Status:**
+- **Supporting checks:** existing 50-test suite initially found one stale
+  rejection of the newly allowed synthetic `flow.db-wal` name. That assertion
+  now uses still-unlisted `flow.db-shm`; the positive test covers every allowed
+  name. These tests do not establish coverage of the unfinished in-place code.
+- **Native collection:** not performed; source review must precede collection.
+- **Source review:** fully unreviewed; reviewer pending.
+
+Prior retained observations are unchanged. Current module source hashes change
+with this edit.
+
+Coordinator checkpoint: existing 50 pure tests PASS (0.038s, no skips);
+Black 26.10.1 single-worker check/diff/no-cache PASS (21 files);
+`git diff --check` PASS. The default parallel formatter stalled after formatting
+models.py and was interrupted; the completed single-worker check is the recorded
+format validation. No DLL was loaded or synthetic native fixture executed by
+these checks. No new in-place tests or source-review approval is claimed.
+
+Next: resume the same delegated author session after its reported 20:20
+Europe/Berlin quota reset, finish the six-case runner and supporting tests, then
+obtain independent source review before any native collection. The runtime
+production branch is unchanged by this incomplete experimental checkpoint.

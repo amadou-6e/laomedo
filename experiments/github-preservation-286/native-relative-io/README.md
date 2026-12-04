@@ -50,6 +50,28 @@ by the custody candidate or production.
   - `migration_ready` is always false. The protocol exposes the vacancy of the
     main name between the two moves; it does not solve writer exclusion.
 
+- **`inplace-copy-v1`** (`INPLACE-PROTOCOL.md`, `inplace.py`):
+  - the protocol is independently approved through `8c32d43`
+  - **the source is newly authored, fully unreviewed (reviewer pending), and its
+    checks are UNRUN**; no native collection is authorized or exists
+  - six cases (`shrink`, `grow`, `competing_opens`, `existing_reader`,
+    `existing_writer`, `reserved_sidecar`), each in a fresh
+    `laomedo-286-inplace-` root admitted through `fixture_steps`
+  - it only writes fixed bytes into files the case created; there is no
+    unlink, rename, cleanup or SQLite
+  - `migration_ready` is always false
+  - it does **not** show other processes, the old launcher, mappings, sidecar
+    removal, durability, custody or migration
+
+  **Narrow additions:**
+  - `HeldDirectory.open_read_write_exclusive` (`GENERIC_READ | GENERIC_WRITE`,
+    share 0, no DELETE)
+  - `NativeApi.open_ordinary_writer` (exclusion control and the shared writer
+    for `existing_writer`)
+  - `OwnedHandle.rewind` / `set_length` / `flush`, each returning `None`
+  - `StandardFacts.end_of_file`
+  - `InplaceCase`/`InplaceReport`
+
 The "deletion" exclusion below applies to relative-io-v1 and archive-publish-v1.
 Existing native observation JSON files are immutable history. Current module
 source hashes change with this edit.
@@ -163,11 +185,12 @@ only or functions only.
 | `settings.py` | constants | protocol id, prefix, fixed names and payloads, documented access/share/disposition/option/status/class values |
 | `errors.py` | `NativeStatusError(OSError)`, `FixtureNameRefused(ValueError)`, `UnsupportedRuntime(OSError)` | raw NTSTATUS failure (`status`); a name outside the allowlist or not a single component; runtime is not 64-bit Windows |
 | `abi.py` | `UnicodeString`, `ObjectAttributes`, `IoStatusBlock`, `FileIdInfo`, `FileAttributeTagInfo`, `FileStandardInfo`, `FileRenameInformation` | exact x64 SDK/WDK layouts; `FileRenameInformation.build(root, name)` produces the variable-length buffer |
-| `models.py` | `FileId`, `AttributeFacts`, `StandardFacts`, `Observation`, `ProtocolReport` | frozen standard-library dataclasses; `FileId` refuses a non-16-byte or null id; `Observation` refuses codes on `not_reached` |
+| `models.py` | `FileId`, `AttributeFacts`, `StandardFacts` (links, directory, `end_of_file`), `Observation`, `ProtocolReport`, plus the replacement, archive and in-place case/report types | frozen standard-library dataclasses; `FileId` refuses a non-16-byte or null id; `Observation` refuses codes on `not_reached` |
 | `utils.py` | `admit_component`, `nt_status`, `nt_success`, `format_status` | pure name admission and NTSTATUS normalisation |
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
 | `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
+| `inplace.py` (planned; not yet present) | `InplaceProtocol` | Planned six-case runner described in `INPLACE-PROTOCOL.md`. Authoring stopped at quota after partial supporting models and native wrappers; no collection has run. |
 | `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |
 

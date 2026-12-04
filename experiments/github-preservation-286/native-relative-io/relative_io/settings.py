@@ -15,6 +15,8 @@ MAINTENANCE_DIRECTORY = "maintenance"
 ARCHIVE_MAIN_NAME = "flow.db"
 ARCHIVE_STAGE_NAME = "identity-flow.db.stage"
 ARCHIVED_MAIN_NAME = "identity-flow.db.archived"
+# inplace-copy-v1 reservation control name (INPLACE-PROTOCOL.md case 6).
+WAL_GUARD_NAME = "flow.db-wal"
 FIXTURE_NAMES = frozenset(
     {
         SOURCE_DIRECTORY,
@@ -28,6 +30,7 @@ FIXTURE_NAMES = frozenset(
         ARCHIVE_MAIN_NAME,
         ARCHIVE_STAGE_NAME,
         ARCHIVED_MAIN_NAME,
+        WAL_GUARD_NAME,
     }
 )
 MOVE_PAYLOAD = b"nonsecret fixture: move\n"
@@ -57,6 +60,26 @@ ARCHIVE_FACT_PATTERN = (
     r"(?:M|Si|X|Y|other|absent|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+"
     r"|error:[A-Za-z_][A-Za-z0-9_]*)"
 )
+
+# inplace-copy-v1 (INPLACE-PROTOCOL.md); one fresh root per case.
+INPLACE_PROTOCOL = "inplace-copy-v1"
+INPLACE_PREFIX = "laomedo-286-inplace-"
+INPLACE_CASES = (
+    "shrink",
+    "grow",
+    "competing_opens",
+    "existing_reader",
+    "existing_writer",
+    "reserved_sidecar",
+)
+SHRINK_MAIN_PAYLOAD = b"A" * 96
+SHRINK_STAGE_PAYLOAD = b"B" * 64
+GROW_MAIN_PAYLOAD = b"A" * 64
+GROW_STAGE_PAYLOAD = b"B" * 128
+INPLACE_FACT_PATTERN = (
+    r"(?:M|Si|G|other|absent|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+"
+    r"|error:[A-Za-z_][A-Za-z0-9_]*)"
+)
 MAX_COMPONENT_CHARACTERS = 255
 
 CASES = (
@@ -81,6 +104,10 @@ FILE_READ_ATTRIBUTES = 0x0080
 DELETE = 0x00010000
 SYNCHRONIZE = 0x00100000
 GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+
+# SetFilePointerEx move method (fileapi.h).
+FILE_BEGIN = 0
 
 # Share modes (winnt.h).
 FILE_SHARE_READ = 0x1

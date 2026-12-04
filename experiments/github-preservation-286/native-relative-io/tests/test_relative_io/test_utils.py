@@ -27,7 +27,7 @@ class AdmitComponentTest(unittest.TestCase):
             "fixture-move.txt\x00",
             "FIXTURE-MOVE.TXT",
             "langflow.db",
-            "flow.db-wal",
+            "flow.db-shm",
             "x" * 300,
             None,
         ):

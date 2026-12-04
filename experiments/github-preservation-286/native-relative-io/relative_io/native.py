@@ -42,7 +42,9 @@ from relative_io.settings import (
     FILE_SYNCHRONOUS_IO_NONALERT,
     FILE_TRAVERSE,
     FILE_WRITE_DATA,
+    FILE_BEGIN,
     GENERIC_READ,
+    GENERIC_WRITE,
     MAX_FIXTURE_BYTES,
     OBJ_CASE_INSENSITIVE,
     OPEN_EXISTING,
@@ -116,6 +118,18 @@ class NativeApi:
             dword,
         ]
         k.GetVolumeInformationByHandleW.restype = ctypes.c_int
+        # inplace-copy-v1: signed 64-bit distance, 64-bit output pointer.
+        k.SetFilePointerEx.argtypes = [
+            handle,
+            ctypes.c_longlong,
+            ctypes.POINTER(ctypes.c_longlong),
+            dword,
+        ]
+        k.SetFilePointerEx.restype = ctypes.c_int
+        k.SetEndOfFile.argtypes = [handle]
+        k.SetEndOfFile.restype = ctypes.c_int
+        k.FlushFileBuffers.argtypes = [handle]
+        k.FlushFileBuffers.restype = ctypes.c_int
         n.NtCreateFile.argtypes = [
             ctypes.POINTER(handle),
             dword,
@@ -171,6 +185,18 @@ class NativeApi:
             self.open_path(
                 path,
                 GENERIC_READ,
+                self.ALL_SHARE,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+            ),
+        )
+
+    def open_ordinary_writer(self, path: Path) -> "OwnedHandle":
+        """Ordinary GENERIC_WRITE open, all sharing; control/holder only, never written."""
+        return OwnedHandle(
+            self,
+            self.open_path(
+                path,
+                GENERIC_WRITE,
                 self.ALL_SHARE,
                 FILE_FLAG_OPEN_REPARSE_POINT,
             ),
@@ -233,9 +259,44 @@ class OwnedHandle:
         return AttributeFacts(info.file_attributes, info.reparse_tag)
 
     def standard(self) -> StandardFacts:
-        """Link count and directory flag."""
+        """Link count, directory flag and 64-bit end-of-file."""
         info = self._query(FILE_STANDARD_INFO_CLASS, FileStandardInfo)
-        return StandardFacts(info.number_of_links, bool(info.directory))
+        return StandardFacts(
+            info.number_of_links, bool(info.directory), info.end_of_file
+        )
+
+    def _seek(self, offset: int) -> None:
+        """SetFilePointerEx(FILE_BEGIN) on this synchronous handle."""
+        if self.closed:
+            raise ValueError("handle_closed")
+        position = ctypes.c_longlong()
+        if not self.api.kernel32.SetFilePointerEx(
+            self.value, offset, ctypes.byref(position), FILE_BEGIN
+        ):
+            raise self.api.last_error()
+        if position.value != offset:
+            raise ValueError("fixture_seek_mismatch")
+
+    def rewind(self) -> None:
+        """Move this handle's file pointer to offset 0."""
+        self._seek(0)
+
+    def set_length(self, length: int) -> None:
+        """Set exact end-of-file through this handle; length validated first."""
+        if self.closed:
+            raise ValueError("handle_closed")
+        if type(length) is not int or not 0 <= length <= MAX_FIXTURE_BYTES:
+            raise ValueError("fixture_length_refused")
+        self._seek(length)
+        if not self.api.kernel32.SetEndOfFile(self.value):
+            raise self.api.last_error()
+
+    def flush(self) -> None:
+        """FlushFileBuffers through this handle; an observation, not durability."""
+        if self.closed:
+            raise ValueError("handle_closed")
+        if not self.api.kernel32.FlushFileBuffers(self.value):
+            raise self.api.last_error()
 
     def read_all(self) -> bytes:
         """Read a bounded synthetic fixture from the current position."""
@@ -408,6 +469,19 @@ class HeldDirectory(OwnedHandle):
             self._child(
                 name,
                 DELETE | FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+                0,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
+            ),
+        )
+
+    def open_read_write_exclusive(self, name: str) -> OwnedHandle:
+        """Existing child: GENERIC_READ | GENERIC_WRITE, share 0, no DELETE."""
+        return OwnedHandle(
+            self.api,
+            self._child(
+                name,
+                GENERIC_READ | GENERIC_WRITE,
                 0,
                 FILE_OPEN,
                 FILE_NON_DIRECTORY_FILE,
