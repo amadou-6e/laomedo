@@ -1,7 +1,8 @@
 # Frozen-copy-v1 synthetic backup-access feasibility protocol (ID-3)
 
-**Status:** precollection design only; fully unreviewed — reviewer pending.
-No frozen-copy code, tests or execution exist. The earlier pure content packet
+**Status:** protocol approved for source authoring through `2fe8f650`
+(73b2d921, FC-1–FC-7 closed). No frozen-copy code, tests or execution exist.
+Source review is still required before collection. The earlier pure content packet
 at `337b2603` is approved by 1afc6d7e; that is not approval for this protocol.
 Author relied on earlier session reads of `AGENTS.md`,
 `inplace-design/README.md` (§3 ID-3), native-relative-io `native.py`,
@@ -108,6 +109,7 @@ rollback case.
   any extra row fails (INTEGER PRIMARY KEY creates no autoindex).
   Row queries are `SELECT * FROM account ORDER BY id` and
   `SELECT * FROM flow ORDER BY id`.
+  DDL strings have no trailing semicolon, matching SQLite's stored CREATE text.
 
 ## Case 1 `held_copy_backup`
 
@@ -247,13 +249,19 @@ There is no fallback or retry.
 
 Derived labels:
 - `backup_access_feasible = yes` only when every case-1 step succeeded and every
-  check is `True`, with exact counts 2/3.
+  check is `True`, with exact counts 2/3, all required sidecar-absence facts and
+  every M/snapshot/backup identity/name/volume/length rebinding check satisfied.
 - `sqlite_open_refused` as described for case 2.
 - Otherwise `unclassified`.
 
 `collected` means facts were present, not a pass.
 
 ## Order of work
+
+Every SQLite connection is explicitly closed in finally/ExitStack on every
+path, including initialization, configuration, backup/budget failure and early
+sidecar refusal. A connection context manager alone is not a close guarantee.
+Pure tests must cover failure-path closing as well as successful closing.
 
 1. Pure tests: imports load no DLL and open no SQLite; argument and runtime
    refusal; fact shapes and integer keys; every required fact set to unknown,
