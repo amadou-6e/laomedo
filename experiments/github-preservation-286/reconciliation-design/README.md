@@ -17,7 +17,7 @@ now implements the approved v2 refinement in `../main-archive-design/README.md`:
 - every publish has `replaced = None`
 - record, journal and report types are version 2 only
 
-That implementation is fully unreviewed — reviewer pending. Coordinator pure
+That pure implementation is independently approved through 44caf5df. Coordinator pure
 tests and formatting pass; see the candidate CHECKS.md for exact scope. The v1 replace
 semantics, 14 locations and 9 phases below are the historical, reviewed basis
 and are kept unchanged as history. Nothing here is a production, journal,

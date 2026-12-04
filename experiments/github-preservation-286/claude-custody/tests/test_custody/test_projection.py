@@ -1,6 +1,6 @@
 """PublicationRecord validation and expected(phase) against literal L1-L15 tables.
 
-Expectations are written out by hand from the reconciliation design section 2;
+Expectations are written out by hand from the main-archive design section 4;
 they are never derived from expected() or a re-implementation of its deltas.
 """
 

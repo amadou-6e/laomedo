@@ -13,7 +13,7 @@ filesystem code.
 - The raw-report/classification block is independently approved through `19440243`; coordinator checks are recorded in `CHECKS.md`.
 - **Current candidate, protocol v2 (main archive):** implements the approved
   `../main-archive-design/README.md` on top of the blocks above. Its
-  implementation is **fully unreviewed — reviewer pending**. Coordinator checks:
+  implementation is independently approved through 44caf5df; documentation corrections follow that review. Coordinator checks:
   71 pure tests pass; pinned Black check passes 18 files (see CHECKS.md). The sections below describe v2. The earlier
   approvals above covered the v1 shape, which this candidate replaces; their
   evidence stays in `CHECKS.md` as history.
@@ -211,7 +211,7 @@ vacancy window and record integrity remain unproved.
   - each UUID binding
   - phase boundaries and rule precedence
 - **Shape refusals:** surface as `ValidationError`, including unsupported
-  version 1 and 99, and a 14-location report.
+  version 99, incorrect location count and incorrect name order.
 
 Step loopholes are covered in `test_models.py`:
 - `PUBLISH_MAIN` at `identity_main_archived`
@@ -219,7 +219,7 @@ Step loopholes are covered in `test_models.py`:
 - `ARCHIVE_SIDECAR` on operations sidecar phases (MA-5/MA-7)
 - any publish with `replaced` set
 
-**Checks:** pending; the coordinator will run them.
+**Checks:** 71 pure tests and pinned formatting pass; see CHECKS.md.
 
 The literal tables now live in the data-only `tests/custody_support/projection_tables.py`.
 
@@ -377,7 +377,7 @@ this block.
 |---|---|---|
 | `FileIdentity` | validation | volume + 128-bit ID; null ID refused |
 | `ArtifactRole` | `file_name()` | `flow.db`, `flow.db-wal`, `flow.db-shm` |
-| `StoreRole` | `directory_name()`, `stage_name()`, `archive_name(role)` | fixed names; archive names only for sidecars |
+| `StoreRole` | `directory_name()`, `stage_name()`, `archive_name(role)` | fixed names; archive names for sidecars and identity main |
 | `JournalPhase` | `publication_binding()` | (store, role, allowed actions) for the seven v2 publication phases, otherwise `None` |
 | `ArtifactObservation` | validation | absent is explicit; present must be regular, non-reparse, `links == 1`, held exclusively |
 | `DirectoryObservation` | validation | refuses reparse, non-local-NTFS, moved final path, delete sharing not denied, unnamed/multi-component name, missing/unheld anchor, anchor not a child named `custody-anchor` of this directory, collision, volume mismatch |

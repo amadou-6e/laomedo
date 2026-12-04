@@ -7,8 +7,9 @@ change, and no native operation.
 - The initial review returned REVISE (MA-1/MA-2). The focused recheck approved
   this design as the basis for **pure** v2 model, plan, projection and
   classifier changes only.
-- Those pure changes are implemented, **unreviewed**, in
-  `../claude-custody/` (checks pending).
+- Those pure changes are implemented and independently approved through
+  44caf5df in `../claude-custody/`; 71 pure tests and formatting pass. See its
+  CHECKS.md for exact coverage and pending native prerequisites.
 - No production, journal, native or persistence change exists.
 
 **The alternative stays disabled** until every proof in

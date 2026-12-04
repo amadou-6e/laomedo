@@ -139,7 +139,7 @@ non-executable docs only. No code change since reviewed1944024. Full native appl
 and graph-worker isolation acceptance remain incomplete; no production extraction.
 
 
-## Pure main-archive v2 checkpoint — 2026-12-04
+## Pure main-archive v2 checkpoint â€” 2026-12-04
 
 Design base0c57cd23..cf9ccd8e independently APPROVED after MA1-MA5 fixes.
 This new substantive block replaces the exp-only v1 candidate; production stays
@@ -158,3 +158,14 @@ Removed one duplicate record-version test already covered by all-three-model
 boundary assertions. Independent implementation review pending; design approval
 is not code approval. Native protocol/known-writer exclusion/durability/custody/
 full graph-worker isolation acceptance stay incomplete. No merge or user-data IO.
+
+
+## Independent v2 review at 44caf5df - 2026-12-04
+
+Reviewer d7256d4a APPROVE implementation and design adherence for entire substantive
+cf9ccd8e..44caf5df. All100 WAL+SHM matrix cells, four15x10 content tables,
+deltas/groups and changed validation/callers independently checked. No code blocker.
+AV1-AV4 documentation corrections: unknown-version coverage99 only, actual check
+status, archive-main naming/object table and v2 oracle attribution, UTF8 encoding.
+No executable change after reviewed44caf5df except test docstring attribution.
+Documentation correction recheck pending. Apply remains incomplete and disabled.
