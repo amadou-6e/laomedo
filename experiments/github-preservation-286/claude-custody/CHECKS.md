@@ -198,3 +198,40 @@ change. PC2 serializeroversizeguard defensive/unreachable undercurrentvalidfield
 is not countedastested; PC3 noncanonicalvalidJSON remains supported bystrictparse,
 no byte-authenticity claim. Nativepersistence/writerexclusion/P3-P8 and fullPR
 readiness remain incomplete. No merge or personalstate effects.
+
+
+## Held-main content classification delta - checks UNRUN
+
+File-only session 4e1178e7 added `ContentState`, `ContentFingerprint`,
+`ObservedMainContent` and `ExpectedMainContent.classify` to `custody/models.py`
+and new `tests/test_custody/test_content.py` (in-place design §6 block, review
+68150251). Existing v2 types, codec and oracles were not edited.
+
+**Status:**
+- **Pure tests (existing 83 plus new) and pinned Black:** UNRUN by the author.
+- **Source review:** fully unreviewed; reviewer pending.
+
+Author-noted limits for the reviewer: the length/digest pattern relies on the
+pydantic-core regex `$` matching only at end of text (a trailing newline test
+covers it); nested-dict inputs in the privacy test may be refused by strict mode
+before the pattern check, which still exercises error hiding but not the
+pattern path. Design ID-1/ID-2/ID-4 corrections are not yet rechecked; ID-3
+backup access is unresolved. Global v3/journal, guard removal, native adoption,
+P3/P5/P6/P7a/P8, live private acceptance and apply remain INCOMPLETE.
+
+## Content-classifier coordinator checkpoint
+
+Coordinator inspected the entire 53-line model delta, the new literal-oracle
+tests and documentation. Actual Python3.12.13 unittest discover -s tests -t . -q:
+93 PASS, 0.331s, no skips, including all existing codec/custody regressions.
+Pinned Black26.10.1 no-cache format leaves both Python files unchanged;
+whole-concern --workers1 --check --diff --no-cache . PASS (20 files).
+git diff --check PASS. No file/native/model-backed experiment or production code
+ran. The newline digest is actually refused by the current Pydantic runtime.
+
+The eight-cell oracle is literal, tests wrong lengths and digests independently,
+and checks same file ID on another volume as substituted. Input/repr privacy
+checks exercise actual ValidationError strings; raw internal model dumps remain
+private and are not safe reports. No existing v2 schema or method changed.
+Source remains fully unreviewed — reviewer pending; no journal, IO, global-state
+or apply authority is supplied by these pure helpers.

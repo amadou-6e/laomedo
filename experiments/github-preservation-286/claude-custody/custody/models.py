@@ -482,6 +482,59 @@ class CustodyManifest(CustodyModel):
         return tuple(steps)
 
 
+class ContentState(str, Enum):
+    """Safe content label of the held main; never authorizes any effect."""
+
+    ORIGINAL = "original"
+    NEW = "new"
+    UNKNOWN = "unknown"
+    SUBSTITUTED = "substituted"
+
+
+class ContentFingerprint(CustodyModel):
+    """Exact length and SHA-256 of file content; private, never a report field.
+
+    An integrity check against our own expectation, not authentication.
+    """
+
+    length: int = Field(ge=0, lt=1 << 63)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
+
+
+class ObservedMainContent(CustodyModel):
+    """Raw observation of the held main; fingerprint None means unavailable."""
+
+    identity: FileIdentity
+    fingerprint: ContentFingerprint | None
+
+
+class ExpectedMainContent(CustodyModel):
+    """Trusted expected identity and original/new content of the main."""
+
+    identity: FileIdentity
+    original: ContentFingerprint
+    new: ContentFingerprint
+
+    @model_validator(mode="after")
+    def check_distinct(self) -> "ExpectedMainContent":
+        """Equal original/new fingerprints would make the labels ambiguous."""
+        if self.original == self.new:
+            raise ValueError("custody_content_ambiguous")
+        return self
+
+    def classify(self, observed: ObservedMainContent) -> ContentState:
+        """Wrong identity dominates; missing or unmatched content is unknown."""
+        if observed.identity != self.identity:
+            return ContentState.SUBSTITUTED
+        if observed.fingerprint is None:
+            return ContentState.UNKNOWN
+        if observed.fingerprint == self.original:
+            return ContentState.ORIGINAL
+        if observed.fingerprint == self.new:
+            return ContentState.NEW
+        return ContentState.UNKNOWN
+
+
 class RecoveryClass(str, Enum):
     """Stopped recovery facts; none authorizes retry, advance, verify or clear.
 

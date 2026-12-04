@@ -265,6 +265,36 @@ Step loopholes are covered in `test_models.py`:
 
 The literal tables now live in the data-only `tests/custody_support/projection_tables.py`.
 
+## Held-main content classification (in-place design §6 block)
+
+**Status:** source fully unreviewed, reviewer pending. The author ran no checks;
+coordinator checks pass: 93 pure tests, pinned formatter (20 files). Pure helper
+only, from `../inplace-design/README.md` §6 (review
+68150251 approved this narrow block). Existing v2 types, codec and oracles are
+unchanged. There is no v3 journal, phase, expected state, global classifier,
+report, `migration_ready` flag or native/apply authority here.
+
+| Object (`custody/models.py`) | Outcome |
+|---|---|
+| `ContentState` | `original`, `new`, `unknown`, `substituted`: fixed safe labels. |
+| `ContentFingerprint(length, sha256)` | Strict: `length` an exact int in `[0, 2^63)` (no bool/float/str); `sha256` exactly 64 lowercase hex, no coercion. `sha256` has `repr=False`; validation errors hide input. |
+| `ObservedMainContent(identity, fingerprint)` | Raw observation; `fingerprint=None` means content unavailable. |
+| `ExpectedMainContent(identity, original, new)` | Trusted expectation; equal original/new fingerprints refused (`custody_content_ambiguous`). |
+| `ExpectedMainContent.classify(observed)` | First match: identity differs → `substituted` (even without content); no fingerprint → `unknown`; equals `original` → `original`; equals `new` → `new`; else `unknown`. Length and digest must both match. |
+
+Limits: the models compute no hashes and read no files. A matching digest is an
+integrity check against our own expectation, not authentication, custody or
+freshness. `model_dump()` includes the digest; dumps are private, not safe
+reports — only `ContentState` labels are report-safe. No label authorizes
+advancing a journal, retrying a write or clearing a gate.
+
+**Tests:** `tests/test_custody/test_content.py` (hand-written 8-cell literal
+oracle, length/digest mismatches, field bounds, equal-pair refusal,
+immutability, repr/error privacy).
+
+Still INCOMPLETE: global v3/journal, guard removal, ID-3 backup access, native
+adoption, P3/P5/P6/P7a/P8, live private acceptance and apply.
+
 ## Contract position
 
 The agreed contract is unchanged by this candidate:
