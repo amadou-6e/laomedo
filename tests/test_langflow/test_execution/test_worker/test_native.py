@@ -17,6 +17,8 @@ from lfx.components.input_output.text_output import TextOutputComponent
 from laomedo.integrations.langflow.execution.providers.settings import (
     PROVIDER_WORKER_MODULE,
 )
+from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
+from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from test_langflow.test_execution.worker_fixtures import NativeWorkerFixture
 
 
@@ -168,23 +170,15 @@ class ContainerGraphWorkerTests(NativeGraphWorkerTests):
         """Use a pinned image with no host mounts, network or inherited credentials."""
         image = os.environ["LAOMEDO_TEST_GRAPH_WORKER_IMAGE"]
         self.assertRegex(image, r"^sha256:[0-9a-f]{64}$")
+        runtime = BaseDockerRuntime(
+            GraphWorkerSettings(
+                image_id=image, lease_state=Path(self.container.directory.name)
+            )
+        )
         return [
             *self.container.arguments(),
             "--interactive",
-            "--network=none",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--read-only",
-            "--user",
-            "65532:65532",
-            "--pids-limit",
-            "128",
-            "--memory",
-            "1g",
-            "--cpus",
-            "2",
-            "--tmpfs",
-            "/tmp:rw,nosuid,nodev,size=256m",
+            *runtime._hardening_arguments(),
             image,
         ]
 

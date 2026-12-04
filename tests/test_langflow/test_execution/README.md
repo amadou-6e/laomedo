@@ -20,6 +20,10 @@ Docker cases require an explicitly built `LAOMEDO_TEST_GRAPH_WORKER_IMAGE` and
 otherwise skip explicitly; subprocess checks do not establish container isolation.
 Shared setup stays beside its concern. Tests retain their behavioral assertions;
 no fixture borrows another TestCase's setup.
+Direct container tests use the production runtime's `_hardening_arguments()`
+rather than maintaining copied flags. Native contract and output-bound checks
+retain their own assertions; the supervisor tests separately cover inspection
+and verification of the created container.
 `test_profile/test_container.py` also exercises daemon-free cleanup failures and
 cancellation: acquire, stop and close retain the cancelled instance until both
 container removal and lease release succeed, preventing a replacement from
