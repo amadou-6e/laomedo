@@ -373,7 +373,12 @@ and reviewed Git e999 through the documented CRLF->LF-only normalization.
 Raw and normalized observation hashes are both recorded; old observations remain
 unchanged. This is reproducibility, not authentication or filesystem custody.
 
-Evidence interpretation is independently unreviewed — reviewer pending. This
+Independent evidence review fd43d901 approves the narrow interpretation through
+7f2007fd, with no malformed report or false label found. FE-1 status refreshed;
+FE-2 coordinator-computed hashes were consistency-checked, not recomputed by the
+reviewer. FE-3 records accepted memory controls but not the exact TEMP_STORE
+compile option; FE-4 no private-state access follows code paths, not artifact-only
+proof. No executable or observation change after review. This
 shows only clean rollback-database backup-access feasibility in controlled
 single-process synthetic fixtures. It does not resolve global ID-3 for WAL or
 required recovery, other processes, mapping/old-launcher exclusion, P3–P8,

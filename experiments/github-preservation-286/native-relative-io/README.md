@@ -78,7 +78,8 @@ by the custody candidate or production.
   - source/tests approved through `e9990c02` (2e987b3e plus acecaa89);
     coordinator 122 pure tests and formatter (25 files) pass
   - actual synthetic SQLite/Win32 collection is retained in
-    `frozen-copy-observations-v1.json`; evidence review pending
+    `frozen-copy-observations-v1.json`; narrow interpretation approved through
+    `7f2007fd` (fd43d901)
   - two cases, each in a fresh `laomedo-286-frozen-copy-` root:
     `held_copy_backup` and `held_original_sqlite_refused`
   - SQLite is imported lazily inside an admitted case. It builds the literal
@@ -225,7 +226,7 @@ only or functions only.
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
 | `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
-| `frozen_copy.py` | `BackupBudget`, `FrozenCopyProtocol` | Two-case runner for `FROZEN-COPY-PROTOCOL.md`; no arguments; lazy SQLite import; every connection closed on every path. Source approved through e9990c02; 122 pure tests pass; actual synthetic evidence pending review. |
+| `frozen_copy.py` | `BackupBudget`, `FrozenCopyProtocol` | Two-case runner for `FROZEN-COPY-PROTOCOL.md`; no arguments; lazy SQLite import; every connection closed on every path. Source approved through e9990c02; 122 pure tests pass; narrow synthetic evidence approved through 7f2007fd. |
 | `inplace.py` | `InplaceProtocol` | Six-case runner for `INPLACE-PROTOCOL.md`; no arguments; fresh admitted root per case; `control` closes unexpected successful opens without writing. Source approved through 3208f74c; 85 pure tests pass; narrow native evidence approved through f881af7c. |
 | `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |

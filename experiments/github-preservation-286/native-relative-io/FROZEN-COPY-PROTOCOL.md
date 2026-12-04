@@ -3,7 +3,8 @@
 **Status:** protocol approved for source authoring through `2fe8f650`
 (73b2d921, FC-1–FC-7 closed). Source/tests approved through `e9990c02`
 (2e987b3e plus acecaa89); the single synthetic collection is now retained in
-frozen-copy-observations-v1.json and awaits independent evidence review.
+frozen-copy-observations-v1.json. Narrow interpretation approved through
+`7f2007fd` (fd43d901); this is not global preservation or apply approval.
 The earlier pure content packet
 at `337b2603` is approved by 1afc6d7e; that is not approval for this protocol.
 Author relied on earlier session reads of `AGENTS.md`,
