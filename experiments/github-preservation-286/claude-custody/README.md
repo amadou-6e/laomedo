@@ -108,8 +108,9 @@ does not derive expectations from `expected()`.
 
 ## Publication-record codec (pure; independently reviewed)
 
-**Status:** source only. Its checks have **not been run**, and the delta is
-**fully unreviewed — reviewer pending**. No file is read, written, flushed or
+**Status:** pure source with83passingtests and pinned formatting19files; see
+CHECKS.md. Independent implementation/specification review APPROVE atb17ed551.
+Only documentation status wording changed afterward. No file is read, written, flushed or
 renamed; the native record fixture is a separate, future packet.
 
 | Method | Outcome |
