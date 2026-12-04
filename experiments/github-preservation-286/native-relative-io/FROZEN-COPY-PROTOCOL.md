@@ -47,6 +47,8 @@ rollback case.
     the runner
   - `flow.db.snapshot`, `flow.db.backup`
   - `flow.db.backup-journal`: observed for absence only
+  - `flow.db.snapshot-journal`, `flow.db.snapshot-wal`, `flow.db.snapshot-shm`,
+    `flow.db.backup-wal`, `flow.db.backup-shm`: absence observations only
 
   `flow.db-wal` already exists. No other helper bounds change, and
   `MAX_FIXTURE_BYTES` stays at 4096.
@@ -59,6 +61,24 @@ rollback case.
   only. The runner itself never unlinks, renames, overwrites or cleans up.
 - SQLite is given only fixed paths composed from the admitted root. It never
   receives user or app paths.
+- Every SQLite URI uses the admitted absolute local-drive `Path.as_uri()` plus
+  `urlencode` for the fixed `mode=ro` or `mode=rw` query. Reject a non-file
+  scheme, authority/UNC path, fragment, or decoded path not exactly equal to the
+  admitted Path before calling SQLite. Decode the path exactly once (Windows
+  `url2pathname`), never double-unquote percent signs. Pure tests include spaces,
+  literal `%41` and `#` in the parent path. SQLite opens by path, not relative
+  handle: post-operation file-ID checks rebind M, snapshot and backup; ancestor
+  custody remains unproved. No `immutable`, `nolock`, `rwc` or custom VFS option.
+- For every successfully opened connection, the first statement sets
+  `PRAGMA temp_store=MEMORY`; readback must be 2. Check compile options and refuse
+  a build reporting `TEMP_STORE=0` or unknown/missing temp-store configuration,
+  which could override memory storage. Do not change environment variables,
+  global `temp_store_directory`, process settings or other connections.
+  Only the fixed DDL, single-row inserts, backup and checks below are used:
+  no ATTACH, VACUUM, SAVEPOINT, trigger or arbitrary SQL. Transaction rollback
+  journals still use the explicitly disclosed owned paths; memory temp storage
+  is not a claim that SQLite never uses journal files. Temporary-file behavior
+  outside these conditions is unproved; unsupported configuration stops.
 - **No new native primitive.** Existing helpers are enough:
   - `create_file` (`FILE_WRITE_DATA | FILE_READ_ATTRIBUTES`, share 0,
     `FILE_CREATE`) can write the snapshot.
@@ -80,13 +100,23 @@ rollback case.
   `(12,1,'three')`.
 - Expected schema: the two `CREATE TABLE` statements as literal text. Expected
   rows: the literal tuples above, ordered by id.
+  Store both exact CREATE strings as constants, use them to initialize and to
+  build the literal expected schema rows:
+  `('table','account','account', ACCOUNT_DDL)` and
+  `('table','flow','flow', FLOW_DDL)`. Query exactly
+  `SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name`;
+  any extra row fails (INTEGER PRIMARY KEY creates no autoindex).
+  Row queries are `SELECT * FROM account ORDER BY id` and
+  `SELECT * FROM flow ORDER BY id`.
 
 ## Case 1 `held_copy_backup`
 
 1. `store.create_file("flow.db")`, then close it. Record `m_created`.
 2. `sqlite3.connect(<root>/store/flow.db URI, mode=rw)` on that empty owned file,
    then:
-   - set the pragmas, create the tables and insert the literal rows
+   - set memory-temp controls first, then page_size=512 before the first CREATE,
+     journal_mode=DELETE and foreign_keys=ON; verify the settings
+   - create the tables and insert the literal rows
    - commit and close; record `source_initialized`
    - no other connection to the original ever follows
 
@@ -109,22 +139,30 @@ rollback case.
    - re-read it through a fresh `open_reader`; record `snapshot_bytes_equal`
 7. Create the backup target:
    - `maintenance.create_file("flow.db.backup")` (empty), then close it
-   - open `src` on the snapshot by URI with **`mode=ro&immutable=1`**. This is
-     appropriate only for this controlled, closed synthetic copy. Closing its
-     writer does not prevent other actors opening it: no filesystem custody or
-     owner-only ACL proof is claimed. `immutable=1` disables SQLite's locking
-     and change detection; it must never be used to waive source exclusion.
+   - before any SQLite copy connection, require every snapshot/backup
+     `-journal`, `-wal`, `-shm` name absent, recorded by exact absence lookups;
+     any present or unknown observation stops without recovery or verification
+   - open `src` on the snapshot by URI with **`mode=ro`** only. The copy is
+     controlled and synthetic; closing its writer is not custody proof.
    - open `dst` on the backup with `mode=rw`
    - use `timeout=0` for SQLite connections; call `src.backup(dst)` (Python
      `Connection.backup`) with bounded page batches and a progress callback
-     refusing more than 64 callbacks or 10 seconds. Bounds belong only to this
-     experiment, never a normal runner or service. Record `backup` as
+     raising a fixed `FixtureBudgetExceeded` exception after 64 callbacks or
+     10 seconds. A callback return value cannot cancel the operation. Python
+     finishes the backup handle and propagates the callback exception; retain
+     partial destination and stop without verification. The budget is checked
+     between page batches and cannot interrupt a batch or SQLite's internal
+     open retries. Bounds belong only to this experiment, never a normal runner
+     or service. Record `backup` as
      `succeeded`, or record the code
    - close both
    - confirm the backup ID remains the FILE_CREATE object's ID, distinct from
      M and the snapshot and on the same volume
-8. Verify the backup through a new connection with `mode=ro&immutable=1`
-   (frozen after close):
+8. After both backup connections close, require all snapshot/backup sidecars
+   absent AGAIN, before opening either verification connection. Any presence,
+   unknown code, backup error or callback refusal stops: never recover, delete
+   or verify through an unobserved journal. Then verify with `mode=ro` only,
+   applying memory-temp controls before other statements:
    - `integrity_ok`: `PRAGMA integrity_check` is exactly `[('ok',)]`
    - `foreign_keys_ok`: `PRAGMA foreign_key_check` is empty
    - `schema_matches`: the `sqlite_schema` table SQL equals the literal schema
@@ -133,8 +171,13 @@ rollback case.
    - counts are recorded as nonnegative integers only
 
    Run the same checks on the snapshot (`snapshot_*` keys) so both copies are
-   verified independently. Close all connections. Record whether
-   `flow.db.backup-journal` is `absent`.
+   verified independently. Explicitly close all connections (`with connection`
+   alone commits/rolls back but does not close it). Record all sidecars absent
+   after verification as well, and snapshot/backup IDs unchanged through fresh
+   native attribute opens. The positive label requires every absence/rebinding
+   check, not just successful SQL.
+   SQLite may itself sync the backup during commit/close; neither that nor the
+   unflushed raw snapshot establishes durable ordering or power-loss safety.
 9. Only after every copy connection has closed:
    - `m_rewind` on the held M, then `m_bytes_unchanged` (re-read equals the
      step-5 bytes)
@@ -155,8 +198,10 @@ rollback case.
      - Record `sqlite_connect` and `sqlite_query` separately, each as
        `succeeded`, or as `sqlite:<sqlite_errorcode>` from
        `OperationalError.sqlite_errorcode` (Python 3.11 and later).
-     - If either succeeds unexpectedly, close immediately and issue nothing
-       further.
+     - If connect fails, `sqlite_query=None` is explicitly not attempted.
+       If it succeeds, establish memory-temp controls, run exactly that one
+       SELECT, record its result, then close; no other data query or mutation.
+       A setup failure stops and leaves the query unreached/unclassified.
 3. After the controls, record `m_bytes_unchanged`, `m_identity_unchanged`,
    `main_name_label`, and `flow.db-journal` as `absent`.
 
@@ -172,6 +217,10 @@ hold:
 Even then it is labelled `refused_unattributed`, never "proved by sharing". If
 SQLite's own retries on sharing violation (winOpen) delay the failure, that is
 expected and not counted as an extra attempt by the runner.
+If the exception has no `sqlite_errorcode`, record only `error:<Type>` and leave
+the label unclassified. Only the known query-not-attempted fact is conditionally
+excluded from completeness after a recorded primary CANTOPEN connect failure;
+all other missing facts/lifecycle failures still make the report incomplete.
 
 **Why this control:** it is the one that matters for ID-3. The live original
 cannot be opened by SQLite while it is held, which is exactly why the copy path
@@ -210,6 +259,9 @@ Derived labels:
    refusal; fact shapes and integer keys; every required fact set to unknown,
    `None` or false gives `unclassified`; the literal oracle is not derived from
    observed rows.
+   Also cover URI roundtrip/refusal before SQLite, leftover sidecars stopping
+   before verification, memory-temp configuration refusals, connection closing,
+   callback exception/budget handling and the conditional negative-query fact.
 2. Coordinator checks, then independent source review.
 3. Only then a fresh native collection, retained with source binding.
 
@@ -223,8 +275,8 @@ Derived labels:
   `-journal` stops the case at step 3 rather than being treated as recovery.
 - **Creating the source:** SQLite opening a zero-length file that was created
   externally as a new database is expected behaviour but unverified here.
-- **`immutable=1`:** it is only used on closed private copies. Its no-locking
-  behaviour gives no evidence about M.
+- **No `immutable=1`:** plain read-only opens retain normal SQLite journal
+  behavior; explicit sidecar absence is required before verification.
 - **Out of scope by construction:** a backup that is consistent with WAL, or with
   concurrent writers. This case cannot inform the canonical WAL/SHM or
   required-recovery requirement.
