@@ -5,11 +5,15 @@ import json
 import re
 
 from relative_io.settings import (
+    ARCHIVE_CASES,
+    ARCHIVE_FACT_PATTERN,
     CASES,
     FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_REPARSE_POINT,
     REPLACEMENT_CASES,
     STATUS_ACCESS_DENIED,
+    STATUS_OBJECT_NAME_COLLISION,
+    STATUS_OBJECT_NAME_NOT_FOUND,
     STATUS_SHARING_VIOLATION,
     STATUS_SUCCESS,
 )
@@ -276,6 +280,226 @@ class ReplacementReport:
             delete_denied_replace=self.delete_denied_replace,
             direct_replace_supported=self.direct_replace_supported,
             target_binding=self.target_binding,
+            migration_ready=self.migration_ready,
+        )
+        return json.dumps(payload, indent=2)
+
+
+@dataclass(frozen=True)
+class ArchiveCase:
+    """One archive-publish-v1 case: fixed fact keys with safe values only.
+
+    Values are booleans, labels (M/Si/X/Y/other/absent), "succeeded", raw
+    codes ("0x...", "winerror:N", "error:Type"), or None when not reached.
+    """
+
+    FACTS = {
+        "archive_then_publish": (
+            "m_open",
+            "archive_move",
+            "vacancy_open",
+            "store_main_after_archive",
+            "archive_name_after_archive",
+            "stage_open",
+            "publish",
+            "store_main_after_publish",
+            "stage_name_after_publish",
+            "archive_name_after_publish",
+            "m_identity_unchanged",
+            "m_bytes_unchanged",
+            "si_identity_unchanged",
+            "si_bytes_unchanged",
+        ),
+        "publish_collision": (
+            "m_open",
+            "archive_move",
+            "vacancy_open",
+            "store_main_after_archive",
+            "x_create",
+            "stage_open",
+            "publish",
+            "store_main_after_publish",
+            "stage_name_after_publish",
+            "archive_name_after_publish",
+            "m_identity_unchanged",
+            "m_bytes_unchanged",
+            "si_identity_unchanged",
+            "si_bytes_unchanged",
+            "x_identity_and_bytes_unchanged",
+        ),
+        "archive_collision": (
+            "y_create",
+            "m_open",
+            "archive_move",
+            "store_main_after_archive",
+            "archive_name_after_archive",
+            "stage_name_after_archive",
+            "m_identity_unchanged",
+            "m_bytes_unchanged",
+            "si_identity_and_bytes_unchanged",
+            "y_identity_and_bytes_unchanged",
+        ),
+    }
+
+    case: str
+    fixture_name: str | None
+    facts: dict
+    lifecycle_error_type: str | None = None
+    lifecycle_winerror: int | None = None
+
+    def __post_init__(self) -> None:
+        """Fixed case, exactly its fact keys, and only structured safe values."""
+        if self.case not in ARCHIVE_CASES:
+            raise ValueError("archive_case_unknown")
+        if tuple(self.facts) != self.FACTS[self.case]:
+            raise ValueError("archive_facts_unknown")
+        for value in self.facts.values():
+            if value is None or isinstance(value, bool):
+                continue
+            if not isinstance(value, str) or not re.fullmatch(
+                ARCHIVE_FACT_PATTERN, value
+            ):
+                raise ValueError("archive_fact_unsafe")
+
+
+@dataclass(frozen=True)
+class ArchiveReport:
+    """archive-publish-v1 report: observed facts and derived labels.
+
+    "collected" means every fact was recorded, never a safety pass;
+    migration_ready is always False.
+    """
+
+    protocol: str
+    source_sha256: dict
+    python: str
+    windows_build: int
+    cases: tuple[ArchiveCase, ...]
+
+    def __post_init__(self) -> None:
+        """Require every fixed case once, in order."""
+        if tuple(c.case for c in self.cases) != ARCHIVE_CASES:
+            raise ValueError("report_cases_incomplete")
+
+    def facts(self, case: str) -> dict:
+        """The recorded facts of one case."""
+        return next(c.facts for c in self.cases if c.case == case)
+
+    @property
+    def status(self) -> str:
+        """Collected only if every case recorded every fact without lifecycle error."""
+        if any(
+            c.lifecycle_error_type is not None
+            or any(value is None for value in c.facts.values())
+            for c in self.cases
+        ):
+            return "incomplete"
+        return "collected"
+
+    @staticmethod
+    def all_true(facts: dict, keys: tuple[str, ...]) -> bool:
+        """Every listed identity/byte fact is exactly True."""
+        return all(facts[key] is True for key in keys)
+
+    @property
+    def archive_publish_feasible(self) -> str:
+        """Case 1: yes only with every exact code, label and identity/byte fact."""
+        facts = self.facts("archive_then_publish")
+        success = f"0x{STATUS_SUCCESS:08X}"
+        if (
+            facts["m_open"] == "succeeded"
+            and facts["archive_move"] == success
+            and facts["vacancy_open"] == f"0x{STATUS_OBJECT_NAME_NOT_FOUND:08X}"
+            and facts["store_main_after_archive"] == "absent"
+            and facts["archive_name_after_archive"] == "M"
+            and facts["stage_open"] == "succeeded"
+            and facts["publish"] == success
+            and facts["store_main_after_publish"] == "Si"
+            and facts["stage_name_after_publish"] == "absent"
+            and facts["archive_name_after_publish"] == "M"
+            and self.all_true(
+                facts,
+                (
+                    "m_identity_unchanged",
+                    "m_bytes_unchanged",
+                    "si_identity_unchanged",
+                    "si_bytes_unchanged",
+                ),
+            )
+        ):
+            return "yes"
+        return "unclassified"
+
+    @property
+    def publish_collision(self) -> str:
+        """Case 2: refused / unexpected_success / unclassified."""
+        facts = self.facts("publish_collision")
+        if facts["publish"] == f"0x{STATUS_SUCCESS:08X}":
+            return "unexpected_success"
+        if (
+            facts["publish"] == f"0x{STATUS_OBJECT_NAME_COLLISION:08X}"
+            and facts["m_open"] == "succeeded"
+            and facts["archive_move"] == f"0x{STATUS_SUCCESS:08X}"
+            and facts["vacancy_open"] == f"0x{STATUS_OBJECT_NAME_NOT_FOUND:08X}"
+            and facts["store_main_after_archive"] == "absent"
+            and facts["x_create"] == "succeeded"
+            and facts["stage_open"] == "succeeded"
+            and facts["store_main_after_publish"] == "X"
+            and facts["stage_name_after_publish"] == "Si"
+            and facts["archive_name_after_publish"] == "M"
+            and self.all_true(
+                facts,
+                (
+                    "m_identity_unchanged",
+                    "m_bytes_unchanged",
+                    "si_identity_unchanged",
+                    "si_bytes_unchanged",
+                    "x_identity_and_bytes_unchanged",
+                ),
+            )
+        ):
+            return "refused"
+        return "unclassified"
+
+    @property
+    def archive_collision(self) -> str:
+        """Case 3: refused / unexpected_success / unclassified."""
+        facts = self.facts("archive_collision")
+        if facts["archive_move"] == f"0x{STATUS_SUCCESS:08X}":
+            return "unexpected_success"
+        if (
+            facts["archive_move"] == f"0x{STATUS_OBJECT_NAME_COLLISION:08X}"
+            and facts["y_create"] == "succeeded"
+            and facts["m_open"] == "succeeded"
+            and facts["store_main_after_archive"] == "M"
+            and facts["archive_name_after_archive"] == "Y"
+            and facts["stage_name_after_archive"] == "Si"
+            and self.all_true(
+                facts,
+                (
+                    "m_identity_unchanged",
+                    "m_bytes_unchanged",
+                    "si_identity_and_bytes_unchanged",
+                    "y_identity_and_bytes_unchanged",
+                ),
+            )
+        ):
+            return "refused"
+        return "unclassified"
+
+    @property
+    def migration_ready(self) -> bool:
+        """This fixture can never establish migration readiness."""
+        return False
+
+    def to_json(self) -> str:
+        """Serialize safe fields and derived labels; no paths, IDs or contents."""
+        payload = asdict(self)
+        payload.update(
+            status=self.status,
+            archive_publish_feasible=self.archive_publish_feasible,
+            publish_collision=self.publish_collision,
+            archive_collision=self.archive_collision,
             migration_ready=self.migration_ready,
         )
         return json.dumps(payload, indent=2)

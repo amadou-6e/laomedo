@@ -123,3 +123,19 @@ collection; the reviewer executes nothing. RP-3 legacy/holder-DELETE variants
 remain untested limits. Archive alternative requires its own design/proof packet.
 No code changed after reviewed53378fd; later approval wording is documentation only.
 Full native apply readiness remains incomplete; no personal/production effect.
+
+
+## Archive-publish source checkpoint - 2026-12-04
+
+New archive-publish-v1 protocol and runner: three fresh synthetic roots, exclusive
+M archive by held handle, nonreplace Si publish, publish and archive collisions.
+No new NT primitive or actual-state input. Generic fixture steps extracted into
+function-only fixture_steps.py; replacement callers migrated without old wrappers.
+Existing observations remain immutable and scoped to their original source hashes.
+Coordinator inspected all new executable code and shared-helper delta before any
+collection. Added raw vacancy_open status and same-reader identity+bytes checks.
+Actual supporting unittest discover -s tests -t .:50testsPASS0.038s/no skips;
+Black26.10.1 format/check/diff/no-cache PASS21files; git diff --check PASS.
+Native archive collection not yet run. This source is fully unreviewed - reviewer
+pending. Claude implementation stopped in exact429 quota refusal; coordinator
+completed source/tests locally. Native migration/apply remains disabled.

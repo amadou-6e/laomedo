@@ -20,6 +20,8 @@ MODULES = (
     "relative_io.native",
     "relative_io.runner",
     "relative_io.replacement",
+    "relative_io.fixture_steps",
+    "relative_io.archive",
 )
 
 
@@ -72,6 +74,25 @@ class InertTest(unittest.TestCase):
                 payload = json.loads(output.getvalue())
                 self.assertEqual(payload["code"], code)
                 self.assertEqual(payload["protocol"], "replace-target-v1")
+
+    def test_archive_runner_refuses_before_any_io(self):
+        from relative_io.archive import ArchiveProtocol
+
+        for argv, patched, code in (
+            (["C:\\any\\path"], None, "no_arguments_allowed"),
+            ([], "posix", "native_runtime_unsupported"),
+        ):
+            output = io.StringIO()
+            with self.subTest(code=code), ExitStack() as stack:
+                self.guard(stack)
+                if patched:
+                    stack.enter_context(patch("relative_io.native.os.name", patched))
+                stack.enter_context(redirect_stdout(output))
+                self.assertEqual(ArchiveProtocol.main(argv), 2)
+                payload = json.loads(output.getvalue())
+                self.assertEqual(payload["code"], code)
+                self.assertEqual(payload["protocol"], "archive-publish-v1")
+                self.assertNotIn("any", output.getvalue())
 
     def test_unsupported_runtime_refuses_before_any_io(self):
         from relative_io.runner import RelativeIoProtocol

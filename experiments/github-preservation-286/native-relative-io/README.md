@@ -36,7 +36,22 @@ by the custody candidate or production.
   - Its report answers open questions and has no pass verdict.
     `migration_ready` is always false.
 
-The "deletion" exclusion below applies to relative-io-v1.
+- **`archive-publish-v1`** (`ARCHIVE-PROTOCOL.md`, `archive.py`):
+  - implements main-archive design §7
+  - **new source, unrun and unreviewed**, with no results yet
+  - three fresh roots: a positive archive-then-publish case, a publish collision
+    and an archive collision
+  - uses only existing handle methods, and only non-replacing moves; it never
+    deletes or replaces
+  - adds `ArchiveCase`/`ArchiveReport`, fixed names and payloads
+  - shared root admission and step helpers now live in the function-only
+    `fixture_steps.py`, which `replacement.py` also calls
+  - `migration_ready` is always false. The protocol exposes the vacancy of the
+    main name between the two moves; it does not solve writer exclusion.
+
+The "deletion" exclusion below applies to relative-io-v1 and archive-publish-v1.
+Existing native observation JSON files are immutable history. Current module
+source hashes change with this edit.
 
 ## Excluded
 
@@ -151,6 +166,8 @@ only or functions only.
 | `utils.py` | `admit_component`, `nt_status`, `nt_success`, `format_status` | pure name admission and NTSTATUS normalisation |
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
+| `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
+| `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |
 
 **Inert import:** importing any module only defines classes and constants.

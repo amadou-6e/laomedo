@@ -1,12 +1,14 @@
 """Pure fixture builders and inertness guard; no IO."""
 
 from relative_io.models import (
+    ArchiveCase,
+    ArchiveReport,
     Observation,
     ProtocolReport,
     ReplacementCase,
     ReplacementReport,
 )
-from relative_io.settings import CASES, REPLACEMENT_CASES
+from relative_io.settings import ARCHIVE_CASES, CASES, REPLACEMENT_CASES
 
 
 def report(outcomes):
@@ -71,6 +73,77 @@ def replacement_report(changes=None, lifecycle=None):
                 lifecycle.get(case),
             )
             for case in REPLACEMENT_CASES
+        ),
+    )
+
+
+def archive_report(changes=None, lifecycle=None):
+    """Synthetic archive-publish-v1 report; `changes` maps case -> fact overrides.
+
+    Defaults are hypothetical facts (feasible, both collisions refused), not
+    observations.
+    """
+    success, collision = "0x00000000", "0xC0000035"
+    defaults = {
+        "archive_then_publish": {
+            "m_open": "succeeded",
+            "archive_move": success,
+            "vacancy_open": "0xC0000034",
+            "store_main_after_archive": "absent",
+            "archive_name_after_archive": "M",
+            "stage_open": "succeeded",
+            "publish": success,
+            "store_main_after_publish": "Si",
+            "stage_name_after_publish": "absent",
+            "archive_name_after_publish": "M",
+            "m_identity_unchanged": True,
+            "m_bytes_unchanged": True,
+            "si_identity_unchanged": True,
+            "si_bytes_unchanged": True,
+        },
+        "publish_collision": {
+            "m_open": "succeeded",
+            "archive_move": success,
+            "vacancy_open": "0xC0000034",
+            "store_main_after_archive": "absent",
+            "x_create": "succeeded",
+            "stage_open": "succeeded",
+            "publish": collision,
+            "store_main_after_publish": "X",
+            "stage_name_after_publish": "Si",
+            "archive_name_after_publish": "M",
+            "m_identity_unchanged": True,
+            "m_bytes_unchanged": True,
+            "si_identity_unchanged": True,
+            "si_bytes_unchanged": True,
+            "x_identity_and_bytes_unchanged": True,
+        },
+        "archive_collision": {
+            "y_create": "succeeded",
+            "m_open": "succeeded",
+            "archive_move": collision,
+            "store_main_after_archive": "M",
+            "archive_name_after_archive": "Y",
+            "stage_name_after_archive": "Si",
+            "m_identity_unchanged": True,
+            "m_bytes_unchanged": True,
+            "si_identity_and_bytes_unchanged": True,
+            "y_identity_and_bytes_unchanged": True,
+        },
+    }
+    for case, facts in (changes or {}).items():
+        defaults[case].update(facts)
+    lifecycle = lifecycle or {}
+    return ArchiveReport(
+        protocol="archive-publish-v1",
+        source_sha256={"archive.py": "0" * 64},
+        python="3.12.13",
+        windows_build=19045,
+        cases=tuple(
+            ArchiveCase(
+                case, "laomedo-286-archive-abc", defaults[case], lifecycle.get(case)
+            )
+            for case in ARCHIVE_CASES
         ),
     )
 

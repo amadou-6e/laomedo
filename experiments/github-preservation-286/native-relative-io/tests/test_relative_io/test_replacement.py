@@ -9,6 +9,7 @@ from tests.support import replacement_report
 
 from relative_io.models import ReplacementCase
 from relative_io.replacement import ReplacementProtocol
+from relative_io.fixture_steps import attempt
 
 A = "target_held_denying_delete"
 B = "target_held_sharing_delete"
@@ -92,7 +93,8 @@ class FixtureAdmissionTest(unittest.TestCase):
         with (
             patch("relative_io.replacement.tempfile.mkdtemp", return_value="fixture"),
             patch(
-                "relative_io.replacement.HeldDirectory.open_root", return_value=context
+                "relative_io.fixture_steps.HeldDirectory.open_root",
+                return_value=context,
             ),
         ):
             case = ReplacementProtocol(MagicMock()).run_case(A)
@@ -103,14 +105,13 @@ class FixtureAdmissionTest(unittest.TestCase):
 
 class AttemptLabelTest(unittest.TestCase):
     def test_handle_success_is_not_labelled_as_raw_status(self):
-        protocol = ReplacementProtocol(None)
         facts = {}
         handle = object()
-        succeeded, result = protocol.attempt(facts, "open", lambda: handle)
+        succeeded, result = attempt(facts, "open", lambda: handle)
         self.assertTrue(succeeded)
         self.assertIs(result, handle)
         self.assertEqual(facts["open"], "succeeded")
-        protocol.attempt(facts, "rename", lambda: 0)
+        attempt(facts, "rename", lambda: 0)
         self.assertEqual(facts["rename"], "0x00000000")
 
 

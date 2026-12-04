@@ -9,6 +9,12 @@ MOVE_NAME = "fixture-move.txt"
 MOVED_NAME = "fixture-moved.txt"
 COLLIDE_NAME = "fixture-collide.txt"
 OCCUPIED_NAME = "fixture-occupied.txt"
+# archive-publish-v1 names (ARCHIVE-PROTOCOL.md).
+STORE_DIRECTORY = "store"
+MAINTENANCE_DIRECTORY = "maintenance"
+ARCHIVE_MAIN_NAME = "flow.db"
+ARCHIVE_STAGE_NAME = "identity-flow.db.stage"
+ARCHIVED_MAIN_NAME = "identity-flow.db.archived"
 FIXTURE_NAMES = frozenset(
     {
         SOURCE_DIRECTORY,
@@ -17,6 +23,11 @@ FIXTURE_NAMES = frozenset(
         MOVED_NAME,
         COLLIDE_NAME,
         OCCUPIED_NAME,
+        STORE_DIRECTORY,
+        MAINTENANCE_DIRECTORY,
+        ARCHIVE_MAIN_NAME,
+        ARCHIVE_STAGE_NAME,
+        ARCHIVED_MAIN_NAME,
     }
 )
 MOVE_PAYLOAD = b"nonsecret fixture: move\n"
@@ -32,6 +43,19 @@ REPLACEMENT_CASES = (
     "target_held_denying_delete",
     "target_held_sharing_delete",
     "interleaved_target_substitution",
+)
+
+# archive-publish-v1 (ARCHIVE-PROTOCOL.md); one fresh root per case.
+ARCHIVE_PROTOCOL = "archive-publish-v1"
+ARCHIVE_PREFIX = "laomedo-286-archive-"
+ARCHIVE_CASES = ("archive_then_publish", "publish_collision", "archive_collision")
+MAIN_PAYLOAD = b"nonsecret fixture: identity main\n"
+STAGE_PAYLOAD = b"nonsecret fixture: identity stage\n"
+INTRUDER_PAYLOAD = b"nonsecret fixture: vacancy intruder\n"
+ARCHIVE_OCCUPANT_PAYLOAD = b"nonsecret fixture: archive occupant\n"
+ARCHIVE_FACT_PATTERN = (
+    r"(?:M|Si|X|Y|other|absent|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+"
+    r"|error:[A-Za-z_][A-Za-z0-9_]*)"
 )
 MAX_COMPONENT_CHARACTERS = 255
 
