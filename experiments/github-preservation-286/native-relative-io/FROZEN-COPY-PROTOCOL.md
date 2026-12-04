@@ -1,8 +1,10 @@
 # Frozen-copy-v1 synthetic backup-access feasibility protocol (ID-3)
 
 **Status:** protocol approved for source authoring through `2fe8f650`
-(73b2d921, FC-1–FC-7 closed). No frozen-copy code, tests or execution exist.
-Source review is still required before collection. The earlier pure content packet
+(73b2d921, FC-1–FC-7 closed). Source/tests approved through `e9990c02`
+(2e987b3e plus acecaa89); the single synthetic collection is now retained in
+frozen-copy-observations-v1.json and awaits independent evidence review.
+The earlier pure content packet
 at `337b2603` is approved by 1afc6d7e; that is not approval for this protocol.
 Author relied on earlier session reads of `AGENTS.md`,
 `inplace-design/README.md` (§3 ID-3), native-relative-io `native.py`,

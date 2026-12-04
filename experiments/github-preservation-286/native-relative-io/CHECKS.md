@@ -344,3 +344,37 @@ by these pure checks. No retained observation JSON was changed.
 
 Source remains fully unreviewed — reviewer pending. Complete source and test
 coverage must be obtained independently before any fresh frozen-copy collection.
+
+## Frozen-copy source approval and actual collection
+
+Complete source review 2e987b3e and tests/docs review acecaa89 approve all of
+32be4a5c..e9990c02. No substantive unread scope or blocking findings. FS-1 loses
+final M observations on an unexpected control setup failure but fails closed;
+FS-2 conservatively refuses lowercase drives. FT-1–FT-4 are nonblocking test
+precision gaps; FT-5 status refreshed here. No code change after reviewed e999.
+
+Only after complete review and coordinator inspection, ran Python3.12.13
+-E -s -B -m relative_io.frozen_copy with SQLite3.53.1 on Windows19045:
+exit0, collected, backup_access_feasible=yes, sqlite_open_refused=
+refused_unattributed, migration_ready=false. Both new owned fixture roots and
+all main/snapshot/backup files retained; no lifecycle error.
+
+Both copies match literal DDL, exact ordered IDs/values, integrity and foreign
+keys, with counts2/3. All sidecar-absence, identity/name/volume/EOF and original
+unchanged checks hold. The ordinary reader returned winerror32 and SQLite
+connect returned primary CANTOPEN14, query not attempted; no attribution of the
+SQLite failure's reason is made. SQLite only initialized the fresh synthetic
+source and backed up/verified its copies, with memory temp-store controls.
+No real profile store, credentials, application database or Agent run was used.
+
+frozen-copy-observations-v1.json retains raw safe facts/runtime and 13 source
+hashes. frozen-copy-source-binding-v1.json matches all executed module hashes
+and reviewed Git e999 through the documented CRLF->LF-only normalization.
+Raw and normalized observation hashes are both recorded; old observations remain
+unchanged. This is reproducibility, not authentication or filesystem custody.
+
+Evidence interpretation is independently unreviewed — reviewer pending. This
+shows only clean rollback-database backup-access feasibility in controlled
+single-process synthetic fixtures. It does not resolve global ID-3 for WAL or
+required recovery, other processes, mapping/old-launcher exclusion, P3–P8,
+durability, global journal, preservation/adoption, live private acceptance or apply.
