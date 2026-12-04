@@ -24,7 +24,8 @@ reviewer must check §1 against the canonical text before this design is relied 
 The contract requires proven exclusion throughout backup/staging/publication,
 owner-only staging, unchanged profile/key/credential references, consistent full
 backup, operations-first publication and stopped recovery. Those requirements
-are retained here; none is proved by the fixture. Production is still version 1
+are adoption prerequisites, not all satisfied by this proposal or fixture.
+Production is still version 1
 with `identity_published`, no rewrite phases; it is not changed by this proposal.
 Canonical replacement/sidecar wording must be resolved before adopting v3.
 
@@ -52,10 +53,10 @@ Adoption and real apply are not permitted by it.
 |---|---|
 | Same root; accounts stay in `langflow/flow.db`; operations go to a separate DB | Unchanged: L1 keeps identity, L4 receives the operations DB. |
 | Publication by **same-volume replacement** | Divergence: in-place overwrite keeps M's object and name; nothing is replaced or renamed at L1. Needs a contract wording check/update (not made here). |
-| Sidecars archived / guarded; no blind removal | Identity WAL/SHM archived as in v2; L1 sidecar guards (§5) are held, never deleted by this design. |
+| Destination sidecars moved under exclusion; no stale sidecars beside a replaced store | Divergence unresolved: guards remain at sidecar names after release. Proven safe removal and canonical wording alignment are required before adoption; completion is blocked. |
 | All original rows in a verified consistent full backup | Unchanged and **the** preservation of original rows. M's original bytes are not additionally retained (no untouched-M owner policy). |
 | Operations published before identity | Kept: §3 phase order. |
-| Durable pending journal **before** any apply code | Required; journal durability itself is unproved (P6). |
+| Typed durable journal **and early launcher refusal** for pending/unknown maintenance independently reviewed **before** apply code exists | Both required; journal durability itself is unproved (P6). The pending gate is never cleared by the pure classifier. |
 | Same signing key/references, owner-only staging and no vault operations | Required unchanged; no secret read, copy, decrypt, rotation or export. |
 
 ## 2. Conceptual fields and ownership (proposed version 3)
@@ -79,7 +80,7 @@ Rules:
 - Expected values come only from the durable journal; observed values never
   overwrite them.
 - Digests live only in the private journal and classifier memory. Safe reports
-  carry labels (`original`/`new`/`unknown`), never hashes, contents or profile data.
+  carry labels (`original`/`new`/`unknown`/`substituted`), never hashes, contents or profile data.
 - A content digest is an integrity check against our own expectation. It is
   **not** authentication, provenance or protected custody: a same-user writer can
   produce matching bytes. P7a substitution controls still apply.
@@ -115,6 +116,15 @@ write or EOF change; `identity_rewritten` is recorded only after readback, both
 EOFs and the digest match. The two stores are never claimed atomic together:
 between `operations_published` and `completed` a crash leaves a mixed,
 classifiable state by design.
+
+A consistent full backup containing every original row, a private raw snapshot,
+and verified canonical-schema stages must all precede `identity_rewrite_pending`.
+Their existence alone is insufficient: counts, exact IDs/values, foreign keys
+and integrity must verify. ID-3 remains unresolved: SQLite cannot open M while
+the share-zero handle is held. A possible future design would copy through the
+held handle and operate SQLite only on the private copy, but coherent WAL/SHM,
+required-recovery refusal and backup consistency are not yet specified/proved.
+There is no backup or stage engine in this proposal; global v3 work stays blocked.
 
 Content classification of L1 while `m_id` matches:
 - `original`: length and digest equal `m_original`.
@@ -175,12 +185,20 @@ write+flush+journal (P6), ancestor/root binding (P3, P5).
   expected original/new vs raw observed length/digest, with exact ID binding.
   No startup, journal advance, publisher or mutation authority.
   Defining module: existing `claude-custody/custody/models.py`, class-only:
-  `ContentFingerprint(length, sha256)` bounds bytes and lowercase SHA-256;
+  `ContentFingerprint(length, sha256)` requires an exact nonnegative integer
+  length less than 2^63 and exactly 64 lowercase hex characters, no coercion;
   `ObservedMainContent(identity, fingerprint | None)` permits unavailable content;
   `ExpectedMainContent(identity, original, new).classify(observed)` returns
   original/new/unknown/substituted, with wrong ID dominating a matching digest.
   Expected original/new fingerprints must differ. Validation hides private inputs;
-  no report or exception exposes a digest. Existing v2 types are unchanged.
+  reuse existing `FileIdentity`, never a new identity type. Inherit the existing
+  strict frozen `CustodyModel` with `hide_input_in_errors=True`; digest fields
+  have `repr=False`. Invalid digest values must be absent from str/repr of
+  validation errors and from model repr; private model dumps are not reports.
+  Existing v2 types are unchanged.
+  Classification precedence: mismatched identity -> substituted (even with
+  missing content); otherwise missing fingerprint -> unknown; exact original
+  -> original; exact new -> new; anything else -> unknown. No journal authority.
 - Full `inplace-v3` journal/record/report types and global classifier remain
   deferred until the guard intermediate states and complete literal projection
   are defined. A `ContentState` enum alone cannot make that design complete.
@@ -193,6 +211,11 @@ write+flush+journal (P6), ancestor/root binding (P3, P5).
   §4 are future global tests, not coverage supplied by this content-only block.
 - R0 source check completed by coordinator above; canonical wording alignment,
   production journal extension and exact global states remain adoption work.
+
+Independent review 68150251 approves only this narrow pure block, with ID-5–ID-8
+clarified above. ID-1/ID-2 trace omissions and ID-4 backup ordering are corrected;
+ID-3 backup access and global adoption remain unresolved. Corrections and actual
+implementation will receive their own source review; none enables apply.
 
 **Smallest next synthetic native questions (not requested here):**
 - N1: second-process ordinary writer/reader vs held M (P8 shape).
