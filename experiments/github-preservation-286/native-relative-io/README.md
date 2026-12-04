@@ -52,8 +52,9 @@ by the custody candidate or production.
 
 - **`inplace-copy-v1`** (`INPLACE-PROTOCOL.md`, `inplace.py`):
   - the protocol is independently approved through `8c32d43`
-  - **the source is newly authored, fully unreviewed (reviewer pending), and its
-    85 pure tests pass**; source approved through 3208f74c; native results are retained in inplace-observations-v1.json and await evidence review
+  - source approved through `3208f74c`; 85 pure tests pass
+  - native results are retained in `inplace-observations-v1.json` and await
+    evidence review
   - six cases (`shrink`, `grow`, `competing_opens`, `existing_reader`,
     `existing_writer`, `reserved_sidecar`), each in a fresh
     `laomedo-286-inplace-` root admitted through `fixture_steps`
