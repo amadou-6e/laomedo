@@ -69,6 +69,8 @@ class ProtocolReportTest(unittest.TestCase):
                 "fixture_name",
                 "observations",
                 "status",
+                "lifecycle_error_type",
+                "lifecycle_winerror",
             },
         )
         self.assertEqual([o["case"] for o in payload["observations"]], list(CASES))

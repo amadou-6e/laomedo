@@ -1,0 +1,54 @@
+{
+  "revision": "ff4adac728c10022b4d73e79b408939d2d385572",
+  "all_match": true,
+  "modules": [
+    {
+      "module": "__init__.py",
+      "recorded": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "git_blob_sha256": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "matches": true
+    },
+    {
+      "module": "abi.py",
+      "recorded": "58df455c470b3ea130ecc80bda820c04cdf5b8fe6ed570b2a8fcdc7a7f107923",
+      "git_blob_sha256": "58df455c470b3ea130ecc80bda820c04cdf5b8fe6ed570b2a8fcdc7a7f107923",
+      "matches": true
+    },
+    {
+      "module": "errors.py",
+      "recorded": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "git_blob_sha256": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "matches": true
+    },
+    {
+      "module": "models.py",
+      "recorded": "2a9692dd24971e95f4043c1aa6c569dd8ebfd8c4d0e3a6b203423562afac67ce",
+      "git_blob_sha256": "2a9692dd24971e95f4043c1aa6c569dd8ebfd8c4d0e3a6b203423562afac67ce",
+      "matches": true
+    },
+    {
+      "module": "native.py",
+      "recorded": "fe17d3132525f4db2155275ac3eefe28e14b0b3499a1ea9c6398732b0a812c06",
+      "git_blob_sha256": "fe17d3132525f4db2155275ac3eefe28e14b0b3499a1ea9c6398732b0a812c06",
+      "matches": true
+    },
+    {
+      "module": "runner.py",
+      "recorded": "53c331b296e3c3f0a2f0dedbf26161254481a71724a8136ea962f757f321ff87",
+      "git_blob_sha256": "53c331b296e3c3f0a2f0dedbf26161254481a71724a8136ea962f757f321ff87",
+      "matches": true
+    },
+    {
+      "module": "settings.py",
+      "recorded": "a1caa1d5bbed0aae659515d032959dde875afc9ce62c126dfc91e5734e39139a",
+      "git_blob_sha256": "a1caa1d5bbed0aae659515d032959dde875afc9ce62c126dfc91e5734e39139a",
+      "matches": true
+    },
+    {
+      "module": "utils.py",
+      "recorded": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "git_blob_sha256": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "matches": true
+    }
+  ]
+}

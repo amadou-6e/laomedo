@@ -1,0 +1,45 @@
+{
+  "all_match": true,
+  "modules": [
+    {
+      "module": "__init__.py",
+      "recorded": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "actual": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24"
+    },
+    {
+      "module": "abi.py",
+      "recorded": "58df455c470b3ea130ecc80bda820c04cdf5b8fe6ed570b2a8fcdc7a7f107923",
+      "actual": "58df455c470b3ea130ecc80bda820c04cdf5b8fe6ed570b2a8fcdc7a7f107923"
+    },
+    {
+      "module": "errors.py",
+      "recorded": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "actual": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d"
+    },
+    {
+      "module": "models.py",
+      "recorded": "03c4734e9f3b1dc8edac6c03e2ccda83392523964600bc13d963828dbf7820c3",
+      "actual": "03c4734e9f3b1dc8edac6c03e2ccda83392523964600bc13d963828dbf7820c3"
+    },
+    {
+      "module": "native.py",
+      "recorded": "72512a95174385476b8cca0ba66e27b6c2c28e399d5968bedda90f05219da083",
+      "actual": "72512a95174385476b8cca0ba66e27b6c2c28e399d5968bedda90f05219da083"
+    },
+    {
+      "module": "runner.py",
+      "recorded": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+      "actual": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd"
+    },
+    {
+      "module": "settings.py",
+      "recorded": "a1caa1d5bbed0aae659515d032959dde875afc9ce62c126dfc91e5734e39139a",
+      "actual": "a1caa1d5bbed0aae659515d032959dde875afc9ce62c126dfc91e5734e39139a"
+    },
+    {
+      "module": "utils.py",
+      "recorded": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "actual": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+    }
+  ]
+}

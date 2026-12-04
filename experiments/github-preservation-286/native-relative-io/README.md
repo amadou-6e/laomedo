@@ -9,8 +9,7 @@ bootstrap, durability, ACL, same-user or sidecar property (P3–P8 stay unproved
 **Status:**
 - Source was initially written without execution and remains independently unreviewed.
 - Coordinator native run completed; see `CHECKS.md` and `observations-v1.json`.
-- The expected values below are precollection predictions, while actual results are in `observations-v1.json`. They were
-  predictions.
+- The expected values below are precollection predictions, while actual results are in `observations-v1.json`. Predictions remain separate from observations.
 
 Nothing here imports `probe.py`, reuses its rejected operations, or is imported
 by the custody candidate or production.
@@ -45,8 +44,8 @@ The runner accepts **no arguments**. It cannot be pointed at any existing path.
 
    It then requires the root to be a directory, not a reparse point, on NTFS.
    The temp directory's ancestors are **not** verified (P5).
-3. Everything after that goes through `NtCreateFile` relative to a held directory
-   handle (`OBJECT_ATTRIBUTES.RootDirectory`):
+3. Fixture creation and relative-open cases go through `NtCreateFile` relative to a held directory
+   handle; ordinary `CreateFileW` opens remain explicit comparison controls (`OBJECT_ATTRIBUTES.RootDirectory`):
    - Names are one fixed component from an allowlist.
    - Opens use `FILE_OPEN_REPARSE_POINT` and `OBJ_CASE_INSENSITIVE`.
    - No path fallback is used.
@@ -170,3 +169,5 @@ C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -E -s -B -m relative_io.runner
 `-E -s` excludes environment and user-site paths. `-m` from this directory
 imports only this package. Record the exact output and commit together, keeping
 failures as well as passes.
+
+Coordinator correction: reports now include lifecycle_error_type and lifecycle_winerror. Setup or teardown failures stop the run, preserve collected observations, mark remaining cases not_reached and force status failed. No native diagnostics or paths are serialized. See CHECKS.md for actual evidence.

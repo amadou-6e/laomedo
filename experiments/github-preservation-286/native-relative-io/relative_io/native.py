@@ -235,6 +235,8 @@ class OwnedHandle:
 
     def read_all(self) -> bytes:
         """Read a bounded synthetic fixture from the current position."""
+        if self.closed:
+            raise ValueError("handle_closed")
         chunks, total = [], 0
         while True:
             buffer = ctypes.create_string_buffer(1024)
@@ -252,6 +254,8 @@ class OwnedHandle:
 
     def write_all(self, data: bytes) -> None:
         """Write a bounded synthetic payload completely."""
+        if self.closed:
+            raise ValueError("handle_closed")
         if len(data) > MAX_FIXTURE_BYTES:
             raise ValueError("fixture_size_limit")
         written = ctypes.c_ulong()
@@ -269,6 +273,8 @@ class OwnedHandle:
         fails (expected STATUS_OBJECT_NAME_COLLISION). No fallback, no retry.
         The handle must hold DELETE access.
         """
+        if self.closed or directory.closed:
+            raise ValueError("handle_closed")
         buffer = FileRenameInformation.build(directory.value, admit_component(name))
         status = IoStatusBlock()
         result = self.api.ntdll.NtSetInformationFile(

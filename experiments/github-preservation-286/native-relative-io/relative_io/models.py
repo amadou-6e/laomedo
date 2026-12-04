@@ -80,7 +80,9 @@ class ProtocolReport:
     python: str
     windows_build: int
     fixture_name: str | None
-    observations: tuple = field(default_factory=tuple)
+    observations: tuple[Observation, ...] = field(default_factory=tuple)
+    lifecycle_error_type: str | None = None
+    lifecycle_winerror: int | None = None
 
     def __post_init__(self) -> None:
         """Require the fixed case sequence."""
@@ -90,7 +92,9 @@ class ProtocolReport:
     @property
     def status(self) -> str:
         """Completed only when every case passed."""
-        if all(o.outcome == "passed" for o in self.observations):
+        if self.lifecycle_error_type is None and all(
+            o.outcome == "passed" for o in self.observations
+        ):
             return "completed"
         return "failed"
 

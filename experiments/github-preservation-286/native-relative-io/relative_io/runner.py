@@ -65,30 +65,42 @@ class RelativeIoProtocol:
 
     def run(self) -> ProtocolReport:
         """Create the fixture directory and record every fixed case."""
-        self.path = Path(tempfile.mkdtemp(prefix=FIXTURE_PREFIX))
         observations, stopped = [], False
-        with self.stack:
-            for case in CASES:
-                if stopped:
-                    observations.append(Observation(case, "not_reached"))
-                    continue
-                try:
-                    passed, codes = getattr(self, case)()
-                except NativeStatusError as error:
-                    passed, codes = False, {"nt_status": format_status(error.status)}
-                except OSError as error:
-                    passed, codes = False, {"winerror": error.winerror}
-                except Exception as error:
-                    passed, codes = False, {"error_type": type(error).__name__}
-                outcome = "passed" if passed else "failed"
-                observations.append(Observation(case, outcome, **codes))
-                stopped = not passed
+        lifecycle_error_type, lifecycle_winerror = None, None
+        try:
+            self.path = Path(tempfile.mkdtemp(prefix=FIXTURE_PREFIX))
+            with self.stack:
+                for case in CASES:
+                    if stopped:
+                        observations.append(Observation(case, "not_reached"))
+                        continue
+                    try:
+                        passed, codes = getattr(self, case)()
+                    except NativeStatusError as error:
+                        passed, codes = False, {
+                            "nt_status": format_status(error.status)
+                        }
+                    except OSError as error:
+                        passed, codes = False, {"winerror": error.winerror}
+                    except Exception as error:
+                        passed, codes = False, {"error_type": type(error).__name__}
+                    outcome = "passed" if passed else "failed"
+                    observations.append(Observation(case, outcome, **codes))
+                    stopped = not passed
+        except Exception as error:
+            lifecycle_error_type = type(error).__name__
+            lifecycle_winerror = getattr(error, "winerror", None)
+        observations.extend(
+            Observation(case, "not_reached") for case in CASES[len(observations) :]
+        )
         return ProtocolReport(
             protocol=PROTOCOL,
             source_sha256=self.source_digests(),
             python=platform.python_version(),
             windows_build=sys.getwindowsversion().build,
-            fixture_name=self.path.name,
+            fixture_name=self.path.name if self.path is not None else None,
+            lifecycle_error_type=lifecycle_error_type,
+            lifecycle_winerror=lifecycle_winerror,
             observations=tuple(observations),
         )
 

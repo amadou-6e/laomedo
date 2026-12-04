@@ -1,0 +1,91 @@
+{
+  "protocol": "relative-io-v1",
+  "source_sha256": {
+    "__init__.py": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+    "abi.py": "58df455c470b3ea130ecc80bda820c04cdf5b8fe6ed570b2a8fcdc7a7f107923",
+    "errors.py": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+    "models.py": "03c4734e9f3b1dc8edac6c03e2ccda83392523964600bc13d963828dbf7820c3",
+    "native.py": "72512a95174385476b8cca0ba66e27b6c2c28e399d5968bedda90f05219da083",
+    "runner.py": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+    "settings.py": "a1caa1d5bbed0aae659515d032959dde875afc9ce62c126dfc91e5734e39139a",
+    "utils.py": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+  },
+  "python": "3.12.13",
+  "windows_build": 19045,
+  "fixture_name": "laomedo-286-relative-io-fpg_4j3w",
+  "observations": [
+    {
+      "case": "fixture_root_admitted",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "held_directories_distinct_same_volume",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "synthetic_files_created",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "relative_identity_matches_ordinary",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "exclusive_handle_refuses_ordinary_read",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": 32,
+      "error_type": null
+    },
+    {
+      "case": "relative_move_without_replace",
+      "outcome": "passed",
+      "nt_status": "0x00000000",
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "moved_identity_retained",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "source_absent_destination_present",
+      "outcome": "passed",
+      "nt_status": "0xC0000034",
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "collision_refused",
+      "outcome": "passed",
+      "nt_status": "0xC0000035",
+      "winerror": null,
+      "error_type": null
+    },
+    {
+      "case": "collision_left_both_intact",
+      "outcome": "passed",
+      "nt_status": null,
+      "winerror": null,
+      "error_type": null
+    }
+  ],
+  "lifecycle_error_type": null,
+  "lifecycle_winerror": null,
+  "status": "completed"
+}

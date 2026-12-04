@@ -1,3 +1,5 @@
+> Coordinator update 2026-12-04: this is the historical implementation-session report. Source committed at ff4adac; coordinator ran20pure tests and10native cases successfully, then Black passed unchanged. See CHECKS.md for current evidence and later corrections.
+
 # Handoff: native relative-io fixture protocol (relative-io-v1)
 
 **Reviewer status:** fully unreviewed, reviewer pending. **Native run:** not

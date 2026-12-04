@@ -29,3 +29,21 @@ reviewer pending. Prior pure custody approvale5dac7f remains separate.
 Historical implementation report HANDOFF.md predates coordinator checks; this
 file is authoritative for actual execution. README expected outcomes are a
 precollection protocol, not a substitute for observations-v1.json.
+
+## Review corrections — 2026-12-04
+
+Independent review e5dac7f..ff4adac approved native fixture evidence and code
+for experimental use, requested NR-3 documentation correction, noted latent
+NR-1 stale-handle and NR-2 lost teardown-report defects, NR-4 hash question.
+All addressed: closed source/target guarded before native IO; setup/teardown
+failures preserved in safe report fields and force failed status. Four new pure
+regression tests cover both guards and lifecycle failures. README path-based
+comparison controls explicit; HANDOFF historical status marked at top.
+
+Actual checks after corrections:24 pure tests PASS0.019s/no skips; Black26.10.1
+format/check16 files PASS; fresh native run10/10PASS, no lifecycle error,
+observations-v2.json has corrected source hashes. source-binding-v1.json proves
+all8 recorded original hashes match exact ff4adac Git blobs, and source-binding-v2
+checks all8 corrected source files against fresh evidence. Earlier observations
+remain retained without rewriting. Native claim remains narrow, P3-P8 unproved.
+Executable corrections await focused reviewer recheck, no production extraction.
