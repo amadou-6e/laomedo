@@ -47,3 +47,17 @@ all8 recorded original hashes match exact ff4adac Git blobs, and source-binding-
 checks all8 corrected source files against fresh evidence. Earlier observations
 remain retained without rewriting. Native claim remains narrow, P3-P8 unproved.
 Executable corrections await focused reviewer recheck, no production extraction.
+
+
+## Independent review closed — 2026-12-04
+
+Reviewer d7256d4a: e5dac7f..ff4adac initial review, then focused
+ff4adac..549c97c. Final verdict APPROVE implementation, protocol/evidence and
+documentation; NR-1 through NR-4 closed, no blocking recheck targets. Full native
+apply readiness remains INCOMPLETE. Reviewer read complete initial and corrected
+diffs and tests; checks/hashes were coordinator execution evidence, not reviewer
+execution. Retained exact verdict .tools/review/286-native-io-recheck-result.json.
+Later changes only README/status and this evidence metadata: no executable delta,
+no repeat native run needed. Optional lifecycle-model strengthening and handling
+failures in report source-hashing/runtime metadata remain disclosed limitations;
+no transport extraction or production use is approved by this experiment.

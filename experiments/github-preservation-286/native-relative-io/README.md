@@ -7,8 +7,8 @@ P1 and P2 in `../claude-custody/README.md`. It proves no root-chain, ancestor,
 bootstrap, durability, ACL, same-user or sidecar property (P3–P8 stay unproved).
 
 **Status:**
-- Source was initially written without execution and remains independently unreviewed.
-- Coordinator native run completed; see `CHECKS.md` and `observations-v1.json`.
+- Source and narrow evidence independently approved through `549c97c2`; full apply readiness remains incomplete.
+- Coordinator native runs completed; see `CHECKS.md`, `observations-v1.json` and corrected-source `observations-v2.json`.
 - The expected values below are precollection predictions, while actual results are in `observations-v1.json`. Predictions remain separate from observations.
 
 Nothing here imports `probe.py`, reuses its rejected operations, or is imported
@@ -45,7 +45,7 @@ The runner accepts **no arguments**. It cannot be pointed at any existing path.
    It then requires the root to be a directory, not a reparse point, on NTFS.
    The temp directory's ancestors are **not** verified (P5).
 3. Fixture creation and relative-open cases go through `NtCreateFile` relative to a held directory
-   handle; ordinary `CreateFileW` opens remain explicit comparison controls (`OBJECT_ATTRIBUTES.RootDirectory`):
+   handle (`OBJECT_ATTRIBUTES.RootDirectory`); ordinary `CreateFileW` opens remain explicit comparison controls:
    - Names are one fixed component from an allowlist.
    - Opens use `FILE_OPEN_REPARSE_POINT` and `OBJ_CASE_INSENSITIVE`.
    - No path fallback is used.
