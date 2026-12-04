@@ -1,0 +1,85 @@
+"""Fixed protocol names, payloads and documented Windows values; no configuration."""
+
+PROTOCOL = "relative-io-v1"
+FIXTURE_PREFIX = "laomedo-286-relative-io-"
+
+SOURCE_DIRECTORY = "source"
+DESTINATION_DIRECTORY = "destination"
+MOVE_NAME = "fixture-move.txt"
+MOVED_NAME = "fixture-moved.txt"
+COLLIDE_NAME = "fixture-collide.txt"
+OCCUPIED_NAME = "fixture-occupied.txt"
+FIXTURE_NAMES = frozenset(
+    {
+        SOURCE_DIRECTORY,
+        DESTINATION_DIRECTORY,
+        MOVE_NAME,
+        MOVED_NAME,
+        COLLIDE_NAME,
+        OCCUPIED_NAME,
+    }
+)
+MOVE_PAYLOAD = b"nonsecret fixture: move\n"
+COLLIDE_PAYLOAD = b"nonsecret fixture: collide\n"
+OCCUPIED_PAYLOAD = b"nonsecret fixture: occupant\n"
+MAX_FIXTURE_BYTES = 4096
+MAX_COMPONENT_CHARACTERS = 255
+
+CASES = (
+    "fixture_root_admitted",
+    "held_directories_distinct_same_volume",
+    "synthetic_files_created",
+    "relative_identity_matches_ordinary",
+    "exclusive_handle_refuses_ordinary_read",
+    "relative_move_without_replace",
+    "moved_identity_retained",
+    "source_absent_destination_present",
+    "collision_refused",
+    "collision_left_both_intact",
+)
+
+# Access masks (winnt.h).
+FILE_READ_DATA = 0x0001  # FILE_LIST_DIRECTORY for directories.
+FILE_WRITE_DATA = 0x0002  # FILE_ADD_FILE for directories.
+FILE_ADD_SUBDIRECTORY = 0x0004
+FILE_TRAVERSE = 0x0020
+FILE_READ_ATTRIBUTES = 0x0080
+DELETE = 0x00010000
+SYNCHRONIZE = 0x00100000
+GENERIC_READ = 0x80000000
+
+# Share modes (winnt.h).
+FILE_SHARE_READ = 0x1
+FILE_SHARE_WRITE = 0x2
+FILE_SHARE_DELETE = 0x4
+
+# NtCreateFile dispositions and options (wdm.h).
+FILE_OPEN = 1
+FILE_CREATE = 2
+FILE_DIRECTORY_FILE = 0x00000001
+FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020
+FILE_NON_DIRECTORY_FILE = 0x00000040
+FILE_OPEN_REPARSE_POINT = 0x00200000
+FILE_ATTRIBUTE_NORMAL = 0x80
+OBJ_CASE_INSENSITIVE = 0x00000040
+
+# CreateFileW (fileapi.h).
+OPEN_EXISTING = 3
+FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+
+# File attributes (winnt.h).
+FILE_ATTRIBUTE_DIRECTORY = 0x10
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+# Information classes.
+FILE_STANDARD_INFO_CLASS = 1  # FILE_INFO_BY_HANDLE_CLASS FileStandardInfo.
+FILE_ATTRIBUTE_TAG_INFO_CLASS = 9  # FileAttributeTagInfo.
+FILE_ID_INFO_CLASS = 18  # FileIdInfo.
+FILE_RENAME_INFORMATION_CLASS = 10  # FILE_INFORMATION_CLASS (wdm.h).
+
+# NTSTATUS values (ntstatus.h) and Win32 errors (winerror.h).
+STATUS_SUCCESS = 0x00000000
+STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
+STATUS_OBJECT_NAME_COLLISION = 0xC0000035
+ERROR_SHARING_VIOLATION = 32

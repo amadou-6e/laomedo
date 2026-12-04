@@ -1,0 +1,172 @@
+# Native handle-relative IO fixture protocol (relative-io-v1)
+
+Experimental only, on `exp` (based on `e5dac7f5`). This is ordinary native
+Windows IO on **nonsecret, disposable, synthetic fixture files** that a newly
+generated temporary directory owns. It covers a narrow subset of custody proofs
+P1 and P2 in `../claude-custody/README.md`. It proves no root-chain, ancestor,
+bootstrap, durability, ACL, same-user or sidecar property (P3–P8 stay unproved).
+
+**Status:**
+- Source was initially written without execution and remains independently unreviewed.
+- Coordinator native run completed; see `CHECKS.md` and `observations-v1.json`.
+- The expected values below are precollection predictions, while actual results are in `observations-v1.json`. They were
+  predictions.
+
+Nothing here imports `probe.py`, reuses its rejected operations, or is imported
+by the custody candidate or production.
+
+## Excluded
+
+These are excluded at every point:
+- reparse-point or junction creation
+- ACL or ownership changes
+- process manipulation or child processes
+- privileges
+- credentials or vault access
+- SQLite or live database files
+- user state paths
+- services
+- the journal or a publisher
+- deletion or recursive cleanup
+- network access
+
+The runner accepts **no arguments**. It cannot be pointed at any existing path.
+
+## Protocol (fixed before collection)
+
+### Setup
+
+1. `tempfile.mkdtemp(prefix="laomedo-286-relative-io-")` creates a new,
+   uniquely named directory under the system temporary directory. This is the
+   only path-based creation.
+2. The runner opens that root with `CreateFileW` using:
+   - `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`
+   - sharing `READ | WRITE`, which denies DELETE
+
+   It then requires the root to be a directory, not a reparse point, on NTFS.
+   The temp directory's ancestors are **not** verified (P5).
+3. Everything after that goes through `NtCreateFile` relative to a held directory
+   handle (`OBJECT_ATTRIBUTES.RootDirectory`):
+   - Names are one fixed component from an allowlist.
+   - Opens use `FILE_OPEN_REPARSE_POINT` and `OBJ_CASE_INSENSITIVE`.
+   - No path fallback is used.
+
+### Fixture layout
+
+```text
+<root>/source/fixture-move.txt          "nonsecret fixture: move\n"
+<root>/source/fixture-collide.txt       "nonsecret fixture: collide\n"
+<root>/destination/fixture-occupied.txt "nonsecret fixture: occupant\n"
+```
+
+`source/` and `destination/` are created with `FILE_CREATE` +
+`FILE_DIRECTORY_FILE`. They are held for the whole run with sharing
+`READ | WRITE`, which denies DELETE. Write sharing is kept on purpose: the
+kernel's internal target-directory open during a rename is expected to request
+write access with read/write sharing, so denying write sharing would likely make
+every rename fail with a sharing violation. That expectation is unproved (U3).
+
+### Cases, in fixed order
+
+A case stops the run at its first unexpected outcome. Every later case is
+reported as `not_reached`.
+
+| # | Case | Predicted outcome |
+|---|---|---|
+| 1 | `fixture_root_admitted` | root is a directory, not a reparse point; filesystem is `NTFS` |
+| 2 | `held_directories_distinct_same_volume` | root, source and destination have three distinct 128-bit `FileIdInfo` identifiers, one volume serial, no reparse |
+| 3 | `synthetic_files_created` | three `FILE_CREATE` relative files are written and closed; their identities are recorded |
+| 4 | `relative_identity_matches_ordinary` | an exclusive relative open (`DELETE \| READ_DATA \| READ_ATTRIBUTES \| SYNCHRONIZE`, share 0) of `fixture-move.txt` has the same identity as at creation, and as an ordinary attributes-only `CreateFileW` of the composed path; not a directory or reparse point; `NumberOfLinks == 1` |
+| 5 | `exclusive_handle_refuses_ordinary_read` | ordinary `GENERIC_READ` open (share 7) fails with Win32 error `32` |
+| 6 | `relative_move_without_replace` | `NtSetInformationFile(FileRenameInformation=10)` with `ReplaceIfExists = FALSE`, `RootDirectory` = held destination and name `fixture-moved.txt` returns `STATUS_SUCCESS` |
+| 7 | `moved_identity_retained` | the held handle's identity is unchanged |
+| 8 | `source_absent_destination_present` | relative open of the source name fails with `0xC0000034` (`STATUS_OBJECT_NAME_NOT_FOUND`); relative and ordinary opens of the destination name show the moved identity |
+| 9 | `collision_refused` | an exclusive `fixture-collide.txt` moved without replacement to `destination/fixture-occupied.txt` fails with `0xC0000035` (`STATUS_OBJECT_NAME_COLLISION`) |
+| 10 | `collision_left_both_intact` | collide file: identity and bytes unchanged, still at its source name; occupant: identity and bytes unchanged |
+
+Cases 4, 8 and 10 rely on attributes-only opens (`FILE_READ_ATTRIBUTES |
+SYNCHRONIZE`) not taking part in sharing checks. That is consistent with
+v1.3/v1.6–v1.8, where an access-0 or attributes open coexisted with exclusive
+handles.
+
+### Failure semantics and report
+
+- **Native call failures:**
+  - A failed native call records only a raw machine code: NTSTATUS as
+    `0xXXXXXXXX`, or a Win32 `winerror` integer.
+  - An unexpected Python exception records its type name only.
+  - The run then stops.
+- **No invented passes:** a call that succeeds where failure was expected (or
+  the reverse) is recorded as `failed`, with whatever code was observed.
+  Unreached cases are `not_reached`, never passed.
+- **Report:** JSON on stdout containing:
+  - `protocol`
+  - SHA-256 of each source module
+  - Python version and Windows build
+  - fixture directory *basename* only (no user profile path)
+  - `status` (`completed` / `failed` / `refused`)
+  - the ten observations
+
+  File contents, full paths and identifiers are never printed. Exit codes:
+  `0` completed, `1` failed, `2` refused before any IO (any argument, non-Windows
+  or non-64-bit runtime).
+- **Retention:** handles are closed on exit. The fixture directory and its three
+  harmless files remain under the temp directory. Nothing is deleted. Removing
+  them is a later explicit, non-recursive coordinator action.
+
+## Module and object names
+
+The package is `relative_io/`. There is one package, and each file holds classes
+only or functions only.
+
+| File | Objects | Responsibility |
+|---|---|---|
+| `settings.py` | constants | protocol id, prefix, fixed names and payloads, documented access/share/disposition/option/status/class values |
+| `errors.py` | `NativeStatusError(OSError)`, `FixtureNameRefused(ValueError)`, `UnsupportedRuntime(OSError)` | raw NTSTATUS failure (`status`); a name outside the allowlist or not a single component; runtime is not 64-bit Windows |
+| `abi.py` | `UnicodeString`, `ObjectAttributes`, `IoStatusBlock`, `FileIdInfo`, `FileAttributeTagInfo`, `FileStandardInfo`, `FileRenameInformation` | exact x64 SDK/WDK layouts; `FileRenameInformation.build(root, name)` produces the variable-length buffer |
+| `models.py` | `FileId`, `AttributeFacts`, `StandardFacts`, `Observation`, `ProtocolReport` | frozen standard-library dataclasses; `FileId` refuses a non-16-byte or null id; `Observation` refuses codes on `not_reached` |
+| `utils.py` | `admit_component`, `nt_status`, `nt_success`, `format_status` | pure name admission and NTSTATUS normalisation |
+| `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
+| `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
+
+**Inert import:** importing any module only defines classes and constants.
+`NativeApi()` loads the DLLs, and `RelativeIoProtocol.run()` creates the fixture.
+Neither runs at import time.
+
+## Uncertainties (marked, not assumed)
+
+| ID | Uncertainty |
+|---|---|
+| U1 | `NtCreateFile`/`NtSetInformationFile` are documented WDK interfaces exported by ntdll. Calling them from user mode through ctypes on the pinned runtime is what this protocol tests. |
+| U2 | The `RootDirectory` semantics of `FILE_RENAME_INFORMATION` follow ntifs: when the name is relative, the target directory is that handle. This protocol tests only that, never an ancestor-substitution claim. |
+| U3 | Whether held directory sharing (`READ \| WRITE`, deny DELETE) is compatible with the kernel's internal target open. If case 6 fails with a sharing status, that is recorded rather than worked around. |
+| U4 | `OBJ_DONT_REPARSE` is deliberately not used. Its interaction with filesystem reparse points is not established here. A single-component relative name plus `FILE_OPEN_REPARSE_POINT` is the only reparse control, and no reparse points exist in the fixture. |
+| U5 | No 32-bit layout is implemented. Such a runtime is refused. |
+| U6 | No durability or flush property is claimed for the move. |
+
+## Checks
+
+Supporting tests in `tests/test_relative_io/` are **pure**. They cover name
+admission, NTSTATUS formatting, model refusals, x64 ABI sizes and offsets, the
+rename buffer layout, inert import, and argument refusal. They never open a file
+or load a DLL. They are not native acceptance.
+
+From this directory:
+
+```powershell
+C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -B -m unittest discover -s tests -t . -v
+```
+
+Then run the pinned `black --check --diff --no-cache .`.
+
+Native fixture run (only after the coordinator has inspected the source and
+approved it; never run by the author):
+
+```powershell
+cd experiments/github-preservation-286/native-relative-io
+C:/CodeWorkspace/laomedo/.venv/Scripts/python.exe -E -s -B -m relative_io.runner
+```
+
+`-E -s` excludes environment and user-site paths. `-m` from this directory
+imports only this package. Record the exact output and commit together, keeping
+failures as well as passes.
