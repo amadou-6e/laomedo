@@ -220,3 +220,10 @@ checks passed; actual observations are in replacement-observations-v1.json.
 Its target_binding answer is disproved, not a safety pass. Source binding is
 explicit in replacement-source-binding-v1.json. Independent review is pending.
 See CHECKS.md; earlier unrun statements are precollection author status only.
+
+
+Current archive packet: actual archive-publish-v1 collection and affected native
+regressions are retained with source a06a8646; see ARCHIVE-PROTOCOL.md and CHECKS.md.
+Positive archival/publication and both collision refusals observed with originals
+intact. Fifty supporting pure tests and Black21files pass. Fully unreviewed -
+reviewer pending. This does not establish writer exclusion or enable apply.

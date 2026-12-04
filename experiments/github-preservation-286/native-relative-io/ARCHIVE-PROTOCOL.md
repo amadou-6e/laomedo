@@ -3,8 +3,9 @@
 This implements §7 of `../main-archive-design/README.md`, fixed before
 collection.
 
-**Status:** source authored and coordinator inspected. It is **unrun and
-unreviewed**, and no native result exists yet. Fifty supporting pure tests pass. The coordinator reads every executable change before any collection; an
+**Status:** source authored and coordinator inspected. Actual collection at a06a8646 is retained in
+archive-observations-v1.json and source binding v1. Fifty supporting pure tests
+pass. Independent source/protocol/evidence review is pending; see CHECKS.md. The coordinator reads every executable change before any collection; an
 independent review of the exact evidence follows. The author executes nothing.
 
 ## Question

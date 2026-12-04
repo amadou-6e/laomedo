@@ -1,0 +1,88 @@
+{
+  "protocol": "archive-publish-v1",
+  "source_sha256": {
+    "__init__.py": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+    "abi.py": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+    "archive.py": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+    "errors.py": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+    "fixture_steps.py": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+    "models.py": "95476574137adb7a14ec3c8dac51c287f1d29d0fc04de06299943d7cdea26952",
+    "native.py": "2880fa37b4cf70c18021f2a3810a177c65347ef18e38039338f3de67a46c4a0e",
+    "replacement.py": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+    "runner.py": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+    "settings.py": "e474c6804fbac6b501dc3c3d6dfd5a80c16773ec178f07e40bf59dede7be7e46",
+    "utils.py": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+  },
+  "python": "3.12.13",
+  "windows_build": 19045,
+  "cases": [
+    {
+      "case": "archive_then_publish",
+      "fixture_name": "laomedo-286-archive-nkidexp3",
+      "facts": {
+        "m_open": "succeeded",
+        "archive_move": "0x00000000",
+        "vacancy_open": "0xC0000034",
+        "store_main_after_archive": "absent",
+        "archive_name_after_archive": "M",
+        "stage_open": "succeeded",
+        "publish": "0x00000000",
+        "store_main_after_publish": "Si",
+        "stage_name_after_publish": "absent",
+        "archive_name_after_publish": "M",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "si_identity_unchanged": true,
+        "si_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "publish_collision",
+      "fixture_name": "laomedo-286-archive-282elkz7",
+      "facts": {
+        "m_open": "succeeded",
+        "archive_move": "0x00000000",
+        "vacancy_open": "0xC0000034",
+        "store_main_after_archive": "absent",
+        "x_create": "succeeded",
+        "stage_open": "succeeded",
+        "publish": "0xC0000035",
+        "store_main_after_publish": "X",
+        "stage_name_after_publish": "Si",
+        "archive_name_after_publish": "M",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "si_identity_unchanged": true,
+        "si_bytes_unchanged": true,
+        "x_identity_and_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "archive_collision",
+      "fixture_name": "laomedo-286-archive-1g5b4un4",
+      "facts": {
+        "y_create": "succeeded",
+        "m_open": "succeeded",
+        "archive_move": "0xC0000035",
+        "store_main_after_archive": "M",
+        "archive_name_after_archive": "Y",
+        "stage_name_after_archive": "Si",
+        "m_identity_unchanged": true,
+        "m_bytes_unchanged": true,
+        "si_identity_and_bytes_unchanged": true,
+        "y_identity_and_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    }
+  ],
+  "status": "collected",
+  "archive_publish_feasible": "yes",
+  "publish_collision": "refused",
+  "archive_collision": "refused",
+  "migration_ready": false
+}

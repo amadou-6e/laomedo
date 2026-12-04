@@ -1,0 +1,88 @@
+{
+  "source_commit": "a06a8646283dac570cc318d32fa7f81cf20e9485",
+  "all_match": true,
+  "observations": [
+    "archive-observations-v1.json",
+    "observations-v4.json",
+    "replacement-observations-v3.json"
+  ],
+  "modules": [
+    {
+      "module": "__init__.py",
+      "recorded": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "actual": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "git_blob_sha256": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "abi.py",
+      "recorded": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+      "actual": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+      "git_blob_sha256": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "archive.py",
+      "recorded": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+      "actual": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+      "git_blob_sha256": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "errors.py",
+      "recorded": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "actual": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "git_blob_sha256": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "fixture_steps.py",
+      "recorded": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+      "actual": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+      "git_blob_sha256": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "models.py",
+      "recorded": "95476574137adb7a14ec3c8dac51c287f1d29d0fc04de06299943d7cdea26952",
+      "actual": "95476574137adb7a14ec3c8dac51c287f1d29d0fc04de06299943d7cdea26952",
+      "git_blob_sha256": "95476574137adb7a14ec3c8dac51c287f1d29d0fc04de06299943d7cdea26952",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "native.py",
+      "recorded": "2880fa37b4cf70c18021f2a3810a177c65347ef18e38039338f3de67a46c4a0e",
+      "actual": "2880fa37b4cf70c18021f2a3810a177c65347ef18e38039338f3de67a46c4a0e",
+      "git_blob_sha256": "76f0ea558cad20e146ac69209e9e2b94e7a3b6b4caa7ff7b39b65f6ab925746e",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "replacement.py",
+      "recorded": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+      "actual": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+      "git_blob_sha256": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "runner.py",
+      "recorded": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+      "actual": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+      "git_blob_sha256": "4dc11befafddc14b5234aeb6d900930369b6ade467a949312f4da52ea829a790",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "settings.py",
+      "recorded": "e474c6804fbac6b501dc3c3d6dfd5a80c16773ec178f07e40bf59dede7be7e46",
+      "actual": "e474c6804fbac6b501dc3c3d6dfd5a80c16773ec178f07e40bf59dede7be7e46",
+      "git_blob_sha256": "e474c6804fbac6b501dc3c3d6dfd5a80c16773ec178f07e40bf59dede7be7e46",
+      "same_after_crlf_normalization": true
+    },
+    {
+      "module": "utils.py",
+      "recorded": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "actual": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "git_blob_sha256": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c",
+      "same_after_crlf_normalization": true
+    }
+  ]
+}

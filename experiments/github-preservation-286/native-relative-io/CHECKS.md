@@ -139,3 +139,31 @@ Black26.10.1 format/check/diff/no-cache PASS21files; git diff --check PASS.
 Native archive collection not yet run. This source is fully unreviewed - reviewer
 pending. Claude implementation stopped in exact429 quota refusal; coordinator
 completed source/tests locally. Native migration/apply remains disabled.
+
+
+## Actual archive and affected native collections - 2026-12-04
+
+At source a06a8646, coordinator ran the written archive-publish-v1 protocol on
+Windows19045/Python3.12.13 using only fresh unique temp fixtures. Result
+archive-observations-v1.json:collected, archive_publish_feasible=yes,
+publish_collision=refused, archive_collision=refused, migration_ready=false.
+Exclusive M open succeeded; cross-directory nonreplace archive0; vacancy actual
+0xC0000034; exclusive Si open succeeded; nonreplace publish0. Original M and Si
+identities/bytes intact. With X at main, publish0xC0000035 retained M/Si/X. With Y
+at archive, archive0xC0000035 retained M/Si/Y and never attempted stage publication.
+Fresh-reader checks bind identity and bytes through that same held reader.
+No unknown names removed, replacement/cleanup/reparse/ACL/process/service actions,
+caller path arguments, real databases, credentials or private runtime state used.
+All synthetic files retained; handles closed without lifecycle error.
+
+Shared helper extraction justified affected native regressions:observations-v4
+all10casesPASS and replacement-observations-v3 collected,target_binding=disproved,
+matching the previously observed narrow negative result. No historical evidence
+rewritten. archive-source-binding-v1.json matches all11 actual module hashes for
+all3collections; Git source binding explicitly accounts for CRLF normalization.
+No source code changed after a06a8646 collection. Supporting checks50puretestsPASS
+and Black21filesPASS. Entire native source/protocol/evidence is fully unreviewed -
+reviewer pending, to be queued under the original independent reviewer session.
+This is feasibility/collision evidence only. OS-level exclusion over the vacancy,
+sidecar safety, power-loss durability, root/ancestor custody, record integrity,
+production extraction and any personal apply remain incomplete. Apply disabled.

@@ -1,0 +1,69 @@
+{
+  "protocol": "replace-target-v1",
+  "source_sha256": {
+    "__init__.py": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+    "abi.py": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+    "archive.py": "bb1465491b21f0d406238ffc1f009808000206a38e0e1dc46f0ca8761c58b7d2",
+    "errors.py": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+    "fixture_steps.py": "d207035843aec8bdbb8eda82d5e837e629a23bbf1471d24d672a1f326fed17de",
+    "models.py": "95476574137adb7a14ec3c8dac51c287f1d29d0fc04de06299943d7cdea26952",
+    "native.py": "2880fa37b4cf70c18021f2a3810a177c65347ef18e38039338f3de67a46c4a0e",
+    "replacement.py": "58925c712449c8918bb70da3d158c5363a2e7ebc8c8dad6fc91d1dbc716a5658",
+    "runner.py": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+    "settings.py": "e474c6804fbac6b501dc3c3d6dfd5a80c16773ec178f07e40bf59dede7be7e46",
+    "utils.py": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+  },
+  "python": "3.12.13",
+  "windows_build": 19045,
+  "cases": [
+    {
+      "case": "target_held_denying_delete",
+      "fixture_name": "laomedo-286-replace-apsml0zv",
+      "facts": {
+        "independent_delete_open": "0xC0000043",
+        "replace": "0xC0000043",
+        "target_name": "M",
+        "source_identity_unchanged": true,
+        "source_bytes_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "target_holder_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "target_held_sharing_delete",
+      "fixture_name": "laomedo-286-replace-u3ob_mg7",
+      "facts": {
+        "replace": "0x00000000",
+        "target_name": "S",
+        "source_identity_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "target_holder_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "interleaved_target_substitution",
+      "fixture_name": "laomedo-286-replace-wq2uqlqr",
+      "facts": {
+        "independent_delete_open": "succeeded",
+        "archive_move": "0x00000000",
+        "replace": "0x00000000",
+        "target_name": "S",
+        "archive_name": "M",
+        "archived_bytes_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "x_still_named": false
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    }
+  ],
+  "status": "collected",
+  "delete_denied_replace": "refused",
+  "direct_replace_supported": "yes",
+  "target_binding": "disproved",
+  "migration_ready": false
+}
