@@ -19,3 +19,11 @@ acceptance, not real provider inference or live private GitHub acceptance.
 Image-dependent skips must be disclosed. Build from clean tracked sources,
 excluding `.env`, private state and login data, then run with the actual image ID.
 Fixture results, screenshots and old images do not establish final-head behavior.
+
+The arbitrary-Python confinement check uses the production
+`BaseDockerRuntime._hardening_arguments()` with explicit `GraphWorkerSettings`,
+then independently checks actual in-container effects. It contains no copied
+sandbox flags. It checks both source-export paths for `.env` and admits only the
+known public image/runtime environment keys (names only). This direct-container
+check bypasses graph admission deliberately; the native graph cases separately
+exercise the actual supervisor's create/inspect/verify and private-pipe lifecycle.

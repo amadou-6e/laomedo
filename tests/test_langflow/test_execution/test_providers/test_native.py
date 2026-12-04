@@ -19,6 +19,7 @@ from laomedo.agents.connections.models import ConnectionRecord
 from laomedo.agents.connections.models import BrowserProviderSession
 from laomedo.agents.connections.service import ProviderConnections
 from laomedo.agents.mcp.models import McpManifest, McpRegistration, McpTool
+from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
 from laomedo.integrations.langflow.execution.providers.admission import (
     ProviderGraphAdmission,
     ProviderRunAdmission,
@@ -655,8 +656,9 @@ class ArbitraryWorkerPythonTests(unittest.TestCase):
         self.assertRegex(image, r"^sha256:[0-9a-f]{64}$")
         program = """
 import errno, json, os, pathlib, socket
-result = {'uid': os.getuid(), 'docker_socket': pathlib.Path('/var/run/docker.sock').exists(), 'dotenv': pathlib.Path('/opt/laomedo/.env').exists()}
-result['private_environment'] = any(key.startswith(('GH_', 'GITHUB_', 'LAOMEDO_PIN', 'OPENAI_', 'ANTHROPIC_', 'CODEX_')) for key in os.environ)
+result = {'uid': os.getuid(), 'docker_socket': pathlib.Path('/var/run/docker.sock').exists(), 'dotenv': any(pathlib.Path(p).exists() for p in ('/opt/laomedo/.env', '/opt/laomedo-current/.env'))}
+public_environment = {'PATH', 'LANG', 'GPG_KEY', 'PYTHON_VERSION', 'PYTHON_SHA256', 'PIP_DISABLE_PIP_VERSION_CHECK', 'PYTHONDONTWRITEBYTECODE', 'HOME', 'LANGFLOW_DO_NOT_TRACK', 'HOSTNAME'}
+result['unexpected_environment_keys'] = sorted(set(os.environ) - public_environment)
 try:
     pathlib.Path('/opt/laomedo/root-write-test').write_text('should be refused')
     result['root_denied'] = False
@@ -670,23 +672,15 @@ except OSError:
 print(json.dumps(result))
 """
         with DockerTestContainer() as container:
+            runtime = BaseDockerRuntime(
+                GraphWorkerSettings(
+                    image_id=image, lease_state=Path(container.directory.name)
+                )
+            )
             result = subprocess.run(
                 [
                     *container.arguments(),
-                    "--network=none",
-                    "--read-only",
-                    "--cap-drop=ALL",
-                    "--security-opt=no-new-privileges",
-                    "--user",
-                    "65532:65532",
-                    "--pids-limit",
-                    "128",
-                    "--memory",
-                    "1g",
-                    "--cpus",
-                    "2",
-                    "--tmpfs",
-                    "/tmp:rw,nosuid,nodev,size=64m",
+                    *runtime._hardening_arguments(),
                     "--entrypoint",
                     "python",
                     image,
@@ -703,7 +697,7 @@ print(json.dumps(result))
                 "uid": 65532,
                 "docker_socket": False,
                 "dotenv": False,
-                "private_environment": False,
+                "unexpected_environment_keys": [],
                 "root_denied": True,
                 "network_denied": True,
             },
