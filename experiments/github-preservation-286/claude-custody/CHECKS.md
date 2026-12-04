@@ -200,7 +200,7 @@ no byte-authenticity claim. Nativepersistence/writerexclusion/P3-P8 and fullPR
 readiness remain incomplete. No merge or personalstate effects.
 
 
-## Held-main content classification delta - checks UNRUN
+## Held-main content classification delta - author state (superseded below)
 
 File-only session 4e1178e7 added `ContentState`, `ContentFingerprint`,
 `ObservedMainContent` and `ExpectedMainContent.classify` to `custody/models.py`
@@ -235,3 +235,11 @@ checks exercise actual ValidationError strings; raw internal model dumps remain
 private and are not safe reports. No existing v2 schema or method changed.
 Source remains fully unreviewed — reviewer pending; no journal, IO, global-state
 or apply authority is supplied by these pure helpers.
+
+Independent review 1afc6d7e approves the complete a1de0078..337b2603 model/test
+and design-correction packet. ID-5 through ID-8 are implemented; ID-1/ID-2/ID-4
+trace corrections verified. No blocking or medium source findings, no v2 change.
+CI-1 raw snapshot naming/location and CI-3 historical heading clarified in
+documentation afterward; no executable delta or extra native/model-backed run.
+CI-2 nested privacy tests and CI-4 required optional field are informational,
+not blockers. ID-3 backup access and global adoption remain unresolved.

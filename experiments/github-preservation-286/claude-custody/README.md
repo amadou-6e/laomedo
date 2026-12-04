@@ -267,8 +267,8 @@ The literal tables now live in the data-only `tests/custody_support/projection_t
 
 ## Held-main content classification (in-place design §6 block)
 
-**Status:** source fully unreviewed, reviewer pending. The author ran no checks;
-coordinator checks pass: 93 pure tests, pinned formatter (20 files). Pure helper
+**Status:** source approved through `337b2603` (review 1afc6d7e). The author ran
+no checks; coordinator checks pass: 93 pure tests, pinned formatter (20 files). Pure helper
 only, from `../inplace-design/README.md` §6 (review
 68150251 approved this narrow block). Existing v2 types, codec and oracles are
 unchanged. There is no v3 journal, phase, expected state, global classifier,

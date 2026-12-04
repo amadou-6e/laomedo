@@ -1,7 +1,8 @@
 # In-place identity-main preservation: design only (#286)
 
-**Status:** technical proposal. No code, execution, journal, production or
-native change. Fully unreviewed, reviewer pending. Checks: none apply; UNRUN.
+**Status:** global technical proposal incomplete; only the narrow pure content
+block is implemented and approved through `337b2603` (1afc6d7e), with 93 pure
+tests passing. No global journal, production or native change.
 This is not owner approval or a scope change; apply stays disabled.
 
 **Inputs actually read:** `../native-relative-io/` `INPLACE-PROTOCOL.md`,
@@ -54,7 +55,7 @@ Adoption and real apply are not permitted by it.
 | Same root; accounts stay in `langflow/flow.db`; operations go to a separate DB | Unchanged: L1 keeps identity, L4 receives the operations DB. |
 | Publication by **same-volume replacement** | Divergence: in-place overwrite keeps M's object and name; nothing is replaced or renamed at L1. Needs a contract wording check/update (not made here). |
 | Destination sidecars moved under exclusion; no stale sidecars beside a replaced store | Divergence unresolved: guards remain at sidecar names after release. Proven safe removal and canonical wording alignment are required before adoption; completion is blocked. |
-| All original rows in a verified consistent full backup | Unchanged and **the** preservation of original rows. M's original bytes are not additionally retained (no untouched-M owner policy). |
+| All original rows in a verified consistent full backup | Every original row stays in the backup; original bytes also stay in private raw snapshot Q. M itself is overwritten; retaining its untouched object is not owner policy. |
 | Operations published before identity | Kept: §3 phase order. |
 | Typed durable journal **and early launcher refusal** for pending/unknown maintenance independently reviewed **before** apply code exists | Both required; journal durability itself is unproved (P6). The pending gate is never cleared by the pure classifier. |
 | Same signing key/references, owner-only staging and no vault operations | Required unchanged; no secret read, copy, decrypt, rotation or export. |
@@ -92,6 +93,12 @@ Rules:
 Locations as the v2 oracle: L1 `langflow/flow.db`, L2/L3 its WAL/SHM,
 L4–L6 `operations/flow.db*`, L7 Si stage, L8 So stage, L9–L12 sidecar archives,
 L13 `publication.json`, L14 `publication.json.pending`. No L15 (no main archive in v3).
+Additional artifact Q is `maintenance/<operation-id>/identity-flow.db.snapshot`,
+a separate object containing M's original bytes. Q, the full SQLite backup and
+both stages stay in the owner-only maintenance directory, outside public/Agent
+mounts, with capacity and access checks before preparation. These are required
+but unproved. Q needs an exact identity/content location in the future global
+projection; it is not silently covered by the existing L1–L14 oracle.
 
 | Phase J | L1 object / content | L2, L3 | L4 | Other |
 |---|---|---|---|---|
