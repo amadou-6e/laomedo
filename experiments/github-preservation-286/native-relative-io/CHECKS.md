@@ -212,3 +212,42 @@ Next: resume the same delegated author session after its reported 20:20
 Europe/Berlin quota reset, finish the six-case runner and supporting tests, then
 obtain independent source review before any native collection. The runtime
 production branch is unchanged by this incomplete experimental checkpoint.
+
+
+## inplace-copy-v1 source completed after quota reset - checks UNRUN
+
+Same file-only session 4e1178e7 added `relative_io/inplace.py`
+(`InplaceProtocol`, six cases), `tests/test_relative_io/test_inplace.py`,
+an `inplace_report` builder in `tests/support.py`, and an `inplace` import plus
+refusal check in `test_inert.py`. No other package, protocol, model, native
+wrapper or retained observation was changed. The author executed nothing.
+
+**Status:**
+- **Supporting tests and Black:** UNRUN on this source.
+- **Native collection:** not performed and not authorized before source review.
+- **Source review:** fully unreviewed; reviewer pending.
+
+Known limits to review: if the attributes-only open in `competing_opens` is
+refused, `attributes_identity_matches` stays `None` and the report status is
+`incomplete` even though the derived label excludes that observation. A failed
+fresh attributes-only EOF query is a lifecycle error with partial facts.
+`FlushFileBuffers` success is an observation, not durability.
+
+## Coordinator source checkpoint after author completion
+
+Inspected the full runner, new report models/native wrappers/settings and test
+delta before executing supporting checks. Moved standalone fake-kernel, handle
+and error constructors to the function-only tests/support.py; test_inplace.py
+is class-only. Added a cleanup-failure regression proving collected facts survive
+and the report remains incomplete without exposing the exception message.
+
+Actual checks: Python3.12.13 unittest discover -s tests -t . -q: 85 PASS,
+0.082s, no skips. Black26.10.1 --workers1 --check --diff --no-cache .:
+23 files unchanged/PASS. Write-mode formatting updated three files then stalled
+at shutdown and was interrupted; the completed no-cache check above is the
+format validation. No DLL/native fixture execution. Retained observations
+unchanged; no new native evidence or migration readiness claimed.
+
+Current source is fully unreviewed — reviewer pending. Independent source
+review must precede the already-scoped synthetic native collection. The known
+attributes-only/lifecycle limitations above remain explicit review inputs.

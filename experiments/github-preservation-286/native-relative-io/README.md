@@ -190,7 +190,7 @@ only or functions only.
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
 | `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
-| `inplace.py` (planned; not yet present) | `InplaceProtocol` | Planned six-case runner described in `INPLACE-PROTOCOL.md`. Authoring stopped at quota after partial supporting models and native wrappers; no collection has run. |
+| `inplace.py` | `InplaceProtocol` | Six-case runner for `INPLACE-PROTOCOL.md`; no arguments; fresh admitted root per case; `control` closes unexpected successful opens without writing. Source authored, fully unreviewed (reviewer pending); 85 pure tests pass; no collection. |
 | `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |
 

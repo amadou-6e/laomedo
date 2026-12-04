@@ -1,14 +1,25 @@
 """Pure fixture builders and inertness guard; no IO."""
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from relative_io.native import OwnedHandle
 from relative_io.models import (
     ArchiveCase,
     ArchiveReport,
+    InplaceCase,
+    InplaceReport,
     Observation,
     ProtocolReport,
     ReplacementCase,
     ReplacementReport,
 )
-from relative_io.settings import ARCHIVE_CASES, CASES, REPLACEMENT_CASES
+from relative_io.settings import (
+    ARCHIVE_CASES,
+    CASES,
+    INPLACE_CASES,
+    REPLACEMENT_CASES,
+)
 
 
 def report(outcomes):
@@ -148,6 +159,114 @@ def archive_report(changes=None, lifecycle=None):
     )
 
 
+def inplace_report(changes=None, lifecycle=None):
+    """Synthetic inplace-copy-v1 report; `changes` maps case -> fact overrides.
+
+    Defaults are hypothetical facts (both copies feasible, opens refused,
+    guard reserved), not observations.
+    """
+    ok, sharing, winerror = "succeeded", "0xC0000043", "winerror:32"
+
+    def copy(length):
+        return {
+            **dict.fromkeys(InplaceCase.COPY_FACTS, ok),
+            "stage_read_matches": True,
+            "m_bytes_equal_stage": True,
+            "m_readback_length": length,
+            "m_held_end_of_file": length,
+            "m_fresh_end_of_file": length,
+            "m_identity_unchanged": True,
+            "main_name_label": "M",
+            "si_identity_unchanged": True,
+            "si_bytes_unchanged": True,
+        }
+
+    unchanged = {
+        "m_identity_unchanged": True,
+        "m_bytes_unchanged": True,
+        "main_name_label": "M",
+    }
+    defaults = {
+        "shrink": copy(64),
+        "grow": copy(128),
+        "competing_opens": {
+            "m_open": ok,
+            "ordinary_read_open": winerror,
+            "ordinary_write_open": winerror,
+            "relative_delete_open": sharing,
+            "attributes_open": ok,
+            "attributes_identity_matches": True,
+            "m_rewind": ok,
+            **unchanged,
+        },
+        "existing_reader": {"reader_open": ok, "exclusive_open": sharing, **unchanged},
+        "existing_writer": {
+            "writer_open": ok,
+            "exclusive_open": sharing,
+            "fresh_reader_open": ok,
+            **unchanged,
+        },
+        "reserved_sidecar": {
+            "guard_create": ok,
+            "second_create": "0xC0000035",
+            "ordinary_write_open": winerror,
+            "relative_delete_open": sharing,
+            "guard_identity_unchanged": True,
+            "guard_held_end_of_file": 0,
+            "guard_fresh_end_of_file": 0,
+            "guard_name_label": "G",
+            "guard_close": ok,
+            "released_delete_open": ok,
+            "released_identity_matches": True,
+            "released_name_label": "G",
+        },
+    }
+    for case, facts in (changes or {}).items():
+        defaults[case].update(facts)
+    lifecycle = lifecycle or {}
+    return InplaceReport(
+        protocol="inplace-copy-v1",
+        source_sha256={"inplace.py": "0" * 64},
+        python="3.12.13",
+        windows_build=19045,
+        cases=tuple(
+            InplaceCase(
+                case,
+                "laomedo-286-inplace-abc",
+                {key: defaults[case][key] for key in InplaceCase.FACTS[case]},
+                lifecycle.get(case),
+            )
+            for case in INPLACE_CASES
+        ),
+    )
+
+
 def forbidden(*_args, **_kwargs):
     """Any call is a test failure."""
     raise AssertionError("io_forbidden")
+
+
+def fake_kernel32(position=None, seek=1, end=1, flush=1):
+    """Fake kernel32: SetFilePointerEx writes `position` (default: the request)."""
+    k = MagicMock()
+
+    def set_pointer(_handle, offset, pointer, _method):
+        pointer._obj.value = offset if position is None else position
+        return seek
+
+    k.SetFilePointerEx.side_effect = set_pointer
+    k.SetEndOfFile.return_value = end
+    k.FlushFileBuffers.return_value = flush
+    return k
+
+
+def owned_test_handle(k):
+    """OwnedHandle 7 over a fake API whose failures carry no message."""
+    return OwnedHandle(SimpleNamespace(kernel32=k, last_error=OSError), 7)
+
+
+def windows_error(code):
+    """OSError carrying only a winerror code."""
+    error = OSError()
+    error.winerror = code
+    return error
