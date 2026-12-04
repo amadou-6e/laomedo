@@ -93,3 +93,33 @@ class FileRenameInformation(ctypes.Structure):
             ctypes.addressof(buffer) + cls.file_name.offset, encoded, len(encoded)
         )
         return buffer
+
+
+class FileRenameInformationEx(ctypes.Structure):
+    """FILE_RENAME_INFORMATION for class 65 (FileRenameInformationEx), ntifs.h.
+
+    Same layout as class 10 but the leading member is the ULONG Flags. Used
+    only by replace-target-v1; build() requires flags explicitly.
+    """
+
+    _fields_ = [
+        ("flags", ctypes.c_ulong),
+        ("root_directory", ctypes.c_void_p),
+        ("file_name_length", ctypes.c_ulong),
+        ("file_name", ctypes.c_wchar * 1),
+    ]
+
+    @classmethod
+    def build(cls, root_directory: int, name: str, flags: int):
+        """Variable-length buffer naming `name` under the root with exact flags."""
+        encoded = name.encode("utf-16-le")
+        size = max(ctypes.sizeof(cls), cls.file_name.offset + len(encoded))
+        buffer = ctypes.create_string_buffer(size)
+        header = cls.from_buffer(buffer)
+        header.flags = flags
+        header.root_directory = root_directory
+        header.file_name_length = len(encoded)
+        ctypes.memmove(
+            ctypes.addressof(buffer) + cls.file_name.offset, encoded, len(encoded)
+        )
+        return buffer

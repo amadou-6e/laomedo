@@ -7,11 +7,37 @@ from relative_io.abi import (
     FileAttributeTagInfo,
     FileIdInfo,
     FileRenameInformation,
+    FileRenameInformationEx,
     FileStandardInfo,
     IoStatusBlock,
     ObjectAttributes,
     UnicodeString,
 )
+
+
+@unittest.skipUnless(ctypes.sizeof(ctypes.c_void_p) == 8, "x64 layouts only")
+class ReplacingRenameLayoutTest(unittest.TestCase):
+    def test_ex_layout_matches_class_10_offsets(self):
+        self.assertEqual(ctypes.sizeof(FileRenameInformationEx), 24)
+        self.assertEqual(FileRenameInformationEx.flags.offset, 0)
+        self.assertEqual(FileRenameInformationEx.flags.size, 4)
+        self.assertEqual(FileRenameInformationEx.root_directory.offset, 8)
+        self.assertEqual(FileRenameInformationEx.file_name_length.offset, 16)
+        self.assertEqual(FileRenameInformationEx.file_name.offset, 20)
+
+    def test_ex_buffer_carries_exact_flags_root_and_name(self):
+        name = "fixture-occupied.txt"
+        encoded = name.encode("utf-16-le")
+        raw = FileRenameInformationEx.build(0x1234, name, 0x3).raw
+        self.assertEqual(int.from_bytes(raw[0:4], "little"), 0x3)
+        self.assertEqual(raw[4:8], b"\x00" * 4)
+        self.assertEqual(int.from_bytes(raw[8:16], "little"), 0x1234)
+        self.assertEqual(int.from_bytes(raw[16:20], "little"), len(encoded))
+        self.assertEqual(raw[20:], encoded)
+
+    def test_original_rename_buffer_still_never_replaces(self):
+        raw = FileRenameInformation.build(0x1234, "fixture-moved.txt").raw
+        self.assertEqual(raw[0:8], b"\x00" * 8)
 
 
 @unittest.skipUnless(ctypes.sizeof(ctypes.c_void_p) == 8, "x64 layouts only")

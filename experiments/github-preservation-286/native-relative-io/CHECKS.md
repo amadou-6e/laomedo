@@ -61,3 +61,33 @@ Later changes only README/status and this evidence metadata: no executable delta
 no repeat native run needed. Optional lifecycle-model strengthening and handling
 failures in report source-hashing/runtime metadata remain disclosed limitations;
 no transport extraction or production use is approved by this experiment.
+
+
+## RC-5 POSIX replacement collection — 2026-12-04
+
+Claude file-only implementation4e1178e7 wrote REPLACEMENT-PROTOCOL first and code;
+no execution delegated. Coordinator inspected every new/changed executable and
+test file, checked official Microsoft FILE_RENAME_INFORMATION / class65 docs,
+then tightened precollection guards: fresh root non-reparse NTFS admission,
+distinct non-reparse same-volume dirs, closed replacement handles, structured
+fact strings, and independent-delete refusal required for negative-control label.
+This explicitly tests class65 POSIX flags0x3, not legacy class10 replacement.
+
+Actual checks after final formatting:38 pure tests PASS0.035s/no skips;
+Black26.10.1 format+check18files PASS. Native replacement collection exit0/collected:
+A independent DELETE open and replacement both0xC0000043, originals intact;
+B replacement0x00000000 with held target sharing DELETE;
+C independent open/archive move/replacement all0x00000000, archiveM intact,
+name holdsS, X no longer observed. target_binding=disproved; migration_ready=false.
+replacement-observations-v1.json retains safe facts/runtime and all9 source hashes;
+replacement-source-binding-v1.json verifies all9 against actual executed files.
+
+Original nonreplace native runner rechecked after shared-helper additions:
+observations-v3.json exit0,10/10PASS, same source hashes. Original evidence retained.
+Only newly generated synthetic temp fixtures were used. Replacement intentionally
+unlinked fresh synthetic M/X where recorded; no existing user/app files, DB,
+credential, reparse/ACL/process/service/network or cleanup effects. Fixtures retained.
+This refutes exact-M binding for the tested by-name POSIX candidate. It establishes
+no broader exclusion, legacy replacement, durability or migration readiness.
+Source/interpretation independently unreviewed — reviewer pending. No production
+extraction, personal apply or merge.

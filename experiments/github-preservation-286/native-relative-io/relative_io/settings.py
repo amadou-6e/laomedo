@@ -22,7 +22,17 @@ FIXTURE_NAMES = frozenset(
 MOVE_PAYLOAD = b"nonsecret fixture: move\n"
 COLLIDE_PAYLOAD = b"nonsecret fixture: collide\n"
 OCCUPIED_PAYLOAD = b"nonsecret fixture: occupant\n"
+INTERLEAVED_PAYLOAD = b"nonsecret fixture: interleaved\n"
 MAX_FIXTURE_BYTES = 4096
+
+# replace-target-v1 (REPLACEMENT-PROTOCOL.md); one fresh root per case.
+REPLACEMENT_PROTOCOL = "replace-target-v1"
+REPLACEMENT_PREFIX = "laomedo-286-replace-"
+REPLACEMENT_CASES = (
+    "target_held_denying_delete",
+    "target_held_sharing_delete",
+    "interleaved_target_substitution",
+)
 MAX_COMPONENT_CHARACTERS = 255
 
 CASES = (
@@ -77,9 +87,16 @@ FILE_STANDARD_INFO_CLASS = 1  # FILE_INFO_BY_HANDLE_CLASS FileStandardInfo.
 FILE_ATTRIBUTE_TAG_INFO_CLASS = 9  # FileAttributeTagInfo.
 FILE_ID_INFO_CLASS = 18  # FileIdInfo.
 FILE_RENAME_INFORMATION_CLASS = 10  # FILE_INFORMATION_CLASS (wdm.h).
+FILE_RENAME_INFORMATION_EX_CLASS = 65  # FileRenameInformationEx (wdm.h).
+
+# FILE_RENAME_INFORMATION_EX flags (ntifs.h); used only by replace-target-v1.
+FILE_RENAME_REPLACE_IF_EXISTS = 0x00000001
+FILE_RENAME_POSIX_SEMANTICS = 0x00000002
 
 # NTSTATUS values (ntstatus.h) and Win32 errors (winerror.h).
 STATUS_SUCCESS = 0x00000000
+STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
 STATUS_OBJECT_NAME_COLLISION = 0xC0000035
+STATUS_SHARING_VIOLATION = 0xC0000043
 ERROR_SHARING_VIOLATION = 32

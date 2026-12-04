@@ -14,6 +14,30 @@ bootstrap, durability, ACL, same-user or sidecar property (P3–P8 stay unproved
 Nothing here imports `probe.py`, reuses its rejected operations, or is imported
 by the custody candidate or production.
 
+## Two protocols in this package
+
+- **`relative-io-v1`** (this README, `runner.py`):
+  - non-replacing relative IO
+  - approved, and its evidence is retained
+  - its API defaults are unchanged: `FileRenameInformation.build` and
+    `move_without_replace` never replace
+- **`replace-target-v1`** (`REPLACEMENT-PROTOCOL.md`, `replacement.py`):
+  - RC-5 replace-target semantics
+  - **new source, unrun and unreviewed**, with no results yet
+  - it adds only:
+    - `FileRenameInformationEx`
+    - `OwnedHandle.replace_by_name` (POSIX replace, called only by
+      `ReplacementProtocol`)
+    - `HeldDirectory.open_holder` and `open_delete_only`
+    - `ReplacementCase`/`ReplacementReport`
+  - **Unlike v1, a successful replacing rename unlinks a target.** That can only
+    be a fresh synthetic file this run created in its own new root. Nothing else
+    is deleted, and there is no cleanup.
+  - Its report answers open questions and has no pass verdict.
+    `migration_ready` is always false.
+
+The "deletion" exclusion below applies to relative-io-v1.
+
 ## Excluded
 
 These are excluded at every point:
@@ -127,6 +151,7 @@ only or functions only.
 | `utils.py` | `admit_component`, `nt_status`, `nt_success`, `format_status` | pure name admission and NTSTATUS normalisation |
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
+| `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |
 
 **Inert import:** importing any module only defines classes and constants.
 `NativeApi()` loads the DLLs, and `RelativeIoProtocol.run()` creates the fixture.
@@ -171,3 +196,10 @@ imports only this package. Record the exact output and commit together, keeping
 failures as well as passes.
 
 Coordinator correction: reports now include lifecycle_error_type and lifecycle_winerror. Setup or teardown failures stop the run, preserve collected observations, mark remaining cases not_reached and force status failed. No native diagnostics or paths are serialized. See CHECKS.md for actual evidence.
+
+
+Coordinator replacement update: the new source was inspected and supporting
+checks passed; actual observations are in replacement-observations-v1.json.
+Its target_binding answer is disproved, not a safety pass. Source binding is
+explicit in replacement-source-binding-v1.json. Independent review is pending.
+See CHECKS.md; earlier unrun statements are precollection author status only.

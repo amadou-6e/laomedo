@@ -8,6 +8,7 @@ from relative_io.abi import (
     FileAttributeTagInfo,
     FileIdInfo,
     FileRenameInformation,
+    FileRenameInformationEx,
     FileStandardInfo,
     IoStatusBlock,
     ObjectAttributes,
@@ -31,6 +32,9 @@ from relative_io.settings import (
     FILE_READ_ATTRIBUTES,
     FILE_READ_DATA,
     FILE_RENAME_INFORMATION_CLASS,
+    FILE_RENAME_INFORMATION_EX_CLASS,
+    FILE_RENAME_POSIX_SEMANTICS,
+    FILE_RENAME_REPLACE_IF_EXISTS,
     FILE_SHARE_DELETE,
     FILE_SHARE_READ,
     FILE_SHARE_WRITE,
@@ -288,6 +292,32 @@ class OwnedHandle:
             raise NativeStatusError(nt_status(result))
         return nt_status(result)
 
+    def replace_by_name(self, directory: "HeldDirectory", name: str) -> int:
+        """replace-target-v1 only: POSIX replacing rename onto `name`.
+
+        FileRenameInformationEx with REPLACE_IF_EXISTS | POSIX_SEMANTICS. It
+        replaces whatever object holds the name at that instant; no expected
+        target identity is checked by the native call. No fallback, no retry.
+        """
+        if self.closed or directory.closed:
+            raise ValueError("handle_closed")
+        buffer = FileRenameInformationEx.build(
+            directory.value,
+            admit_component(name),
+            FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS,
+        )
+        status = IoStatusBlock()
+        result = self.api.ntdll.NtSetInformationFile(
+            self.value,
+            ctypes.byref(status),
+            buffer,
+            len(buffer),
+            FILE_RENAME_INFORMATION_EX_CLASS,
+        )
+        if not nt_success(result):
+            raise NativeStatusError(nt_status(result))
+        return nt_status(result)
+
 
 class HeldDirectory(OwnedHandle):
     """A held directory whose children are opened only relative to its handle."""
@@ -391,6 +421,35 @@ class HeldDirectory(OwnedHandle):
             self._child(
                 name,
                 FILE_READ_ATTRIBUTES,
+                NativeApi.ALL_SHARE,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
+            ),
+        )
+
+    def open_holder(self, name: str, allow_delete: bool) -> OwnedHandle:
+        """Hold an existing child for reading, with or without DELETE sharing."""
+        share = FILE_SHARE_READ | FILE_SHARE_WRITE
+        if allow_delete:
+            share |= FILE_SHARE_DELETE
+        return OwnedHandle(
+            self.api,
+            self._child(
+                name,
+                FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+                share,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
+            ),
+        )
+
+    def open_delete_only(self, name: str) -> OwnedHandle:
+        """Independent DELETE + attributes open of an existing child, share all."""
+        return OwnedHandle(
+            self.api,
+            self._child(
+                name,
+                DELETE | FILE_READ_ATTRIBUTES,
                 NativeApi.ALL_SHARE,
                 FILE_OPEN,
                 FILE_NON_DIRECTORY_FILE,

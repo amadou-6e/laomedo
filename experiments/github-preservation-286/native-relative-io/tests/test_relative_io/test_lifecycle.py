@@ -17,6 +17,7 @@ class ClosedHandleTest(unittest.TestCase):
             (handle.read_all, ()),
             (handle.write_all, (b"fixture",)),
             (handle.move_without_replace, (OwnedHandle(None, 2), "fixture-moved.txt")),
+            (handle.replace_by_name, (OwnedHandle(None, 2), "fixture-occupied.txt")),
         ):
             with self.subTest(method=method.__name__):
                 with self.assertRaisesRegex(ValueError, "handle_closed"):
@@ -25,8 +26,10 @@ class ClosedHandleTest(unittest.TestCase):
     def test_closed_destination_refuses_before_native_access(self):
         source, destination = OwnedHandle(None, 1), OwnedHandle(None, 2)
         destination.closed = True
-        with self.assertRaisesRegex(ValueError, "handle_closed"):
-            source.move_without_replace(destination, "fixture-moved.txt")
+        for method in (source.move_without_replace, source.replace_by_name):
+            with self.subTest(method=method.__name__):
+                with self.assertRaisesRegex(ValueError, "handle_closed"):
+                    method(destination, "fixture-moved.txt")
 
 
 class LifecycleReportTest(unittest.TestCase):

@@ -1,0 +1,67 @@
+{
+  "protocol": "replace-target-v1",
+  "source_sha256": {
+    "__init__.py": "3e450ef0d37059a87aa12f8556bf4d8c1e49503d21c79b3ac77e6c86af7d2b24",
+    "abi.py": "06e9ea2ad605273e6b44bd55221ae33efc6235ea0290a3209fd0c2b187a5913e",
+    "errors.py": "c7517818c12aaed1878985a3157335bd91fb439a30b9cedaf5a185480de01f6d",
+    "models.py": "1435bbb5011e87e73e7c177c5eb4dd015d41886ce0fb579e80863e7f6b2ec26f",
+    "native.py": "2880fa37b4cf70c18021f2a3810a177c65347ef18e38039338f3de67a46c4a0e",
+    "replacement.py": "96057ae38468415f8c82e14c8262429c5b3777436e398f471f5bfa1e1e24c22f",
+    "runner.py": "b686f4c0629ca9de51e82a39b546de93c2af9b26c18349cc114c409d6fb3b6fd",
+    "settings.py": "b52341049325e3e7ca0a155f7e05aed8f930c3c87db0edf4bc1a6d7d1a4b47a9",
+    "utils.py": "5f234e47a3f2a6d0e683bcd6668cf3b127c5be8c43f3d4f01bc62253f02acb9c"
+  },
+  "python": "3.12.13",
+  "windows_build": 19045,
+  "cases": [
+    {
+      "case": "target_held_denying_delete",
+      "fixture_name": "laomedo-286-replace-hlmj33ar",
+      "facts": {
+        "independent_delete_open": "0xC0000043",
+        "replace": "0xC0000043",
+        "target_name": "M",
+        "source_identity_unchanged": true,
+        "source_bytes_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "target_holder_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "target_held_sharing_delete",
+      "fixture_name": "laomedo-286-replace-dhfbjsei",
+      "facts": {
+        "replace": "0x00000000",
+        "target_name": "S",
+        "source_identity_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "target_holder_bytes_unchanged": true
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    },
+    {
+      "case": "interleaved_target_substitution",
+      "fixture_name": "laomedo-286-replace-weybqwzt",
+      "facts": {
+        "independent_delete_open": "0x00000000",
+        "archive_move": "0x00000000",
+        "replace": "0x00000000",
+        "target_name": "S",
+        "archive_name": "M",
+        "archived_bytes_unchanged": true,
+        "target_holder_identity_unchanged": true,
+        "x_still_named": false
+      },
+      "lifecycle_error_type": null,
+      "lifecycle_winerror": null
+    }
+  ],
+  "status": "collected",
+  "delete_denied_replace": "refused",
+  "direct_replace_supported": "yes",
+  "target_binding": "disproved",
+  "migration_ready": false
+}
