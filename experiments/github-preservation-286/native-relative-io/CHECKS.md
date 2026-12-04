@@ -282,9 +282,11 @@ correspondence to reviewed Git3208f74c, using only explicitly recorded CRLF->LF
 normalization for Git comparisons. Old observations are unchanged. No lifecycle
 error, private state, credentials or application database access occurred.
 
-This supports only fixed in-place byte/EOF updates and the tested uncontended
-sharing/name controls. It does not establish SQLite, mappings, other processes,
+This supports only fixed in-place byte/EOF updates and the tested single-process,
+synthetic, same-user sharing/name controls. It does not establish SQLite, mappings, other processes,
 the old launcher, sidecar removal, root custody, journal recovery, record
-persistence or power-loss durability. migration_ready remains false. New evidence
-interpretation is independently unreviewed — reviewer pending; no production
-extraction, personal apply or merge.
+persistence or power-loss durability. migration_ready remains false. Independent
+evidence review 2861961f approves this narrow interpretation at f881af7c; IE-1
+status and IE-3 wording corrected here. The reviewer checked internal consistency
+without recomputing hashes (IE-2) or inspecting fixture directories (IE-4).
+No executable or observation change; no production extraction, personal apply or merge.
