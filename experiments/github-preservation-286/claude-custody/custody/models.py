@@ -81,16 +81,29 @@ class StoreRole(str, Enum):
         return f"{self.value}-{MAIN_NAME}{STAGE_SUFFIX}"
 
     def archive_name(self, role: ArtifactRole) -> str:
-        """Fixed sidecar archive name inside the held maintenance directory."""
-        if role is ArtifactRole.MAIN:
+        """Fixed archive name in the held maintenance directory.
+
+        Sidecars of either store; the main only for IDENTITY (v2 main archive).
+        """
+        if role is ArtifactRole.MAIN and self is not StoreRole.IDENTITY:
             raise CustodyRefused()
         return f"{self.value}-{role.file_name()}{ARCHIVE_SUFFIX}"
 
 
-class JournalPhase(str, Enum):
-    """Exp-only mirror of production MaintenancePhase values at 7b4bebb5.
+class PublicationAction(str, Enum):
+    """One handle-relative non-replacing effect; none deletes, copies or falls back."""
 
-    Extraction must use MaintenancePhase itself, never this duplicate.
+    ARCHIVE_SIDECAR = "archive_sidecar"
+    CONFIRM_SIDECAR_ABSENT = "confirm_sidecar_absent"
+    ARCHIVE_MAIN = "archive_main"
+    PUBLISH_MAIN = "publish_main"
+
+
+class JournalPhase(str, Enum):
+    """Exp-only mirror of the PROPOSED v2 MaintenancePhase (main-archive design).
+
+    Production MaintenancePhase at 7b4bebb5 is unchanged and has no
+    identity_main_archived. Extraction must use the reviewed production enum.
     """
 
     INTENT = "intent"
@@ -101,30 +114,30 @@ class JournalPhase(str, Enum):
     OPERATIONS_PUBLISHED = "operations_published"
     IDENTITY_WAL_ARCHIVED = "identity_wal_archived"
     IDENTITY_SHM_ARCHIVED = "identity_shm_archived"
+    IDENTITY_MAIN_ARCHIVED = "identity_main_archived"
     IDENTITY_PUBLISHED = "identity_published"
     VERIFIED = "verified"
     COMPLETED = "completed"
 
-    def publication_target(self) -> tuple[StoreRole, ArtifactRole] | None:
-        """Fixed store/role a publication phase reaches; None for other phases."""
+    def publication_binding(
+        self,
+    ) -> tuple[StoreRole, ArtifactRole, frozenset[PublicationAction]] | None:
+        """Exact store, role and allowed actions of a publication phase, else None."""
         operations, identity = StoreRole.OPERATIONS, StoreRole.IDENTITY
         main, wal, shm = ArtifactRole.MAIN, ArtifactRole.WAL, ArtifactRole.SHM
+        confirm = frozenset({PublicationAction.CONFIRM_SIDECAR_ABSENT})
+        sidecar = confirm | {PublicationAction.ARCHIVE_SIDECAR}
+        archive_main = frozenset({PublicationAction.ARCHIVE_MAIN})
+        publish = frozenset({PublicationAction.PUBLISH_MAIN})
         return {
-            JournalPhase.OPERATIONS_WAL_ARCHIVED: (operations, wal),
-            JournalPhase.OPERATIONS_SHM_ARCHIVED: (operations, shm),
-            JournalPhase.OPERATIONS_PUBLISHED: (operations, main),
-            JournalPhase.IDENTITY_WAL_ARCHIVED: (identity, wal),
-            JournalPhase.IDENTITY_SHM_ARCHIVED: (identity, shm),
-            JournalPhase.IDENTITY_PUBLISHED: (identity, main),
+            JournalPhase.OPERATIONS_WAL_ARCHIVED: (operations, wal, confirm),
+            JournalPhase.OPERATIONS_SHM_ARCHIVED: (operations, shm, confirm),
+            JournalPhase.OPERATIONS_PUBLISHED: (operations, main, publish),
+            JournalPhase.IDENTITY_WAL_ARCHIVED: (identity, wal, sidecar),
+            JournalPhase.IDENTITY_SHM_ARCHIVED: (identity, shm, sidecar),
+            JournalPhase.IDENTITY_MAIN_ARCHIVED: (identity, main, archive_main),
+            JournalPhase.IDENTITY_PUBLISHED: (identity, main, publish),
         }.get(self)
-
-
-class PublicationAction(str, Enum):
-    """One handle-relative effect; none deletes, copies or falls back."""
-
-    ARCHIVE_SIDECAR = "archive_sidecar"
-    CONFIRM_SIDECAR_ABSENT = "confirm_sidecar_absent"
-    PUBLISH_MAIN = "publish_main"
 
 
 class ArtifactObservation(CustodyModel):
@@ -264,8 +277,8 @@ class PublicationStep(CustodyModel):
     ARCHIVE renames `moved` from `name` in the store directory to
     `maintenance_name` in the maintenance directory. CONFIRM records an
     absent-sidecar transition. PUBLISH renames the stage from
-    `maintenance_name` to `name`, replacing exactly `replaced` (or requiring
-    absence when None). A step describes; it never authorizes.
+    `maintenance_name` to `name`, requiring absence. Every effect has
+    `replaced = None`. A step describes; it never authorizes.
     """
 
     phase: JournalPhase
@@ -282,7 +295,12 @@ class PublicationStep(CustodyModel):
     @model_validator(mode="after")
     def check_consistent(self) -> "PublicationStep":
         """Phase table, fixed names, action shape and distinct objects."""
-        if self.phase.publication_target() != (self.store, self.role):
+        binding = self.phase.publication_binding()
+        if (
+            binding is None
+            or binding[:2] != (self.store, self.role)
+            or self.action not in binding[2]
+        ):
             raise ValueError("custody_step_phase")
         if self.name != self.role.file_name():
             raise ValueError("custody_step_name")
@@ -293,12 +311,11 @@ class PublicationStep(CustodyModel):
         elif self.action is PublicationAction.CONFIRM_SIDECAR_ABSENT:
             valid = sidecar and self.moved is None and self.replaced is None
             expected_name = None
+        elif self.action is PublicationAction.ARCHIVE_MAIN:
+            valid = not sidecar and self.moved is not None and self.replaced is None
+            expected_name = self.store.archive_name(self.role)
         else:
-            valid = (
-                not sidecar
-                and self.moved is not None
-                and (self.replaced is None) == (self.store is StoreRole.OPERATIONS)
-            )
+            valid = not sidecar and self.moved is not None and self.replaced is None
             expected_name = self.store.stage_name()
         if not valid:
             raise ValueError("custody_step_inconsistent")
@@ -384,18 +401,35 @@ class CustodyManifest(CustodyModel):
         ):
             raise CustodyRefused()
         ordered = (
-            (self.operations, operations_stage, JournalPhase.OPERATIONS_WAL_ARCHIVED),
-            (self.identity, identity_stage, JournalPhase.IDENTITY_WAL_ARCHIVED),
+            (
+                self.operations,
+                operations_stage,
+                (
+                    JournalPhase.OPERATIONS_WAL_ARCHIVED,
+                    JournalPhase.OPERATIONS_SHM_ARCHIVED,
+                    JournalPhase.OPERATIONS_PUBLISHED,
+                ),
+            ),
+            (
+                self.identity,
+                identity_stage,
+                (
+                    JournalPhase.IDENTITY_WAL_ARCHIVED,
+                    JournalPhase.IDENTITY_SHM_ARCHIVED,
+                    JournalPhase.IDENTITY_PUBLISHED,
+                ),
+            ),
         )
-        phases = tuple(JournalPhase)
         steps = []
-        for store, stage, first in ordered:
-            start = phases.index(first)
-            for offset, role in enumerate((ArtifactRole.WAL, ArtifactRole.SHM)):
+        for store, stage, (wal_phase, shm_phase, publish_phase) in ordered:
+            for phase, role in (
+                (wal_phase, ArtifactRole.WAL),
+                (shm_phase, ArtifactRole.SHM),
+            ):
                 present = store.artifact(role).identity
                 steps.append(
                     PublicationStep(
-                        phase=phases[start + offset],
+                        phase=phase,
                         store=store.store,
                         role=role,
                         action=(
@@ -408,23 +442,38 @@ class CustodyManifest(CustodyModel):
                             store.store.archive_name(role) if present else None
                         ),
                         store_directory=store.directory.identity,
-                        maintenance_directory=self.maintenance.identity,
+                        maintenance_directory=maintenance,
                         moved=present,
+                        replaced=None,
+                    )
+                )
+            if store.store is StoreRole.IDENTITY:
+                steps.append(
+                    PublicationStep(
+                        phase=JournalPhase.IDENTITY_MAIN_ARCHIVED,
+                        store=store.store,
+                        role=ArtifactRole.MAIN,
+                        action=PublicationAction.ARCHIVE_MAIN,
+                        name=ArtifactRole.MAIN.file_name(),
+                        maintenance_name=store.store.archive_name(ArtifactRole.MAIN),
+                        store_directory=store.directory.identity,
+                        maintenance_directory=maintenance,
+                        moved=store.artifact(ArtifactRole.MAIN).identity,
                         replaced=None,
                     )
                 )
             steps.append(
                 PublicationStep(
-                    phase=phases[start + 2],
+                    phase=publish_phase,
                     store=store.store,
                     role=ArtifactRole.MAIN,
                     action=PublicationAction.PUBLISH_MAIN,
                     name=ArtifactRole.MAIN.file_name(),
                     maintenance_name=store.store.stage_name(),
                     store_directory=store.directory.identity,
-                    maintenance_directory=self.maintenance.identity,
+                    maintenance_directory=maintenance,
                     moved=stage.identity,
-                    replaced=store.artifact(ArtifactRole.MAIN).identity,
+                    replaced=None,
                 )
             )
         return tuple(steps)
@@ -448,9 +497,9 @@ class RecoveryClass(str, Enum):
 
 
 class JournalRecord(CustodyModel):
-    """Exp mirror of production MaintenanceRecord; extraction uses that record."""
+    """Exp mirror of proposed v2 record; production is unchanged at 7b4bebb5."""
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     operation_id: UUID
     phase: JournalPhase
 
@@ -483,21 +532,21 @@ class ReportedLocation(CustodyModel):
 
 
 class ReportedState(CustodyModel):
-    """Untrusted report of three directories and the fixed L1-L14 names, in order.
+    """Untrusted report of three directories and the fixed L1-L15 names, in order.
 
     Shape only: directories and identities per location are not checked here.
     """
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     operation_id: UUID
     identity_directory: ReportedDirectory
     operations_directory: ReportedDirectory
     maintenance_directory: ReportedDirectory
-    locations: tuple[ReportedLocation, ...] = Field(min_length=14, max_length=14)
+    locations: tuple[ReportedLocation, ...] = Field(min_length=15, max_length=15)
 
     @model_validator(mode="after")
     def check_shape(self) -> "ReportedState":
-        """Require the fixed location names in L1-L14 order."""
+        """Require the fixed location names in L1-L15 order."""
         sidecars = (ArtifactRole.WAL, ArtifactRole.SHM)
         identity, operations = StoreRole.IDENTITY, StoreRole.OPERATIONS
         names = (
@@ -509,6 +558,7 @@ class ReportedState(CustodyModel):
             *(operations.archive_name(role) for role in sidecars),
             PUBLICATION_NAME,
             PUBLICATION_PENDING_NAME,
+            identity.archive_name(ArtifactRole.MAIN),
         )
         if tuple(location.name for location in self.locations) != names:
             raise ValueError("custody_report_location_names")
@@ -526,7 +576,13 @@ class ExpectedLocation(CustodyModel):
     def check_location(self) -> "ExpectedLocation":
         """Only owned fixed names and distinct same-volume objects are expected."""
         names = {role.file_name() for role in ArtifactRole}
-        names.update((PUBLICATION_NAME, PUBLICATION_PENDING_NAME))
+        names.update(
+            (
+                PUBLICATION_NAME,
+                PUBLICATION_PENDING_NAME,
+                StoreRole.IDENTITY.archive_name(ArtifactRole.MAIN),
+            )
+        )
         for store in StoreRole:
             names.add(store.stage_name())
             names.update(
@@ -549,7 +605,7 @@ class PublicationRecord(CustodyModel):
     substitution is not detectable by this model; it provides no integrity proof.
     """
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     operation_id: UUID
     manifest: CustodyManifest
     identity_stage: StageObservation
@@ -579,10 +635,10 @@ class PublicationRecord(CustodyModel):
         return self
 
     def expected(self, phase: JournalPhase) -> tuple[ExpectedLocation, ...]:
-        """L1-L14 expected contents for STAGED..COMPLETED; refuse earlier phases.
+        """L1-L15 expected contents for STAGED..COMPLETED; refuse earlier phases.
 
         Invariants: directories, names, R at L13, L14 absent. Deltas: each
-        reached effect moves one object; the identity publish replaces M.
+        reached effect moves one object; M remains at L15 after its archival.
         """
         phases = tuple(JournalPhase)
         reached = phases.index(phase)
@@ -593,6 +649,7 @@ class PublicationRecord(CustodyModel):
         )
         wal_archived = reached >= phases.index(JournalPhase.IDENTITY_WAL_ARCHIVED)
         shm_archived = reached >= phases.index(JournalPhase.IDENTITY_SHM_ARCHIVED)
+        main_archived = reached >= phases.index(JournalPhase.IDENTITY_MAIN_ARCHIVED)
         identity_published = reached >= phases.index(JournalPhase.IDENTITY_PUBLISHED)
         source = self.manifest.identity
         main = source.artifact(ArtifactRole.MAIN).identity
@@ -608,7 +665,11 @@ class PublicationRecord(CustodyModel):
             (
                 source_directory,
                 ArtifactRole.MAIN.file_name(),
-                identity_stage if identity_published else main,
+                (
+                    identity_stage
+                    if identity_published
+                    else (None if main_archived else main)
+                ),
             ),
             (
                 source_directory,
@@ -651,6 +712,11 @@ class PublicationRecord(CustodyModel):
             (maintenance, operations.archive_name(ArtifactRole.SHM), None),
             (maintenance, PUBLICATION_NAME, self.record_identity),
             (maintenance, PUBLICATION_PENDING_NAME, None),
+            (
+                maintenance,
+                identity.archive_name(ArtifactRole.MAIN),
+                main if main_archived else None,
+            ),
         )
         return tuple(
             ExpectedLocation(directory=directory, name=name, identity=content)
@@ -682,7 +748,7 @@ class PublicationRecord(CustodyModel):
         current = self.expected(journal.phase)
         if self.matches(observed, current):
             return RecoveryClass.AT_RECORDED_PHASE
-        if index <= phases.index(JournalPhase.IDENTITY_SHM_ARCHIVED):
+        if index <= phases.index(JournalPhase.IDENTITY_MAIN_ARCHIVED):
             successor = self.expected(phases[index + 1])
             if successor != current and self.matches(observed, successor):
                 return RecoveryClass.EFFECT_AHEAD_OF_RECORD

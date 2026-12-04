@@ -42,11 +42,14 @@ LETTERS = {
     "R": RecoveryClass.RECORD_AHEAD_OF_EFFECT,
     "D": RecoveryClass.DIVERGENT,
 }
-SUCCESSOR_DOMAIN = range(0, 6)  # staged .. identity_shm_archived
-PREDECESSOR_DOMAIN = range(1, 7)  # operations_wal_archived .. identity_published
+SUCCESSOR_DOMAIN = range(0, 7)  # staged .. identity_main_archived
+PREDECESSOR_DOMAIN = range(1, 8)  # operations_wal_archived .. identity_published
 WAL_SHM = (True, True)
 STAGED_ROW = SCENARIOS[WAL_SHM][0]
-PUBLISHED_ROW = SCENARIOS[WAL_SHM][6]
+SHM_ARCHIVED_ROW = SCENARIOS[WAL_SHM][5]
+MAIN_ARCHIVED_ROW = SCENARIOS[WAL_SHM][6]
+PUBLISHED_ROW = SCENARIOS[WAL_SHM][7]
+L1, L15 = 0, 14
 
 
 class PhaseMatrixTest(unittest.TestCase):
@@ -173,6 +176,77 @@ class LocationMutationTest(unittest.TestCase):
         )
 
 
+class MainArchiveOccupancyTest(unittest.TestCase):
+    def classify(self, state, phase):
+        return publication_record(*WAL_SHM).classify(journal(phase), state)
+
+    def occupy(self, row, index, number):
+        return with_location(
+            reported_state(row),
+            index,
+            identity=identity(number),
+            regular=True,
+            links=1,
+            exclusive_held=True,
+        )
+
+    def vacate(self, row, index):
+        return with_location(
+            reported_state(row),
+            index,
+            identity=None,
+            regular=False,
+            links=0,
+            exclusive_held=False,
+        )
+
+    def test_archive_occupancy_mutations_are_divergent(self):
+        cases = {
+            "main_still_at_l1_two_phases_behind_publish": (
+                reported_state(SHM_ARCHIVED_ROW),
+                "identity_published",
+            ),
+            "main_duplicated_at_l1_after_archive": (
+                self.occupy(MAIN_ARCHIVED_ROW, L1, 11),
+                "identity_main_archived",
+            ),
+            "main_absent_from_l15_after_archive": (
+                self.vacate(MAIN_ARCHIVED_ROW, L15),
+                "identity_main_archived",
+            ),
+            "unknown_object_at_vacant_l1": (
+                self.occupy(MAIN_ARCHIVED_ROW, L1, 77),
+                "identity_main_archived",
+            ),
+            "published_while_l15_lacks_main": (
+                self.vacate(PUBLISHED_ROW, L15),
+                "identity_published",
+            ),
+            "l15_occupied_before_archive": (
+                self.occupy(SHM_ARCHIVED_ROW, L15, 77),
+                "identity_shm_archived",
+            ),
+            "main_at_l1_and_l15_before_archive": (
+                self.occupy(SHM_ARCHIVED_ROW, L15, 11),
+                "identity_shm_archived",
+            ),
+        }
+        for label, (state, phase) in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(self.classify(state, phase), RecoveryClass.DIVERGENT)
+
+    def test_archive_crash_windows_are_named_without_authority(self):
+        # Archive done but journal not advanced; journal advanced, archive absent.
+        self.assertEqual(
+            self.classify(reported_state(MAIN_ARCHIVED_ROW), "identity_shm_archived"),
+            RecoveryClass.EFFECT_AHEAD_OF_RECORD,
+        )
+        self.assertEqual(
+            self.classify(reported_state(SHM_ARCHIVED_ROW), "identity_main_archived"),
+            RecoveryClass.RECORD_AHEAD_OF_EFFECT,
+        )
+
+
 class CustodyAndBindingTest(unittest.TestCase):
     def classify(self, state, journal_record=None):
         return publication_record(*WAL_SHM).classify(
@@ -240,18 +314,28 @@ class CustodyAndBindingTest(unittest.TestCase):
 
 class ShapeBoundaryTest(unittest.TestCase):
     def test_unsupported_versions_fail_at_parsing(self):
-        with self.assertRaises(ValidationError):
-            JournalRecord(
-                version=2, operation_id=OPERATION_ID, phase=JournalPhase.STAGED
-            )
-        self.assertEqual(journal("staged").version, 1)
-        with self.assertRaises(ValidationError):
-            reported_state(STAGED_ROW, version=2)
+        # Record, journal and report each accept only version 2.
+        self.assertEqual(journal("staged").version, 2)
+        self.assertEqual(reported_state(STAGED_ROW).version, 2)
+        self.assertEqual(publication_record().version, 2)
+        with self.subTest(model="journal"):
+            with self.assertRaises(ValidationError):
+                JournalRecord(
+                    version=99, operation_id=OPERATION_ID, phase=JournalPhase.STAGED
+                )
+        with self.subTest(model="report"):
+            with self.assertRaises(ValidationError):
+                reported_state(STAGED_ROW, version=99)
+        with self.subTest(model="record"):
+            with self.assertRaises(ValidationError):
+                publication_record(version=99)
 
     def test_location_count_and_order_are_shape(self):
         base = reported_state(STAGED_ROW)
-        with self.assertRaises(ValidationError):
-            ReportedState(**{**dict(base), "locations": base.locations[:13]})
+        for locations in (base.locations[:-1], (*base.locations, base.locations[-1])):
+            with self.subTest(count=len(locations)):
+                with self.assertRaises(ValidationError):
+                    ReportedState(**{**dict(base), "locations": locations})
         swapped = (base.locations[1], base.locations[0], *base.locations[2:])
         with self.assertRaisesRegex(ValidationError, "custody_report_location_names"):
             ReportedState(**{**dict(base), "locations": swapped})

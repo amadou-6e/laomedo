@@ -117,7 +117,7 @@ def publication_record(
 ) -> PublicationRecord:
     """Record over manifest(wal, shm), stages 40/41 and record identity 50."""
     values = dict(
-        version=1,
+        version=2,
         operation_id=OPERATION_ID,
         manifest=manifest(wal, shm),
         identity_stage=stage(StoreRole.IDENTITY, 40),

@@ -18,7 +18,7 @@ from tests.custody_support.projection_tables import LOCATIONS
 
 def journal(phase: str, **changes) -> JournalRecord:
     """Journal record at a literal phase value."""
-    values = dict(version=1, operation_id=OPERATION_ID, phase=JournalPhase(phase))
+    values = dict(version=2, operation_id=OPERATION_ID, phase=JournalPhase(phase))
     values.update(changes)
     return JournalRecord(**values)
 
@@ -56,9 +56,9 @@ def reported_location(directory: int, name: str, content) -> ReportedLocation:
 
 
 def reported_state(row, **changes) -> ReportedState:
-    """Report whose L1-L14 contents are one literal table row."""
+    """Report whose L1-L15 contents are one literal table row."""
     values = dict(
-        version=1,
+        version=2,
         operation_id=OPERATION_ID,
         identity_directory=reported_directory(10, "langflow"),
         operations_directory=reported_directory(20, "operations"),

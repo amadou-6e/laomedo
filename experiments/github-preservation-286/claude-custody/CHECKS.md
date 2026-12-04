@@ -137,3 +137,24 @@ Coordinator evidence remains68puretestsPASS and Black18filesPASS. CL1/CL2 stale
 status and CL3 source-attribution wording corrected exactly as suggested afterward,
 non-executable docs only. No code change since reviewed1944024. Full native apply
 and graph-worker isolation acceptance remain incomplete; no production extraction.
+
+
+## Pure main-archive v2 checkpoint — 2026-12-04
+
+Design base0c57cd23..cf9ccd8e independently APPROVED after MA1-MA5 fixes.
+This new substantive block replaces the exp-only v1 candidate; production stays
+7b4bebb5 with its original version. File-only Claude and coordinator completed
+canonical models, exact phase/store/role/action binding, seven-step plan, v2-only
+record/journal/report, L15 retained M, and classifier domains. No persistence or
+native effects, no production extraction, no publisher or apply added.
+
+Actual checks from this concern: Python3.12.13 unittest discover -s tests -t .:
+71 tests PASS0.312s/no skips. Black26.10.1 format plus check/diff/no-cache PASS18files;
+git diff --check PASS. Four literal15x10 content tables, literal deltas/groups and
+full literal10x10 WAL+SHM classification matrix. Current occupancy/action/shape
+mutations preserve stopped outcomes and original-M conservation. Unknown-version
+parsing uses99; no retained-v1 decoder, grandfathering or retired-state tests.
+Removed one duplicate record-version test already covered by all-three-model
+boundary assertions. Independent implementation review pending; design approval
+is not code approval. Native protocol/known-writer exclusion/durability/custody/
+full graph-worker isolation acceptance stay incomplete. No merge or user-data IO.

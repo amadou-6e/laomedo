@@ -1,4 +1,4 @@
-"""PublicationRecord validation and expected(phase) against literal L1-L14 tables.
+"""PublicationRecord validation and expected(phase) against literal L1-L15 tables.
 
 Expectations are written out by hand from the reconciliation design section 2;
 they are never derived from expected() or a re-implementation of its deltas.
@@ -65,7 +65,6 @@ class ExpectedProjectionTest(unittest.TestCase):
 
     def test_conservation_and_record_invariants(self):
         main = identity(11)
-        published = PUBLICATION_PHASES.index("identity_published")
         for scenario in SCENARIOS:
             record = publication_record(*scenario)
             for index, phase in enumerate(PUBLICATION_PHASES):
@@ -73,7 +72,7 @@ class ExpectedProjectionTest(unittest.TestCase):
                     state = self.observed(record, phase)
                     present = [c for _, _, c in state if c is not None]
                     self.assertEqual(len(present), len(set(present)))
-                    self.assertEqual(main in present, index < published)
+                    self.assertEqual(present.count(main), 1)
                     self.assertEqual(state[12][2], identity(50))
                     self.assertIsNone(state[13][2])
 
@@ -108,9 +107,6 @@ class PublicationRecordValidationTest(unittest.TestCase):
 
     def test_refuses_unbound_operation(self):
         self.assertRefused("custody_operation_unbound", operation_id=UUID(int=1))
-
-    def test_refuses_unsupported_version(self):
-        self.assertRefused("version", version=2)
 
     def test_refuses_record_identity_colliding_with_any_known_object(self):
         # Directories, anchors, source artifacts and both stages.

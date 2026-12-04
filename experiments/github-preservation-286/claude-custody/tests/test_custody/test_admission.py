@@ -76,7 +76,7 @@ class CustodyPlanTest(unittest.TestCase):
         return self.admission.plan(self.admitted, operation_id, phase)
 
     def test_plans_after_reobservation_then_stage_observation(self):
-        self.assertEqual(len(self.plan()), 6)
+        self.assertEqual(len(self.plan()), 7)
         self.assertEqual(
             self.fake.calls,
             [

@@ -3,8 +3,15 @@
 **Design only.** There is no code, no execution, no journal or production
 change, and no native operation.
 
-**Status:** initial review returned REVISE (MA-1/MA-2); this correction
-awaits focused recheck. **The alternative stays disabled** until every proof in
+**Status:**
+- The initial review returned REVISE (MA-1/MA-2). The focused recheck approved
+  this design as the basis for **pure** v2 model, plan, projection and
+  classifier changes only.
+- Those pure changes are implemented, **unreviewed**, in
+  `../claude-custody/` (checks pending).
+- No production, journal, native or persistence change exists.
+
+**The alternative stays disabled** until every proof in
 §7 is accepted. This is technical preservation hardening of D-B. It is not an
 owner policy gate, and it asks no owner decision.
 
@@ -151,8 +158,9 @@ validation. No 15-versus-14 strict zip reaches classification.
   - Si at L1 while L15 lacks M
   - L15 occupied before archival
 - **Step loopholes:** `PUBLISH_MAIN` at `identity_main_archived`, `ARCHIVE_MAIN`
-  at `identity_published`, `replaced` set on any publish, and `ARCHIVE_MAIN` for
-  operations. All must be refused.
+  at `identity_published`, `replaced` set on any publish, `ARCHIVE_MAIN` for
+  operations, and (MA-7) `ARCHIVE_SIDECAR` at `operations_wal_archived` or
+  `operations_shm_archived`. All must be refused.
 
 ## 5. Journal and version compatibility
 
@@ -169,10 +177,12 @@ validation. No 15-versus-14 strict zip reaches classification.
   A mismatched raw intent/record pair cannot both parse; read refuses before
   any advance and leaves bytes untouched. Tests use current v2 plus an unsupported
   version value to verify this boundary, not a reconstruction of retired behavior.
-- **Never reinterpret.** A persisted v1 intent or record, especially one at or
-  beyond `identity_shm_archived`, keeps v1 replace semantics. It is never read
-  as a v2 plan, never advanced through `identity_main_archived`, and never
-  rewritten.
+- **Never reinterpret (MA-6).** A persisted v1 intent or record, especially one
+  at or beyond `identity_shm_archived`, is **unreadable by v2 code**: it fails
+  v2 parsing, so it stays stopped behind the unchanged pending-marker startup
+  refusal. It is never read as a v2 plan, never advanced through
+  `identity_main_archived` and never rewritten. Its v1 replace semantics belong
+  only to its own separately scoped recovery.
 - **Mixed or unknown versions fail closed.** A v1 intent with a v2 record (or
   the reverse), or any unknown version, is refused at parsing. The startup gate
   is unchanged: any pending marker refuses startup, whatever its version.

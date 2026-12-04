@@ -10,6 +10,19 @@ and the production journal at `7b4bebb5`. It changes neither.
 - Corrected design independently approved at `fea89fb5`. Projection implementation was approved at `901ea24a`; raw reports/classification and TM-1 attribution correction were approved at `19440243`. Native effects remain unimplemented/unproved.
 - Nothing here makes migration or apply ready. Required native exclusion/isolation proofs remain open, so apply stays disabled. Filesystem substitution under custody (P7a) is distinct from arbitrary same-account host compromise (P7b), which is not stated by the canonical contract; no guarantee or owner acceptance of P7b is asserted.
 
+**Current candidate note:** the experimental candidate in `../claude-custody/`
+now implements the approved v2 refinement in `../main-archive-design/README.md`:
+- `identity_main_archived` is inserted
+- L15 `identity-flow.db.archived` retains M
+- every publish has `replaced = None`
+- record, journal and report types are version 2 only
+
+That implementation is fully unreviewed — reviewer pending. Coordinator pure
+tests and formatting pass; see the candidate CHECKS.md for exact scope. The v1 replace
+semantics, 14 locations and 9 phases below are the historical, reviewed basis
+and are kept unchanged as history. Nothing here is a production, journal,
+persistence or execution change.
+
 ## 0. Scope of the next implementable block (RC-1 decision)
 
 The **only** next pure block is:

@@ -11,6 +11,58 @@ filesystem code.
 - The publication-record projection block added below implements §0 of the
   approved reconciliation design at `fea89fb5`. Implementation independently approved through `901ea24a`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
 - The raw-report/classification block is independently approved through `19440243`; coordinator checks are recorded in `CHECKS.md`.
+- **Current candidate, protocol v2 (main archive):** implements the approved
+  `../main-archive-design/README.md` on top of the blocks above. Its
+  implementation is **fully unreviewed � reviewer pending**. Coordinator checks:
+  71 pure tests pass; pinned Black check passes 18 files (see CHECKS.md). The sections below describe v2. The earlier
+  approvals above covered the v1 shape, which this candidate replaces; their
+  evidence stays in `CHECKS.md` as history.
+
+## Protocol v2: archive M, then publish without replacement
+
+This is an experimental mirror of a *proposed* production v2. Production
+`MaintenancePhase`/`MaintenanceRecord` at `7b4bebb5` are **unchanged**: they
+still have no archive phase and still use `version: 1`.
+
+- **`JournalPhase` adds `identity_main_archived`**, between
+  `identity_shm_archived` and `identity_published` (ten phases from `staged`).
+- **`StoreRole.archive_name(MAIN)`** is allowed only for `IDENTITY` and returns
+  `identity-flow.db.archived`. `OPERATIONS` with `MAIN` raises `CustodyRefused`.
+- **`PublicationAction` adds `ARCHIVE_MAIN`.**
+- **`JournalPhase.publication_binding()`** returns the exact (store, role,
+  allowed actions) for each publication phase:
+  - operations WAL/SHM: `CONFIRM_SIDECAR_ABSENT` only
+  - operations main: `PUBLISH_MAIN`
+  - identity WAL/SHM: `ARCHIVE_SIDECAR` or `CONFIRM_SIDECAR_ABSENT`
+  - `identity_main_archived`: `ARCHIVE_MAIN` only
+  - `identity_published`: `PUBLISH_MAIN` only
+  - every other phase: `None`
+
+  This replaces `publication_target()`.
+- **`PublicationStep`** refuses any phase/store/role/action outside that table
+  (`custody_step_phase`), and any `replaced` value (`custody_step_inconsistent`).
+  - `ARCHIVE_MAIN` needs a present `moved` and `maintenance_name =
+    identity-flow.db.archived`.
+  - `PUBLISH_MAIN` needs `moved` and the store's stage name.
+  - The existing name, distinct-directory, distinct-object and volume checks are
+    unchanged.
+- **`CustodyManifest.publication_plan`** returns seven explicitly listed steps,
+  with no index arithmetic:
+  1. operations WAL confirm
+  2. operations SHM confirm
+  3. operations publish
+  4. identity WAL archive/confirm
+  5. identity SHM archive/confirm
+  6. archive M
+  7. publish Si
+
+  **Every publish has `replaced = None`.**
+- **`PublicationRecord`, `JournalRecord`, `ReportedState`** are `version:
+  Literal[2]`. Any other version (for example 1 or 99) fails Pydantic parsing.
+  There is no v1 shim or mixed-version predicate inside these models.
+
+Nothing here is executed, persisted or applied. The alternative stays disabled
+until every native and exclusion proof in the design is accepted.
 
 ## Publication-record projection (reconciliation design §0)
 
@@ -25,8 +77,18 @@ classification are a separate section below. These remain unimplemented:
 | Object / method | Outcome |
 |---|---|
 | `ExpectedLocation(directory, name, identity \| None)` | One fixed location's expected content. `None` means absent. Refuses an identity equal to its own directory. |
-| `PublicationRecord(version, operation_id, manifest, identity_stage, operations_stage, record_identity)` | `version` is `Literal[1]`. Refuses a UUID different from the manifest's (`custody_operation_unbound`). The plan must be derivable at `staged`, otherwise `custody_record_plan_refused`: wrong stage role or parent, aliased stages, or a stage colliding with an admitted object. Refuses R equal to any directory, anchor, artifact or stage identity (`custody_identity_collision`), or R on another volume (`custody_volume_mismatch`). Every refusal surfaces as a Pydantic `ValidationError`. |
-| `PublicationRecord.expected(phase)` | Exactly 14 `ExpectedLocation`s in L1–L14 order, for the nine phases `staged`…`completed`, built from the §2 invariants and step deltas. `intent`/`backed_up` raise `CustodyRefused`. |
+| `PublicationRecord(version, operation_id, manifest, identity_stage, operations_stage, record_identity)` | `version` is `Literal[2]`. Refuses a UUID different from the manifest's (`custody_operation_unbound`). The plan must be derivable at `staged`, otherwise `custody_record_plan_refused`: wrong stage role or parent, aliased stages, or a stage colliding with an admitted object. Refuses R equal to any directory, anchor, artifact or stage identity (`custody_identity_collision`), or R on another volume (`custody_volume_mismatch`). Every refusal surfaces as a Pydantic `ValidationError`. |
+| `PublicationRecord.expected(phase)` | Exactly 15 `ExpectedLocation`s in L1–L15 order, for the ten phases `staged`…`completed`. `intent`/`backed_up` raise `CustodyRefused`. |
+
+**Projection (v2):**
+- **`identity_main_archived`:** M moves from L1 to L15
+  (`identity-flow.db.archived`), and L1 is vacant.
+- **`identity_published`:** Si moves from L7 to L1.
+- **From the archive onward:** M stays at L15 through `completed`. Every
+  recorded file object occupies exactly one location in every phase.
+
+`ExpectedLocation` is an output of `expected()` only. Its name check now also
+admits `identity-flow.db.archived`.
 
 **Fixed names (`settings.py`):** L13 is `publication.json` and L14 is
 `publication.json.pending` in the maintenance directory. L14 is always expected
@@ -37,12 +99,12 @@ prove native custody, freshness or record integrity: R is self-reported, and
 same-UUID substitution remains a record-integrity limitation, not an asserted host-compromise guarantee. It grants no authority to publish, advance,
 continue or clear anything.
 
-The existing identity-main replacement is unchanged. From `identity_published`
-onward, the old main M is in no location and survives only in the backup.
+**Identity main:** in v2 it is archived, not replaced. M stays retained as an
+object at L15, in addition to the separate backup of its rows.
 
-**Tests:** `tests/test_custody/test_projection.py` uses independent literal L1–L14
-tables for four scenarios: WAL+SHM, WAL only, none, and SHM only, which the
-manifest also admits. It does not derive expectations from `expected()`.
+**Tests:** `tests/test_custody/test_projection.py` uses independent literal L1–L15
+tables (10 phases) for four scenarios: WAL+SHM, WAL only, none, and SHM only. It
+does not derive expectations from `expected()`.
 
 ## Raw reports and classification (reconciliation design §3.2, §4)
 
@@ -78,10 +140,10 @@ directory-role binding.
 
 | Object / method | Outcome |
 |---|---|
-| `JournalRecord(version: Literal[1], operation_id, phase)` | Exp mirror of production `MaintenanceRecord`. On extraction, the caller passes the record returned by `MaintenanceJournal.read`. |
+| `JournalRecord(version: Literal[2], operation_id, phase)` | Exp mirror of the *proposed* v2 production `MaintenanceRecord`. On extraction, the caller passes the record returned by a v2 `MaintenanceJournal.read`. |
 | `ReportedDirectory` | identity, name, reparse, `local_fixed_ntfs`, `final_path_matches`, `delete_sharing_denied`, anchor, `anchor_parent`, `anchor_name`, `anchor_exclusive`, all as reported. No admission. |
 | `ReportedLocation` | directory, name, `identity \| None`, regular, reparse, `links ≥ 0`, `exclusive_held`, all as reported. No admission. |
-| `ReportedState(version: Literal[1], operation_id, identity_directory, operations_directory, maintenance_directory, locations)` | Shape only: exactly 14 locations with the fixed L1–L14 names in order. Location directories and identities are not checked here. |
+| `ReportedState(version: Literal[2], operation_id, identity_directory, operations_directory, maintenance_directory, locations)` | Shape only: exactly 15 locations with the fixed L1–L15 names in order. Location directories and identities are not checked here. |
 | `RecoveryClass` | `unobservable` (boundary only, never returned by `classify`), `unbound`, `record_before_staged`, `custody_changed`, `at_recorded_phase`, `effect_ahead_of_record`, `record_ahead_of_effect`, `divergent`. |
 | `PublicationRecord.classify(journal, observed)` | Pure. The first matching rule wins (see below). |
 
@@ -107,7 +169,7 @@ directory-role binding.
    - for an expected-absent location: `regular`, `reparse` and `exclusive_held`
      false and `links == 0`. An absent report with any other attribute is a
      mismatch (RC-8: `divergent`, never silently normalized).
-5. **`effect_ahead_of_record`** only for J in `staged`…`identity_shm_archived`,
+5. **`effect_ahead_of_record`** only for J in `staged`…`identity_main_archived`,
    when `expected(succ)` differs from `expected(J)` and matches the report.
 6. **`record_ahead_of_effect`** only for J in
    `operations_wal_archived`…`identity_published`, when `expected(pred)` differs
@@ -123,29 +185,41 @@ are exposed.
 the physical state matches. It is not proof that a confirm check or verification
 happened.
 
-**Scope of observation:** names outside the 14 locations (`journal.json`, the
+**Scope of observation:** names outside the 15 locations (`journal.json`, the
 anchors, the journal's `<uuid4>.tmp` files) are neither enumerated nor claimed
 absent. Nothing here claims the directories are pristine.
 
 **Every class is a stopped fact.** It grants no authority to retry, advance,
 continue, verify, clear the marker, restore or delete. P1–P8, durable record
-publication, RC-5 replace semantics and record integrity remain
-unproved.
+publication, the archive-publish native protocol, writer exclusion over the
+vacancy window and record integrity remain unproved.
 
 ### Tests
 
 `tests/test_custody/test_classification.py` covers:
-- **Physical states:** all 4 sidecar scenarios × 9 journal phases × 9 literal
+- **Physical states:** all 4 sidecar scenarios × 10 journal phases × 10 literal
   observed states. Expected classes come from literal no-effect equivalence
-  groups, plus a fully literal 9×9 class matrix for the WAL+SHM scenario.
+  groups, plus a fully literal 10×10 class matrix for the WAL+SHM scenario.
 - **Mutations:**
   - duplicate identities, `links = 2`, non-exclusive, reparse, non-regular
   - inconsistent absent reports, unknown objects, an L14 leftover, a wrong
     location directory
+  - main-archive occupancy: M still at L1 after archival, M missing from L15,
+    unknown X at the vacant L1, Si published while L15 lacks M, L15 occupied
+    before archival
   - every directory/anchor drift
   - each UUID binding
   - phase boundaries and rule precedence
-- **Shape refusals:** surface as `ValidationError`.
+- **Shape refusals:** surface as `ValidationError`, including unsupported
+  version 1 and 99, and a 14-location report.
+
+Step loopholes are covered in `test_models.py`:
+- `PUBLISH_MAIN` at `identity_main_archived`
+- `ARCHIVE_MAIN` at `identity_published`, or for operations
+- `ARCHIVE_SIDECAR` on operations sidecar phases (MA-5/MA-7)
+- any publish with `replaced` set
+
+**Checks:** pending; the coordinator will run them.
 
 The literal tables now live in the data-only `tests/custody_support/projection_tables.py`.
 
@@ -239,21 +313,21 @@ journal_phase)`. It requires all of the following:
    reparse point, `links == 1`, inside the held maintenance directory under
    their fixed names, distinct from every admitted object, and on one volume.
 
-The six steps follow the production journal order. Operations goes first, then
-identity. Within each store, WAL, then SHM, then main. Each step is bound by a
-fixed phase table to exactly one store and role:
+The seven v2 steps follow the proposed v2 journal order: operations first, then
+identity. Within each store come WAL, then SHM, then (identity only) the main
+archive, then the main publish. Each step is bound by a fixed phase table to one
+store, one role and its allowed actions:
 
 | Action | Meaning |
 |---|---|
-| `archive_sidecar` | A present sidecar moves to its fixed archive name. |
+| `archive_sidecar` | A present identity sidecar moves to its fixed archive name. Not allowed for operations sidecars. |
 | `confirm_sidecar_absent` | Records an absent-sidecar transition. |
-| `publish_main` | The stage moves from its fixed stage name to `flow.db`. It replaces exactly the admitted main, or requires absence when there is none (operations). |
+| `archive_main` | The identity main M moves, without replacement, to `identity-flow.db.archived`. |
+| `publish_main` | The stage moves, without replacement, to the vacant `flow.db`. |
 
-The current reviewed journal *replaces* the identity main. Every original row
-is preserved by the verified backup (contract requirement). An alternative is to
-archive the old main by handle before publishing without replacement. That is a
-technical hardening option for the reviewers of a future publisher, requiring a
-new journal phase. It is not an owner decision and is not adopted here.
+**History:** the earlier reviewed v1 plan *replaced* the identity main. The v2
+candidate (approved main-archive design) archives it instead. Production at
+`7b4bebb5` is unchanged.
 
 `confirm` only succeeds before the first step, because later observations
 differ by design. A per-step expected-state projection for the publisher and
@@ -304,15 +378,15 @@ this block.
 | `FileIdentity` | validation | volume + 128-bit ID; null ID refused |
 | `ArtifactRole` | `file_name()` | `flow.db`, `flow.db-wal`, `flow.db-shm` |
 | `StoreRole` | `directory_name()`, `stage_name()`, `archive_name(role)` | fixed names; archive names only for sidecars |
-| `JournalPhase` | `publication_target()` | (store, role) for the six publication phases, otherwise `None` |
+| `JournalPhase` | `publication_binding()` | (store, role, allowed actions) for the seven v2 publication phases, otherwise `None` |
 | `ArtifactObservation` | validation | absent is explicit; present must be regular, non-reparse, `links == 1`, held exclusively |
 | `DirectoryObservation` | validation | refuses reparse, non-local-NTFS, moved final path, delete sharing not denied, unnamed/multi-component name, missing/unheld anchor, anchor not a child named `custody-anchor` of this directory, collision, volume mismatch |
 | `StoreObservation` | validation, `artifact`, `identities` | fixed directory name, exact role order, one volume, distinct identities, no orphan sidecar |
 | `StageObservation` | validation | fixed stage name, admitted held regular file, parent distinct, same volume |
 | `CustodyManifest` | validation | maintenance name equals the operation UUID; source main present; destination wholly absent; all objects distinct; one volume |
 | `CustodyManifest` | `confirm(observed)` | exact equality, else `CustodyRefused` |
-| `CustodyManifest` | `publication_plan(identity_stage, operations_stage, journal_phase)` | requires `staged`, stages in the maintenance directory and distinct/same volume; six phase-bound steps |
-| `PublicationStep` | validation | phase table binding, names, action shape, distinct directories, moved/replaced distinct from each other and from directories, one volume |
+| `CustodyManifest` | `publication_plan(identity_stage, operations_stage, journal_phase)` | requires `staged`, stages in the maintenance directory and distinct/same volume; seven phase-bound v2 steps |
+| `PublicationStep` | validation | phase/store/role/action binding, names, action shape, `replaced` always None, distinct directories and objects, one volume |
 | `CustodyTransport` | `observe_store`, `observe_maintenance`, `observe_stage` | **protocol only**; failures raise `OSError` |
 | `CustodyAdmission` | `admit(op)` | source, then destination, then maintenance; domain failures become `CustodyRefused` |
 | `CustodyAdmission` | `confirm(manifest)` | new re-observation must equal the manifest |

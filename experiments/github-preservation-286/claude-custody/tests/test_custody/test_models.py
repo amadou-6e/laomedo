@@ -236,17 +236,23 @@ class CustodyManifestTest(unittest.TestCase):
 
 
 class PublicationPlanTest(unittest.TestCase):
-    def test_phase_order_matches_production_journal_successors(self):
-        # Values of MaintenancePhase at 7b4bebb5, between STAGED and VERIFIED.
+    def test_phase_order_matches_proposed_v2_journal_successors(self):
+        # Proposed v2 phases between STAGED and VERIFIED (main-archive design).
         expected = [
             "operations_wal_archived",
             "operations_shm_archived",
             "operations_published",
             "identity_wal_archived",
             "identity_shm_archived",
+            "identity_main_archived",
             "identity_published",
         ]
         self.assertEqual([step.phase.value for step in plan()], expected)
+        phases = [phase.value for phase in JournalPhase]
+        self.assertEqual(
+            phases[phases.index("identity_shm_archived") :][:3],
+            ["identity_shm_archived", "identity_main_archived", "identity_published"],
+        )
 
     def test_requires_staged_journal_phase(self):
         admitted = manifest()
@@ -278,8 +284,8 @@ class PublicationPlanTest(unittest.TestCase):
         self.assertEqual(publish.store_directory, identity(20))
         self.assertEqual(publish.maintenance_name, "operations-flow.db.stage")
 
-    def test_source_archives_each_present_sidecar_before_its_main(self):
-        archive, confirm, publish = plan(wal=True, shm=False)[3:]
+    def test_source_archives_sidecars_then_main_then_publishes_without_replace(self):
+        archive, confirm, archive_main, publish = plan(wal=True, shm=False)[3:]
         self.assertEqual(archive.action, PublicationAction.ARCHIVE_SIDECAR)
         self.assertEqual(archive.moved, identity(12))
         self.assertEqual(archive.name, "flow.db-wal")
@@ -287,10 +293,25 @@ class PublicationPlanTest(unittest.TestCase):
         self.assertEqual(archive.maintenance_directory, identity(30))
         self.assertEqual(confirm.action, PublicationAction.CONFIRM_SIDECAR_ABSENT)
         self.assertEqual(confirm.name, "flow.db-shm")
-        self.assertEqual(publish.replaced, identity(11))
+        self.assertEqual(archive_main.action, PublicationAction.ARCHIVE_MAIN)
+        self.assertEqual(archive_main.moved, identity(11))
+        self.assertEqual(archive_main.name, "flow.db")
+        self.assertEqual(archive_main.maintenance_name, "identity-flow.db.archived")
+        self.assertEqual(archive_main.store_directory, identity(10))
+        self.assertIsNone(archive_main.replaced)
+        self.assertEqual(publish.action, PublicationAction.PUBLISH_MAIN)
+        self.assertIsNone(publish.replaced)
         self.assertEqual(publish.moved, identity(40))
         self.assertEqual(publish.maintenance_name, "identity-flow.db.stage")
         self.assertEqual(publish.store_directory, identity(10))
+
+    def test_main_archive_name_is_identity_only(self):
+        self.assertEqual(
+            StoreRole.IDENTITY.archive_name(ArtifactRole.MAIN),
+            "identity-flow.db.archived",
+        )
+        with self.assertRaises(CustodyRefused):
+            StoreRole.OPERATIONS.archive_name(ArtifactRole.MAIN)
 
     def test_refuses_misplaced_reused_or_cross_volume_stages(self):
         admitted = manifest()
@@ -341,13 +362,61 @@ class PublicationStepTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "step_phase"):
                     self.rebuild(wal, **changes)
 
-    def test_refuses_wrong_action_shape_and_names(self):
+    def test_phase_action_loopholes_are_refused(self):
         steps = plan(wal=True, shm=False)
-        archive, confirm, publish = steps[3:]
+        operations_wal, operations_shm, operations_publish = steps[:3]
+        archive_main, identity_publish = steps[5:]
+        sidecar_archive = dict(action=PublicationAction.ARCHIVE_SIDECAR)
+        cases = {
+            "publish_at_main_archive_phase": (
+                archive_main,
+                dict(action=PublicationAction.PUBLISH_MAIN),
+            ),
+            "main_archive_at_publish_phase": (
+                identity_publish,
+                dict(action=PublicationAction.ARCHIVE_MAIN),
+            ),
+            "main_archive_step_moved_to_publish_phase": (
+                archive_main,
+                dict(phase=JournalPhase.IDENTITY_PUBLISHED),
+            ),
+            "publish_step_moved_to_main_archive_phase": (
+                identity_publish,
+                dict(phase=JournalPhase.IDENTITY_MAIN_ARCHIVED),
+            ),
+            "main_archive_for_operations": (
+                operations_publish,
+                dict(action=PublicationAction.ARCHIVE_MAIN),
+            ),
+            "operations_wal_archive_ma7": (
+                operations_wal,
+                dict(
+                    sidecar_archive,
+                    moved=identity(22),
+                    maintenance_name="operations-flow.db-wal.archived",
+                ),
+            ),
+            "operations_shm_archive_ma7": (
+                operations_shm,
+                dict(
+                    sidecar_archive,
+                    moved=identity(23),
+                    maintenance_name="operations-flow.db-shm.archived",
+                ),
+            ),
+        }
+        for label, (step, changes) in cases.items():
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(ValidationError, "step_phase"):
+                    self.rebuild(step, **changes)
+
+    def test_refuses_wrong_action_shape_and_names(self):
+        archive, confirm, archive_main, publish = plan(wal=True, shm=False)[3:]
         cases = (
-            (publish, dict(action=PublicationAction.CONFIRM_SIDECAR_ABSENT)),
-            (archive, dict(action=PublicationAction.PUBLISH_MAIN)),
+            (archive, dict(action=PublicationAction.CONFIRM_SIDECAR_ABSENT)),
             (confirm, dict(moved=identity(13))),
+            (archive_main, dict(moved=None)),
+            (publish, dict(moved=None)),
         )
         for step, changes in cases:
             with self.subTest(changes=changes):
@@ -357,6 +426,9 @@ class PublicationStepTest(unittest.TestCase):
             (archive, dict(maintenance_name="identity-flow.db.stage")),
             (archive, dict(maintenance_name=None)),
             (confirm, dict(maintenance_name="identity-flow.db-shm.archived")),
+            (archive_main, dict(maintenance_name="identity-flow.db.stage")),
+            (archive_main, dict(maintenance_name=None)),
+            (publish, dict(maintenance_name="identity-flow.db.archived")),
             (publish, dict(maintenance_name="operations-flow.db.stage")),
             (publish, dict(name="flow.db-wal")),
         )
@@ -365,20 +437,25 @@ class PublicationStepTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "step_name"):
                     self.rebuild(step, **changes)
 
-    def test_publish_replacement_matches_store_contract(self):
-        operations, identity_step = plan()[2], plan()[5]
-        for step, replaced in ((operations, identity(99)), (identity_step, None)):
-            with self.subTest(store=step.store):
+    def test_no_effect_may_replace(self):
+        steps = plan(wal=True, shm=False)
+        for step in steps:
+            if step.action is PublicationAction.CONFIRM_SIDECAR_ABSENT:
+                continue
+            with self.subTest(phase=step.phase):
                 with self.assertRaisesRegex(ValidationError, "step_inconsistent"):
-                    self.rebuild(step, replaced=replaced)
+                    self.rebuild(step, replaced=identity(99))
 
     def test_refuses_aliased_directories_and_objects(self):
-        archive, _, publish = plan(wal=True, shm=False)[3:]
-        with self.assertRaisesRegex(ValidationError, "step_directories"):
-            self.rebuild(publish, maintenance_directory=identity(10))
+        archive, _, archive_main, publish = plan(wal=True, shm=False)[3:]
+        for step in (archive_main, publish):
+            with self.subTest(phase=step.phase):
+                with self.assertRaisesRegex(ValidationError, "step_directories"):
+                    self.rebuild(step, maintenance_directory=identity(10))
         cases = (
-            (publish, dict(moved=identity(11))),
-            (publish, dict(replaced=identity(30))),
+            (publish, dict(moved=identity(10))),
+            (archive_main, dict(moved=identity(30))),
+            (archive_main, dict(moved=identity(10))),
             (archive, dict(moved=identity(10))),
             (archive, dict(moved=identity(30))),
         )
@@ -388,9 +465,11 @@ class PublicationStepTest(unittest.TestCase):
                     self.rebuild(step, **changes)
 
     def test_refuses_cross_volume_effect(self):
-        publish = plan()[5]
-        with self.assertRaisesRegex(ValidationError, "volume_mismatch"):
-            self.rebuild(publish, moved=identity(40, volume=8))
+        archive_main, publish = plan()[5:]
+        for step, moved in ((archive_main, 11), (publish, 40)):
+            with self.subTest(phase=step.phase):
+                with self.assertRaisesRegex(ValidationError, "volume_mismatch"):
+                    self.rebuild(step, moved=identity(moved, volume=8))
 
 
 class ErrorContractTest(unittest.TestCase):
