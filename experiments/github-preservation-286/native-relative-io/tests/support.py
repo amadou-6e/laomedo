@@ -7,6 +7,8 @@ from relative_io.native import OwnedHandle
 from relative_io.models import (
     ArchiveCase,
     ArchiveReport,
+    FrozenCopyCase,
+    FrozenCopyReport,
     InplaceCase,
     InplaceReport,
     Observation,
@@ -17,6 +19,7 @@ from relative_io.models import (
 from relative_io.settings import (
     ARCHIVE_CASES,
     CASES,
+    FROZEN_CASES,
     INPLACE_CASES,
     REPLACEMENT_CASES,
 )
@@ -237,6 +240,114 @@ def inplace_report(changes=None, lifecycle=None):
                 lifecycle.get(case),
             )
             for case in INPLACE_CASES
+        ),
+    )
+
+
+def frozen_report(changes=None, lifecycle=None, sqlite_version="3.45.3"):
+    """Synthetic frozen-copy-v1 report; `changes` maps case -> fact overrides.
+
+    Defaults are hand-written hypothetical facts (copy feasible, SQLite open
+    refused with CANTOPEN), not observations and not read from the model.
+    """
+    ok, absent = "succeeded", "absent"
+    source = {
+        "m_created": ok,
+        "source_initialized": ok,
+        "source_journal_name": absent,
+        "source_wal_name": absent,
+        "source_shm_name": absent,
+        "m_open": ok,
+        "m_identity_matches_created": True,
+        "m_held_end_of_file": 2048,
+        "m_size_within_limit": True,
+        "m_read": ok,
+        "m_read_length": 2048,
+    }
+    sidecars = {
+        f"{copy}_{kind}_{phase}": absent
+        for copy in ("snapshot", "backup")
+        for kind in ("journal", "wal", "shm")
+        for phase in ("before", "after_backup", "after_verify")
+    }
+    checks = {
+        f"{copy}_{check}": True
+        for copy in ("snapshot", "backup")
+        for check in (
+            "integrity_ok",
+            "foreign_keys_ok",
+            "schema_matches",
+            "account_rows_match",
+            "flow_rows_match",
+        )
+    }
+    defaults = {
+        "held_copy_backup": {
+            **source,
+            **sidecars,
+            **checks,
+            "snapshot_create": ok,
+            "snapshot_write": ok,
+            "snapshot_identity_distinct": True,
+            "snapshot_same_volume": True,
+            "snapshot_close": ok,
+            "snapshot_bytes_equal": True,
+            "backup_create": ok,
+            "backup_identity_distinct": True,
+            "backup_same_volume": True,
+            "backup": ok,
+            "backup_callbacks": 4,
+            "snapshot_identity_after_backup": True,
+            "backup_identity_after_backup": True,
+            "snapshot_verify": ok,
+            "snapshot_account_count": 2,
+            "snapshot_flow_count": 3,
+            "backup_verify": ok,
+            "backup_account_count": 2,
+            "backup_flow_count": 3,
+            "snapshot_name_label": "S",
+            "backup_name_label": "B",
+            "snapshot_identity_final": True,
+            "backup_identity_final": True,
+            "snapshot_end_of_file_final": 2048,
+            "backup_end_of_file_final": 2048,
+            "m_rewind": ok,
+            "m_bytes_unchanged": True,
+            "m_identity_unchanged": True,
+            "m_end_of_file_unchanged": True,
+            "main_name_label": "M",
+        },
+        "held_original_sqlite_refused": {
+            **source,
+            "native_reader_open": "winerror:32",
+            "sqlite_connect": "sqlite:14",
+            "sqlite_query": None,
+            "m_rewind": ok,
+            "m_bytes_unchanged": True,
+            "m_identity_unchanged": True,
+            "main_name_label": "M",
+            "source_journal_after": absent,
+            "source_wal_after": absent,
+            "source_shm_after": absent,
+        },
+    }
+    for case, facts in (changes or {}).items():
+        defaults[case].update(facts)
+    lifecycle = lifecycle or {}
+    return FrozenCopyReport(
+        protocol="frozen-copy-v1",
+        source_sha256={"frozen_copy.py": "0" * 64},
+        python="3.12.13",
+        sqlite_version=sqlite_version,
+        windows_build=19045,
+        cases=tuple(
+            FrozenCopyCase(
+                case,
+                "laomedo-286-frozen-copy-abc",
+                {key: defaults[case][key] for key in FrozenCopyCase.FACTS[case]},
+                lifecycle.get(case),
+            )
+            for case in FROZEN_CASES
         ),
     )
 

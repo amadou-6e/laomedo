@@ -73,6 +73,39 @@ by the custody candidate or production.
   - `StandardFacts.end_of_file`
   - `InplaceCase`/`InplaceReport`
 
+- **`frozen-copy-v1`** (`FROZEN-COPY-PROTOCOL.md`, `frozen_copy.py`):
+  - protocol approved for source authoring through `2fe8f650` (73b2d921)
+  - **source newly authored, fully unreviewed (reviewer pending); all checks
+    UNRUN by the author; coordinator 122 pure tests and formatter (25 files)
+    pass; no native or SQLite collection exists**
+  - two cases, each in a fresh `laomedo-286-frozen-copy-` root:
+    `held_copy_backup` and `held_original_sqlite_refused`
+  - SQLite is imported lazily inside an admitted case. It builds the literal
+    rollback-journal fixture in the empty owned M, then touches only copies;
+    SQLite's own `-journal` create/delete inside the fresh fixture is the only
+    deletion effect, disclosed by the protocol
+  - not global ID-3 resolution: no WAL/SHM, recovery, mappings, other process,
+    old launcher, durability, custody, publication or migration claim;
+    `migration_ready` is always false
+
+  **Objects and methods (`frozen_copy.py`, class-only):**
+  - `BackupBudget(clock)`: backup progress callback; raises
+    `FixtureBudgetExceeded` after 64 callbacks or 10 s, only between page batches
+  - `FrozenCopyProtocol.main()` refuses arguments/runtime before IO; `run()` and
+    `run_case(case)` follow `ArchiveProtocol`
+  - `uri(path, mode)`: exact local-drive `as_uri()` + encoded `mode=ro|rw`,
+    single Windows `url2pathname` roundtrip; refuses `FixtureUriRefused` first
+  - `open` (connect, `timeout=0`, close registered at once), `configure`
+    (memory temp store, compile `TEMP_STORE` 1/2/3, else
+    `FixtureSqliteRefused`), `connect` = both
+  - `initialize_source`, `backup_copy`, `verify` each close every connection
+    through their own `ExitStack`
+  - `hold_source` (steps 1-5), `recheck_main` (step 9), `sidecars`,
+    `create_empty`, `identity_at`, `sqlite_control`
+  - shared changes: `step_code` adds `sqlite:N` from an integer
+    `sqlite_errorcode`; fixed names added to `FIXTURE_NAMES`;
+    `FrozenCopyCase`/`FrozenCopyReport` in `models.py`; three errors in `errors.py`
+
 The "deletion" exclusion below applies to relative-io-v1 and archive-publish-v1.
 Existing native observation JSON files are immutable history. Current module
 source hashes change with this edit.
@@ -191,6 +224,7 @@ only or functions only.
 | `native.py` | `NativeApi`, `OwnedHandle`, `HeldDirectory` | lazily bound kernel32/ntdll prototypes; close-once handle lifetime; relative child open/create; identity/tag/standard queries; read/write; non-replacing relative move |
 | `runner.py` | `RelativeIoProtocol` | creates one fresh fixture, runs the fixed cases, prints the report |
 | `fixture_steps.py` | `open_admitted_fixture`, `attempt`, `step_code`, `create_synthetic`, `locate` | function-only shared fixture steps: root admitted before child creation, safe step codes, synthetic creation, safe labels |
+| `frozen_copy.py` | `BackupBudget`, `FrozenCopyProtocol` | Two-case runner for `FROZEN-COPY-PROTOCOL.md`; no arguments; lazy SQLite import; every connection closed on every path. Source fully unreviewed (reviewer pending); 122 pure tests pass; no collection. |
 | `inplace.py` | `InplaceProtocol` | Six-case runner for `INPLACE-PROTOCOL.md`; no arguments; fresh admitted root per case; `control` closes unexpected successful opens without writing. Source approved through 3208f74c; 85 pure tests pass; narrow native evidence approved through f881af7c. |
 | `archive.py` | `ArchiveProtocol` | archive-publish-v1: one fresh root per case (see `ARCHIVE-PROTOCOL.md`) |
 | `replacement.py` | `ReplacementProtocol` | replace-target-v1: one fresh root per case, records safe facts and derived answers (see `REPLACEMENT-PROTOCOL.md`) |

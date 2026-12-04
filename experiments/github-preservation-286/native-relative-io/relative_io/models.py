@@ -8,8 +8,16 @@ from relative_io.settings import (
     ARCHIVE_CASES,
     ARCHIVE_FACT_PATTERN,
     CASES,
+    ACCOUNT_ROWS,
+    BACKUP_MAX_CALLBACKS,
     ERROR_SHARING_VIOLATION,
     FILE_ATTRIBUTE_DIRECTORY,
+    FLOW_ROWS,
+    FROZEN_CASES,
+    FROZEN_FACT_PATTERN,
+    MAX_FIXTURE_BYTES,
+    SQLITE_CANTOPEN,
+    SQLITE_VERSION_PATTERN,
     GROW_STAGE_PAYLOAD,
     INPLACE_CASES,
     INPLACE_FACT_PATTERN,
@@ -781,6 +789,359 @@ class InplaceReport:
             existing_reader_blocks=self.existing_reader_blocks,
             existing_writer_blocks=self.existing_writer_blocks,
             sidecar_name_reserved=self.sidecar_name_reserved,
+            migration_ready=self.migration_ready,
+        )
+        return json.dumps(payload, indent=2)
+
+
+@dataclass(frozen=True)
+class FrozenCopyCase:
+    """One frozen-copy-v1 case: fixed ordered fact keys with safe values only.
+
+    Booleans, labels (M/S/B/other/absent), "succeeded", raw codes (including
+    sqlite:N extended codes), None when not reached; non-negative int64 values
+    ONLY at the named length/count facts. Never paths, IDs, digests or rows.
+    """
+
+    SOURCE_FACTS = (
+        "m_created",
+        "source_initialized",
+        "source_journal_name",
+        "source_wal_name",
+        "source_shm_name",
+        "m_open",
+        "m_identity_matches_created",
+        "m_held_end_of_file",
+        "m_size_within_limit",
+        "m_read",
+        "m_read_length",
+    )
+    BEFORE_COPY_SIDECARS = (
+        "snapshot_journal_before",
+        "snapshot_wal_before",
+        "snapshot_shm_before",
+        "backup_journal_before",
+        "backup_wal_before",
+        "backup_shm_before",
+    )
+    AFTER_BACKUP_SIDECARS = (
+        "snapshot_journal_after_backup",
+        "snapshot_wal_after_backup",
+        "snapshot_shm_after_backup",
+        "backup_journal_after_backup",
+        "backup_wal_after_backup",
+        "backup_shm_after_backup",
+    )
+    AFTER_VERIFY_SIDECARS = (
+        "snapshot_journal_after_verify",
+        "snapshot_wal_after_verify",
+        "snapshot_shm_after_verify",
+        "backup_journal_after_verify",
+        "backup_wal_after_verify",
+        "backup_shm_after_verify",
+    )
+    FACTS = {
+        "held_copy_backup": (
+            *SOURCE_FACTS,
+            "snapshot_create",
+            "snapshot_write",
+            "snapshot_identity_distinct",
+            "snapshot_same_volume",
+            "snapshot_close",
+            "snapshot_bytes_equal",
+            "backup_create",
+            "backup_identity_distinct",
+            "backup_same_volume",
+            *BEFORE_COPY_SIDECARS,
+            "backup",
+            "backup_callbacks",
+            *AFTER_BACKUP_SIDECARS,
+            "snapshot_identity_after_backup",
+            "backup_identity_after_backup",
+            "snapshot_verify",
+            "snapshot_integrity_ok",
+            "snapshot_foreign_keys_ok",
+            "snapshot_schema_matches",
+            "snapshot_account_rows_match",
+            "snapshot_flow_rows_match",
+            "snapshot_account_count",
+            "snapshot_flow_count",
+            "backup_verify",
+            "backup_integrity_ok",
+            "backup_foreign_keys_ok",
+            "backup_schema_matches",
+            "backup_account_rows_match",
+            "backup_flow_rows_match",
+            "backup_account_count",
+            "backup_flow_count",
+            *AFTER_VERIFY_SIDECARS,
+            "snapshot_name_label",
+            "backup_name_label",
+            "snapshot_identity_final",
+            "backup_identity_final",
+            "snapshot_end_of_file_final",
+            "backup_end_of_file_final",
+            "m_rewind",
+            "m_bytes_unchanged",
+            "m_identity_unchanged",
+            "m_end_of_file_unchanged",
+            "main_name_label",
+        ),
+        "held_original_sqlite_refused": (
+            *SOURCE_FACTS,
+            "native_reader_open",
+            "sqlite_connect",
+            "sqlite_query",
+            "m_rewind",
+            "m_bytes_unchanged",
+            "m_identity_unchanged",
+            "main_name_label",
+            "source_journal_after",
+            "source_wal_after",
+            "source_shm_after",
+        ),
+    }
+    INTEGER_FACTS = frozenset(
+        {
+            "m_held_end_of_file",
+            "m_read_length",
+            "backup_callbacks",
+            "snapshot_account_count",
+            "snapshot_flow_count",
+            "backup_account_count",
+            "backup_flow_count",
+            "snapshot_end_of_file_final",
+            "backup_end_of_file_final",
+        }
+    )
+
+    case: str
+    fixture_name: str | None
+    facts: dict
+    lifecycle_error_type: str | None = None
+    lifecycle_winerror: int | None = None
+
+    def __post_init__(self) -> None:
+        """Fixed case and keys; integers only at named keys; structured strings."""
+        if self.case not in FROZEN_CASES:
+            raise ValueError("frozen_case_unknown")
+        if tuple(self.facts) != self.FACTS[self.case]:
+            raise ValueError("frozen_facts_unknown")
+        for key, value in self.facts.items():
+            if value is None:
+                continue
+            if key in self.INTEGER_FACTS:
+                if type(value) is not int or not 0 <= value < 1 << 63:
+                    raise ValueError("frozen_fact_unsafe")
+            elif type(value) is bool:
+                continue
+            elif type(value) is not str or not re.fullmatch(FROZEN_FACT_PATTERN, value):
+                raise ValueError("frozen_fact_unsafe")
+
+
+@dataclass(frozen=True)
+class FrozenCopyReport:
+    """frozen-copy-v1 report: observed facts and narrow derived labels.
+
+    "collected" means every required fact was recorded, never a safety pass;
+    migration_ready is always False.
+    """
+
+    # Exact expected values of every non-length fact for the positive label.
+    SOURCE_EXPECTED = {
+        "m_created": "succeeded",
+        "source_initialized": "succeeded",
+        "source_journal_name": "absent",
+        "source_wal_name": "absent",
+        "source_shm_name": "absent",
+        "m_open": "succeeded",
+        "m_identity_matches_created": True,
+        "m_size_within_limit": True,
+        "m_read": "succeeded",
+    }
+    COPY_EXPECTED = {
+        **SOURCE_EXPECTED,
+        "snapshot_create": "succeeded",
+        "snapshot_write": "succeeded",
+        "snapshot_identity_distinct": True,
+        "snapshot_same_volume": True,
+        "snapshot_close": "succeeded",
+        "snapshot_bytes_equal": True,
+        "backup_create": "succeeded",
+        "backup_identity_distinct": True,
+        "backup_same_volume": True,
+        **dict.fromkeys(FrozenCopyCase.BEFORE_COPY_SIDECARS, "absent"),
+        "backup": "succeeded",
+        **dict.fromkeys(FrozenCopyCase.AFTER_BACKUP_SIDECARS, "absent"),
+        "snapshot_identity_after_backup": True,
+        "backup_identity_after_backup": True,
+        "snapshot_verify": "succeeded",
+        "snapshot_integrity_ok": True,
+        "snapshot_foreign_keys_ok": True,
+        "snapshot_schema_matches": True,
+        "snapshot_account_rows_match": True,
+        "snapshot_flow_rows_match": True,
+        "snapshot_account_count": len(ACCOUNT_ROWS),
+        "snapshot_flow_count": len(FLOW_ROWS),
+        "backup_verify": "succeeded",
+        "backup_integrity_ok": True,
+        "backup_foreign_keys_ok": True,
+        "backup_schema_matches": True,
+        "backup_account_rows_match": True,
+        "backup_flow_rows_match": True,
+        "backup_account_count": len(ACCOUNT_ROWS),
+        "backup_flow_count": len(FLOW_ROWS),
+        **dict.fromkeys(FrozenCopyCase.AFTER_VERIFY_SIDECARS, "absent"),
+        "snapshot_name_label": "S",
+        "backup_name_label": "B",
+        "snapshot_identity_final": True,
+        "backup_identity_final": True,
+        "m_rewind": "succeeded",
+        "m_bytes_unchanged": True,
+        "m_identity_unchanged": True,
+        "m_end_of_file_unchanged": True,
+        "main_name_label": "M",
+    }
+    CONTROL_EXPECTED = {
+        **SOURCE_EXPECTED,
+        "native_reader_open": f"winerror:{ERROR_SHARING_VIOLATION}",
+        "m_rewind": "succeeded",
+        "m_bytes_unchanged": True,
+        "m_identity_unchanged": True,
+        "main_name_label": "M",
+        "source_journal_after": "absent",
+        "source_wal_after": "absent",
+        "source_shm_after": "absent",
+    }
+
+    protocol: str
+    source_sha256: dict
+    python: str
+    sqlite_version: str | None
+    windows_build: int
+    cases: tuple[FrozenCopyCase, ...]
+
+    def __post_init__(self) -> None:
+        """Require every fixed case once, in order, and a safe SQLite version."""
+        if tuple(c.case for c in self.cases) != FROZEN_CASES:
+            raise ValueError("report_cases_incomplete")
+        if self.sqlite_version is not None and (
+            type(self.sqlite_version) is not str
+            or not re.fullmatch(SQLITE_VERSION_PATTERN, self.sqlite_version)
+        ):
+            raise ValueError("report_sqlite_version_unsafe")
+
+    def facts(self, case: str) -> dict:
+        """The recorded facts of one case."""
+        return next(c.facts for c in self.cases if c.case == case)
+
+    @staticmethod
+    def primary_sqlite_code(value) -> int | None:
+        """Primary result code (low byte) of a recorded sqlite:N fact, else None."""
+        if type(value) is not str:
+            return None
+        match = re.fullmatch(r"sqlite:([0-9]+)", value)
+        return int(match.group(1)) & 0xFF if match else None
+
+    def query_exempt(self) -> bool:
+        """The control query is known not-attempted after a primary CANTOPEN connect."""
+        facts = self.facts("held_original_sqlite_refused")
+        return (
+            self.primary_sqlite_code(facts["sqlite_connect"]) == SQLITE_CANTOPEN
+            and facts["sqlite_query"] is None
+        )
+
+    @property
+    def status(self) -> str:
+        """Collected only if every required fact is present without lifecycle error."""
+        for case in self.cases:
+            if case.lifecycle_error_type is not None:
+                return "incomplete"
+            for key, value in case.facts.items():
+                if value is None and not (
+                    key == "sqlite_query"
+                    and case.case == "held_original_sqlite_refused"
+                    and self.query_exempt()
+                ):
+                    return "incomplete"
+        return "collected"
+
+    @staticmethod
+    def matches(facts: dict, expected: dict) -> bool:
+        """Every expected fact equal with the exact type; lengths bounded and equal."""
+        exact = all(
+            type(facts[key]) is type(value) and facts[key] == value
+            for key, value in expected.items()
+        )
+        lengths = (facts["m_held_end_of_file"], facts["m_read_length"])
+        return (
+            exact
+            and all(type(length) is int for length in lengths)
+            and 0 < lengths[0] == lengths[1] <= MAX_FIXTURE_BYTES
+        )
+
+    @property
+    def backup_access_feasible(self) -> str:
+        """yes only with every copy step, absence, rebinding, schema and row fact."""
+        case = next(c for c in self.cases if c.case == "held_copy_backup")
+        facts = case.facts
+        callbacks = facts["backup_callbacks"]
+        copy_lengths = (
+            facts["snapshot_end_of_file_final"],
+            facts["backup_end_of_file_final"],
+        )
+        if (
+            case.lifecycle_error_type is None
+            and self.matches(facts, self.COPY_EXPECTED)
+            and type(callbacks) is int
+            and 1 <= callbacks <= BACKUP_MAX_CALLBACKS
+            and all(
+                type(length) is int and length == facts["m_read_length"]
+                for length in copy_lengths
+            )
+        ):
+            return "yes"
+        return "unclassified"
+
+    @property
+    def sqlite_open_refused(self) -> str:
+        """refused_unattributed only with primary CANTOPEN, native 32, M unchanged.
+
+        Never attributes the SQLite failure to sharing; other codes, missing
+        codes and unexpected successes are unclassified.
+        """
+        case = next(c for c in self.cases if c.case == "held_original_sqlite_refused")
+        facts = case.facts
+        if case.lifecycle_error_type is not None or not self.matches(
+            facts, self.CONTROL_EXPECTED
+        ):
+            return "unclassified"
+        connect, query = facts["sqlite_connect"], facts["sqlite_query"]
+        connect_refused = (
+            self.primary_sqlite_code(connect) == SQLITE_CANTOPEN and query is None
+        )
+        query_refused = (
+            connect == "succeeded"
+            and self.primary_sqlite_code(query) == SQLITE_CANTOPEN
+        )
+        return (
+            "refused_unattributed"
+            if connect_refused or query_refused
+            else ("unclassified")
+        )
+
+    @property
+    def migration_ready(self) -> bool:
+        """This fixture can never establish migration readiness."""
+        return False
+
+    def to_json(self) -> str:
+        """Serialize safe fields and derived labels; no paths, IDs or contents."""
+        payload = asdict(self)
+        payload.update(
+            status=self.status,
+            backup_access_feasible=self.backup_access_feasible,
+            sqlite_open_refused=self.sqlite_open_refused,
             migration_ready=self.migration_ready,
         )
         return json.dumps(payload, indent=2)

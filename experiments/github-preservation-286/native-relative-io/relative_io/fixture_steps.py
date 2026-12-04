@@ -47,6 +47,9 @@ def step_code(error: Exception) -> str:
         return format_status(error.status)
     if isinstance(error, OSError) and getattr(error, "winerror", None) is not None:
         return f"winerror:{error.winerror}"
+    sqlite_code = getattr(error, "sqlite_errorcode", None)
+    if type(sqlite_code) is int and sqlite_code >= 0:
+        return f"sqlite:{sqlite_code}"
     return "error:" + type(error).__name__
 
 

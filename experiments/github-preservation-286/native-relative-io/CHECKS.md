@@ -290,3 +290,57 @@ evidence review 2861961f approves this narrow interpretation at f881af7c; IE-1
 status and IE-3 wording corrected here. The reviewer checked internal consistency
 without recomputing hashes (IE-2) or inspecting fixture directories (IE-4).
 No executable or observation change; no production extraction, personal apply or merge.
+
+## frozen-copy-v1 source authored - checks UNRUN
+
+File-only session 4e1178e7 implemented the approved `FROZEN-COPY-PROTOCOL.md`
+(73b2d921): new `relative_io/frozen_copy.py` (`BackupBudget`,
+`FrozenCopyProtocol`), `FrozenCopyCase`/`FrozenCopyReport` in `models.py`,
+`FixtureBudgetExceeded`/`FixtureUriRefused`/`FixtureSqliteRefused` in
+`errors.py`, fixed names/oracle/budget in `settings.py`, and `sqlite:N` in
+`fixture_steps.step_code`. Tests: new `test_frozen_copy.py`, `frozen_report` in
+`tests/support.py`, an inertness check with `sqlite3` blocked in `test_inert.py`,
+and the `test_utils.py` rejection example changed from the now-admitted
+`flow.db-shm` to the unlisted `flow.db.snapshot-tmp`. No `native.py` change.
+
+**Status:**
+- **Pure tests (existing 85 plus new) and Black:** UNRUN by the author.
+- **Native/SQLite collection:** not performed; not authorized before source review.
+- **Source review:** fully unreviewed; reviewer pending.
+
+Author-noted limits for review:
+- `uri()` uses `nturl2path.url2pathname` (Windows semantics on any host) and
+  refuses a lowercase drive letter, because the roundtrip uppercases it.
+- `TEMP_STORE` must appear exactly once in `PRAGMA compile_options`; a build
+  that omits it is refused (fail-closed).
+- The negative case treats a setup failure after an unexpected connect as a
+  lifecycle error (query unreached, report incomplete), not a fact key.
+- A failed check after any stop leaves M's step-9 recheck unrecorded; the
+  case is then incomplete, not feasible.
+- The budget is checked only between page batches; it is not a hard timeout.
+- The fresh-backup ID is taken at `FILE_CREATE` and rebound after backup and
+  verification through attributes-only opens by name; SQLite itself opens by
+  path, so ancestor custody stays unproved.
+
+Not global ID-3 resolution. WAL/recovery, mappings, the old launcher, other
+processes, P3/P5/P6/P7a/P8, durability, global journal, private acceptance,
+adoption and apply all remain INCOMPLETE.
+
+## Frozen-copy coordinator source checkpoint
+
+Coordinator inspected every new/changed executable and test file. Preserved the
+shared step_code priority for native NT/Win32 errors before optional SQLite
+metadata. Added a zero-length source refusal and final snapshot/backup EOF facts;
+positive feasibility requires both copy lengths equal M's admitted/read length.
+Updated fake metadata and hand-written report facts, with no mirrored production
+assertions or retired-state setup. No native.py primitive changed.
+
+Actual Python3.12.13 supporting checks: unittest discover -s tests -t . -q:
+122 PASS, 0.163s, no skips. Pinned Black26.10.1 --no-cache --workers1 .:
+three files formatted, then --check --diff --no-cache --workers1 . PASS25files.
+git diff --check PASS. Fake SQLite/native APIs only; no SQLite connection,
+DLL initialization, native collection or production run is acceptance-tested
+by these pure checks. No retained observation JSON was changed.
+
+Source remains fully unreviewed — reviewer pending. Complete source and test
+coverage must be obtained independently before any fresh frozen-copy collection.

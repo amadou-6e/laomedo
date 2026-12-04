@@ -4,6 +4,7 @@ import pickle
 import unittest
 
 from relative_io.errors import FixtureNameRefused, NativeStatusError
+from relative_io.fixture_steps import step_code
 from relative_io.settings import FIXTURE_NAMES
 from relative_io.utils import admit_component, format_status, nt_status, nt_success
 
@@ -27,7 +28,7 @@ class AdmitComponentTest(unittest.TestCase):
             "fixture-move.txt\x00",
             "FIXTURE-MOVE.TXT",
             "langflow.db",
-            "flow.db-shm",
+            "flow.db.snapshot-tmp",
             "x" * 300,
             None,
         ):
@@ -44,6 +45,12 @@ class AdmitComponentTest(unittest.TestCase):
 
 
 class StatusTest(unittest.TestCase):
+    def test_win32_error_keeps_priority_over_optional_sqlite_metadata(self):
+        error = OSError()
+        error.winerror = 32
+        error.sqlite_errorcode = 14
+        self.assertEqual(step_code(error), "winerror:32")
+
     def test_signed_and_unsigned_forms_normalise(self):
         collision = 0xC0000035
         self.assertEqual(nt_status(collision - (1 << 32)), collision)

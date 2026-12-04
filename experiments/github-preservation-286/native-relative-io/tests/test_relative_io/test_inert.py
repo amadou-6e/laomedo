@@ -23,6 +23,7 @@ MODULES = (
     "relative_io.fixture_steps",
     "relative_io.archive",
     "relative_io.inplace",
+    "relative_io.frozen_copy",
 )
 
 
@@ -113,6 +114,39 @@ class InertTest(unittest.TestCase):
                 self.assertEqual(payload["code"], code)
                 self.assertEqual(payload["protocol"], "inplace-copy-v1")
                 self.assertNotIn("any", output.getvalue())
+
+    def test_frozen_copy_import_and_refusals_never_initialize_sqlite(self):
+        """sqlite3 is blocked: import, argument and runtime refusal never need it."""
+        saved = sys.modules.pop("relative_io.frozen_copy", None)
+        try:
+            with ExitStack() as stack:
+                self.guard(stack)
+                stack.enter_context(patch.dict(sys.modules, {"sqlite3": None}))
+                module = importlib.import_module("relative_io.frozen_copy")
+                for argv, patched, code in (
+                    (["C:\\any\\path"], None, "no_arguments_allowed"),
+                    ([], "posix", "native_runtime_unsupported"),
+                ):
+                    output = io.StringIO()
+                    with self.subTest(code=code), ExitStack() as inner:
+                        if patched:
+                            inner.enter_context(
+                                patch("relative_io.native.os.name", patched)
+                            )
+                        else:
+                            inner.enter_context(
+                                patch.object(module, "NativeApi", forbidden)
+                            )
+                        inner.enter_context(redirect_stdout(output))
+                        self.assertEqual(module.FrozenCopyProtocol.main(argv), 2)
+                        payload = json.loads(output.getvalue())
+                        self.assertEqual(payload["code"], code)
+                        self.assertEqual(payload["protocol"], "frozen-copy-v1")
+                        self.assertNotIn("any", output.getvalue())
+        finally:
+            sys.modules.pop("relative_io.frozen_copy", None)
+            if saved is not None:
+                sys.modules["relative_io.frozen_copy"] = saved
 
     def test_unsupported_runtime_refuses_before_any_io(self):
         from relative_io.runner import RelativeIoProtocol

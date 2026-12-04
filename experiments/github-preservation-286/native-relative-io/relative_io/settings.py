@@ -17,6 +17,16 @@ ARCHIVE_STAGE_NAME = "identity-flow.db.stage"
 ARCHIVED_MAIN_NAME = "identity-flow.db.archived"
 # inplace-copy-v1 reservation control name (INPLACE-PROTOCOL.md case 6).
 WAL_GUARD_NAME = "flow.db-wal"
+# frozen-copy-v1 names (FROZEN-COPY-PROTOCOL.md); sidecars observed only.
+SNAPSHOT_NAME = "flow.db.snapshot"
+BACKUP_NAME = "flow.db.backup"
+SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
+SOURCE_SIDECAR_NAMES = tuple(ARCHIVE_MAIN_NAME + s for s in SIDECAR_SUFFIXES)
+COPY_SIDECAR_NAMES = tuple(
+    name + suffix
+    for name in (SNAPSHOT_NAME, BACKUP_NAME)
+    for suffix in SIDECAR_SUFFIXES
+)
 FIXTURE_NAMES = frozenset(
     {
         SOURCE_DIRECTORY,
@@ -31,6 +41,10 @@ FIXTURE_NAMES = frozenset(
         ARCHIVE_STAGE_NAME,
         ARCHIVED_MAIN_NAME,
         WAL_GUARD_NAME,
+        SNAPSHOT_NAME,
+        BACKUP_NAME,
+        *SOURCE_SIDECAR_NAMES,
+        *COPY_SIDECAR_NAMES,
     }
 )
 MOVE_PAYLOAD = b"nonsecret fixture: move\n"
@@ -81,6 +95,43 @@ INPLACE_FACT_PATTERN = (
     r"|error:[A-Za-z_][A-Za-z0-9_]*)"
 )
 MAX_COMPONENT_CHARACTERS = 255
+
+# frozen-copy-v1 (FROZEN-COPY-PROTOCOL.md); one fresh root per case.
+FROZEN_PROTOCOL = "frozen-copy-v1"
+FROZEN_PREFIX = "laomedo-286-frozen-copy-"
+FROZEN_CASES = ("held_copy_backup", "held_original_sqlite_refused")
+FROZEN_FACT_PATTERN = (
+    r"(?:M|S|B|other|absent|succeeded|0x[0-9A-F]{8}|winerror:[0-9]+"
+    r"|sqlite:[0-9]+|error:[A-Za-z_][A-Za-z0-9_]*)"
+)
+SQLITE_VERSION_PATTERN = r"[0-9]+(?:\.[0-9]+){1,3}"
+SQLITE_CANTOPEN = 14
+# Literal nonsecret oracle; DDL text has no trailing semicolon (stored form).
+ACCOUNT_DDL = "CREATE TABLE account(id INTEGER PRIMARY KEY, label TEXT NOT NULL)"
+FLOW_DDL = (
+    "CREATE TABLE flow(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL"
+    " REFERENCES account(id), name TEXT NOT NULL)"
+)
+ACCOUNT_ROWS = ((1, "alpha"), (2, "beta"))
+FLOW_ROWS = ((10, 1, "one"), (11, 2, "two"), (12, 1, "three"))
+EXPECTED_SCHEMA = (
+    ("table", "account", "account", ACCOUNT_DDL),
+    ("table", "flow", "flow", FLOW_DDL),
+)
+ACCOUNT_INSERT = "INSERT INTO account(id, label) VALUES (?, ?)"
+FLOW_INSERT = "INSERT INTO flow(id, account_id, name) VALUES (?, ?, ?)"
+SCHEMA_QUERY = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name"
+ACCOUNT_QUERY = "SELECT * FROM account ORDER BY id"
+FLOW_QUERY = "SELECT * FROM flow ORDER BY id"
+CONTROL_QUERY = "SELECT count(*) FROM sqlite_schema"
+SQLITE_PAGE_SIZE = 512
+# PRAGMA temp_store value 2 is MEMORY; compile-time TEMP_STORE 0 forces files.
+TEMP_STORE_MEMORY = 2
+TEMP_STORE_ALLOWED = frozenset({"1", "2", "3"})
+# Experiment-only backup budget, checked between single-page batches.
+BACKUP_PAGES_PER_STEP = 1
+BACKUP_MAX_CALLBACKS = 64
+BACKUP_MAX_SECONDS = 10.0
 
 CASES = (
     "fixture_root_admitted",
