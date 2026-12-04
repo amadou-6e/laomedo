@@ -10,17 +10,16 @@ filesystem code.
   evidence is in `CHECKS.md`.
 - The publication-record projection block added below implements §0 of the
   approved reconciliation design at `fea89fb5`. Implementation independently approved through `901ea24a`; coordinator tests and formatting passed as recorded in `CHECKS.md`.
+- The raw-report/classification block (below) is **unreviewed**; coordinator checks are recorded in `CHECKS.md`.
 
 ## Publication-record projection (reconciliation design §0)
 
 The design is in `../reconciliation-design/README.md` (§0, §2, §3.1, §6, §7.1–7.2).
-This block contains only two pure models and one method. These are deferred, as
-the design says:
+This projection contains only two pure models and one method. Raw reports and
+classification are a separate section below. These remain unimplemented:
 - persistence
 - IO
 - native effects
-- raw report types
-- `classify`
 - journal changes
 
 | Object / method | Outcome |
@@ -35,7 +34,7 @@ absent.
 
 **What the record is:** a description of admitted facts *as recorded*. It cannot
 prove native custody, freshness or record integrity: R is self-reported, and
-same-UUID substitution is part of P7. It grants no authority to publish, advance,
+same-UUID substitution remains a record-integrity limitation, not an asserted host-compromise guarantee. It grants no authority to publish, advance,
 continue or clear anything.
 
 The existing identity-main replacement is unchanged. From `identity_published`
@@ -44,6 +43,111 @@ onward, the old main M is in no location and survives only in the backup.
 **Tests:** `tests/test_custody/test_projection.py` uses independent literal L1–L14
 tables for four scenarios: WAL+SHM, WAL only, none, and SHM only, which the
 manifest also admits. It does not derive expectations from `expected()`.
+
+## Raw reports and classification (reconciliation design §3.2, §4)
+
+**Status:** this block is unreviewed; coordinator tests and formatting passed as recorded in `CHECKS.md`.
+
+It is pure. There is no IO, persistence, record reader/writer, transport,
+publisher, native effect or production change. **No complete recovery command
+exists.** The future, unimplemented invocation boundary would map these cases to
+`unobservable`; `classify` never sees them:
+- a missing record
+- a transport failure
+- a Pydantic parsing failure of the record, journal or report (including an
+  unsupported `version` or malformed shape)
+
+### Trust boundary
+
+`Reported*` types are **untrusted facts, validated for shape only**. They must be
+able to carry divergent facts, so they deliberately do not reuse the admission
+validators of `ArtifactObservation`/`DirectoryObservation`. They can represent:
+- `links = 2`
+- objects not exclusively held
+- reparse points or non-regular objects
+- a moved final path
+- a misplaced or unheld anchor
+- one identity at several locations
+- an absent location with non-default attributes
+
+Expectations come **only** from `self.expected(phase)`. Raw reports are never
+turned into `ExpectedLocation`s, and global name admission never stands in for a
+directory-role binding.
+
+### Objects and outcomes
+
+| Object / method | Outcome |
+|---|---|
+| `JournalRecord(version: Literal[1], operation_id, phase)` | Exp mirror of production `MaintenanceRecord`. On extraction, the caller passes the record returned by `MaintenanceJournal.read`. |
+| `ReportedDirectory` | identity, name, reparse, `local_fixed_ntfs`, `final_path_matches`, `delete_sharing_denied`, anchor, `anchor_parent`, `anchor_name`, `anchor_exclusive`, all as reported. No admission. |
+| `ReportedLocation` | directory, name, `identity \| None`, regular, reparse, `links ≥ 0`, `exclusive_held`, all as reported. No admission. |
+| `ReportedState(version: Literal[1], operation_id, identity_directory, operations_directory, maintenance_directory, locations)` | Shape only: exactly 14 locations with the fixed L1–L14 names in order. Location directories and identities are not checked here. |
+| `RecoveryClass` | `unobservable` (boundary only, never returned by `classify`), `unbound`, `record_before_staged`, `custody_changed`, `at_recorded_phase`, `effect_ahead_of_record`, `record_ahead_of_effect`, `divergent`. |
+| `PublicationRecord.classify(journal, observed)` | Pure. The first matching rule wins (see below). |
+
+### Rules in `classify`
+
+1. **`unbound`** unless all five are equal:
+   - the journal UUID
+   - the record UUID
+   - the reported UUID
+   - the record's maintenance directory name
+   - the reported maintenance directory name
+
+   The names are compared as the canonical `str(UUID)`.
+2. **`record_before_staged`** for `intent`/`backed_up`. `expected()` is never
+   called below `staged`.
+3. **`custody_changed`** if any of the three directories reports a different
+   identity, name, anchor or anchor parent, or an anchor name other than
+   `custody-anchor`; or reports reparse, not local fixed NTFS, a moved final path,
+   delete sharing not denied, or an unheld anchor.
+4. **`at_recorded_phase`** if every location matches `expected(J)`, comparing:
+   - the exact directory, name and object identity
+   - for a present object: regular, not reparse, `links == 1`, exclusively held
+   - for an expected-absent location: `regular`, `reparse` and `exclusive_held`
+     false and `links == 0`. An absent report with any other attribute is a
+     mismatch (RC-8: `divergent`, never silently normalized).
+5. **`effect_ahead_of_record`** only for J in `staged`…`identity_shm_archived`,
+   when `expected(succ)` differs from `expected(J)` and matches the report.
+6. **`record_ahead_of_effect`** only for J in
+   `operations_wal_archived`…`identity_published`, when `expected(pred)` differs
+   from `expected(J)` and matches the report.
+7. **`divergent`** otherwise.
+
+**Fixed codes only:** every outcome is a fixed enum value. No raw diagnostics
+are exposed.
+
+**At most one physical candidate:** rules 4–6 match only distinct states.
+
+**No-effect phases:** for no-effect phases, `at_recorded_phase` means only that
+the physical state matches. It is not proof that a confirm check or verification
+happened.
+
+**Scope of observation:** names outside the 14 locations (`journal.json`, the
+anchors, the journal's `<uuid4>.tmp` files) are neither enumerated nor claimed
+absent. Nothing here claims the directories are pristine.
+
+**Every class is a stopped fact.** It grants no authority to retry, advance,
+continue, verify, clear the marker, restore or delete. P1–P8, durable record
+publication, RC-5 replace semantics and record integrity remain
+unproved.
+
+### Tests
+
+`tests/test_custody/test_classification.py` covers:
+- **Physical states:** all 4 sidecar scenarios × 9 journal phases × 9 literal
+  observed states. Expected classes come from literal no-effect equivalence
+  groups, plus a fully literal 9×9 class matrix for the WAL+SHM scenario.
+- **Mutations:**
+  - duplicate identities, `links = 2`, non-exclusive, reparse, non-regular
+  - inconsistent absent reports, unknown objects, an L14 leftover, a wrong
+    location directory
+  - every directory/anchor drift
+  - each UUID binding
+  - phase boundaries and rule precedence
+- **Shape refusals:** surface as `ValidationError`.
+
+The literal tables now live in the data-only `tests/custody_support/projection_tables.py`.
 
 ## Contract position
 
@@ -80,11 +184,16 @@ meet. Every native protection remains unproved.
 5. **Ancestor substitution is detected, not prevented.** The transport
    re-resolves each held handle's final path. Any difference refuses, and the
    pending startup marker keeps the root stopped.
-6. **Hostile same-user code.** A process running with the same token can inject
-   into or terminate the maintenance process, rewrite DACLs it owns, and write
-   after handles are released. Nothing at this layer is claimed to prevent that.
-   This is the existing open apply prerequisite (P7). It keeps apply disabled.
-   It is not a reason to narrow the contract.
+6. **Threat-source distinction (TM-1).** The canonical node contract requires
+   proven OS-level writer/mapping/sidecar exclusion and isolation of untrusted
+   graph code. Production maintenance README also identifies filesystem
+   substitution races as an apply prerequisite. These are required engineering
+   proofs (P7a). Arbitrary hostile host code using the owner's account, including
+   process injection or DACL takeover, is a broader threat (P7b): the canonical
+   contract does not state it, and our earlier text incorrectly called it an
+   existing requirement. No guarantee or owner acceptance of P7b is asserted.
+   Its classification remains unresolved; it does not invent an extra gate now.
+   All canonical requirements remain, and apply stays disabled pending proofs.
 
 ### What the pure models can and cannot establish
 
@@ -222,7 +331,8 @@ There is no publisher, no marker-clear API and no restore API.
 | P4 | Empty-leaf bootstrap (create relative to the root, anchor, then check the reparse tag). Detect-and-refuse only; the window before the anchor exists is not prevented. |
 | P5 | Root-chain acquisition and parent binding of the store/maintenance directories. These are not modeled here. |
 | P6 | Durability, power loss, paired reconciliation, ACL verification by handle, capacity. |
-| P7 | Hostile same-user resistance (existing contract prerequisite). |
+| P7a | Filesystem substitution affecting admitted custody: required detection/refusal and exclusion proofs, including path/ancestor/record binding. |
+| P7b | Arbitrary same-account host compromise (injection/DACL takeover): not stated in the canonical contract; no guarantee or owner acceptance asserted, classification unresolved. |
 | P8 | Sidecar re-creation between the absence check and publication by non-SQLite same-user code. v1.3 covers SQLite clients only. |
 
 ## Checks
@@ -262,3 +372,13 @@ file name to the record's directory roles. Future report/classification consumer
 must obtain expectations through that method, never construct them from raw input.
 Raw observations use distinct Reported* types. A standalone ExpectedLocation does
 not establish custody or a directory role.
+
+
+TM-1 source check: canonical node contract lines169-214 and317-406 requires
+writer exclusion and broker/worker isolation; decision0009 is about live GitHub
+selection and grants, with no arbitrary-host-compromise requirement. A full grep
+of the canonical contract found no injection/DACL/malware requirement. Production
+maintenance README47-49 addresses filesystem substitution, not generic host
+compromise. This corrects an experimental attribution error, not the requirements.
+The model's self-reported R remains no proof of record authenticity; native
+record custody and all required exclusion/isolation acceptance remain unproved.

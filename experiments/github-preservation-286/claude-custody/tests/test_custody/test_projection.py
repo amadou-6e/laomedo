@@ -17,91 +17,12 @@ from tests.custody_support.observations import (
     publication_record,
     stage,
 )
-
-N = None
-PUBLICATION_PHASES = (
-    "staged",
-    "operations_wal_archived",
-    "operations_shm_archived",
-    "operations_published",
-    "identity_wal_archived",
-    "identity_shm_archived",
-    "identity_published",
-    "verified",
-    "completed",
+from tests.custody_support.projection_tables import (
+    DELTAS,
+    LOCATIONS,
+    PUBLICATION_PHASES,
+    SCENARIOS,
 )
-# Directories: identity store 10, operations store 20, maintenance 30.
-LOCATIONS = (
-    (10, "flow.db"),
-    (10, "flow.db-wal"),
-    (10, "flow.db-shm"),
-    (20, "flow.db"),
-    (20, "flow.db-wal"),
-    (20, "flow.db-shm"),
-    (30, "identity-flow.db.stage"),
-    (30, "operations-flow.db.stage"),
-    (30, "identity-flow.db-wal.archived"),
-    (30, "identity-flow.db-shm.archived"),
-    (30, "operations-flow.db-wal.archived"),
-    (30, "operations-flow.db-shm.archived"),
-    (30, "publication.json"),
-    (30, "publication.json.pending"),
-)
-# Objects: M 11, W 12, S 13, identity stage 40, operations stage 41, R 50.
-# Columns L1..L14, one row per phase in PUBLICATION_PHASES order.
-SCENARIOS = {
-    (True, True): (
-        (11, 12, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, 13, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, 13, 41, N, N, 40, N, 12, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, 12, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, 13, N, N, 50, N),
-    ),
-    (True, False): (
-        (11, 12, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, 12, N, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, 12, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, 12, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, 12, N, N, N, 50, N),
-    ),
-    (False, False): (
-        (11, N, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, N, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, N, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, N, N, N, 50, N),
-    ),
-    (False, True): (
-        (11, N, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, 13, N, N, N, 40, 41, N, N, N, N, 50, N),
-        (11, N, 13, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, 13, 41, N, N, 40, N, N, N, N, N, 50, N),
-        (11, N, N, 41, N, N, 40, N, N, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, 13, N, N, 50, N),
-        (40, N, N, 41, N, N, N, N, N, 13, N, N, 50, N),
-    ),
-}
-# Changed locations between consecutive phases, per scenario.
-DELTAS = {
-    (True, True): (0, 0, 2, 2, 2, 2, 0, 0),
-    (True, False): (0, 0, 2, 2, 0, 2, 0, 0),
-    (False, False): (0, 0, 2, 0, 0, 2, 0, 0),
-    (False, True): (0, 0, 2, 0, 2, 2, 0, 0),
-}
 
 
 class ExpectedProjectionTest(unittest.TestCase):

@@ -9,9 +9,7 @@ and the production journal at `7b4bebb5`. It changes neither.
   (RC-1..RC-7).
 - This revision applies corrections. **The corrections are unreviewed**; a
   focused recheck is pending.
-- Nothing here makes migration or apply ready. P1–P8 stay open, and hostile
-  same-user resistance (P7) remains an unmet contract prerequisite, so apply
-  stays disabled.
+- Nothing here makes migration or apply ready. Required native exclusion/isolation proofs remain open, so apply stays disabled. Filesystem substitution under custody (P7a) is distinct from arbitrary same-account host compromise (P7b), which is not stated by the canonical contract; no guarantee or owner acceptance of P7b is asserted.
 
 ## 0. Scope of the next implementable block (RC-1 decision)
 
@@ -169,8 +167,7 @@ evidence shows for non-replacing moves. No digest of the record's own content
 is used, so nothing is circular.
 
 R is self-reported. A same-user writer could produce a valid-looking record
-with a matching R and UUID. Detecting that substitution is part of P7, and it is
-an **accepted, unsolved limit** of this design.
+with a matching R and UUID. Detecting substitution affecting admitted custody remains required (P7a). A forged same-account record is an unresolved model limitation, not an accepted security outcome; arbitrary host-compromise classification (P7b) is not established by the canonical contract.
 
 **Size:** propose `MAX_PUBLICATION_RECORD_BYTES = 65536`.
 - **Estimate:** around 22 identities at about 100 bytes of JSON each, plus
@@ -409,15 +406,15 @@ These tests establish pure behaviour only.
 - Optional old-main archive phase (production journal change).
 - Root-chain acquisition (P5).
 
-**Accepted limits (not solved by this design):**
+**Known limits (not security acceptance):**
 - A same-UUID substitute record, or a forged self-reported R, is undetectable
-  without an integrity anchor outside same-user control (P7).
+  without an integrity anchor outside that attacker's control. This records a limitation, not a P7b guarantee or owner scope decision.
 - The journal carries no record digest. Adding one would be a production schema
   change for later review.
 
 **Contract prerequisites (unchanged):**
 - Proven writer exclusion.
-- Hostile same-user resistance (P7). Apply stays disabled.
+- Filesystem substitution protection under admitted custody (P7a), plus required graph-worker isolation. Apply stays disabled pending proof. Arbitrary host compromise (P7b) is not claimed or established as an owner requirement.
 
 No new owner choice is proposed.
 
@@ -432,3 +429,15 @@ No new owner choice is proposed.
 | RC-5 | Recorded as an explicit unproved prerequisite. No probe; no weakening. |
 | RC-6 | Accepted. Domains and no-authority semantics are explicit, and the oracle asserts exclusivity. |
 | RC-7 | Accepted. 64 KiB ceiling proposed with capacity accounting; the substitution limit is named under P7. |
+
+
+## TM-1 requirements traceability correction
+
+The canonical contract requires known-writer exclusion, refusal of ambiguous
+paths/reparse points, and isolation of untrusted graph code. Production README
+identifies filesystem-substitution races as additional apply proof work (P7a).
+Earlier experimental wording broadened this into arbitrary same-user host
+injection/DACL resistance and labelled it an existing requirement. That attribution
+was unsupported. P7b has no asserted guarantee or owner acceptance; its scope is
+unresolved. No canonical requirement was relaxed, and all required proofs still
+block apply. Decision0009 and a full contract grep add no broader requirement.

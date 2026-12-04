@@ -96,3 +96,31 @@ raw reports against expected() results, not construct ExpectedLocation from them
 PJ-2 optional invalid-phase typing remains a documented typed-caller contract;
 invalid values fail closed. No code change after reviewed901ea24, documentation
 only. Native apply readiness remains INCOMPLETE; no production extraction.
+
+
+## Pure classification and TM-1 checkpoint — 2026-12-04
+
+File-only Claude implementation4e1178e7 added shape-only Reported* / JournalRecord
+models, RecoveryClass and PublicationRecord.classify. No IO, transport, reader,
+writer, publisher or command is added. Every result is stopped and grants nothing.
+ExpectedLocation comes only from expected(), honoring PJ-1's output-only boundary.
+
+Coordinator inspected all changed executable/test code. Literal oracle data moved
+to support-only projection_tables.py; report builders are function-only reports.py.
+Removed one redundant assertion loop already covered by exact matrix assertions.
+Changed synthetic operation UUID to contain hexadecimal letters so the canonical
+uppercase-directory refusal is a real mutation (uppercasing all digits was a no-op).
+Actual final checks:68 pure tests PASS0.226 seconds/no skips; Black26.10.1 format
+plus check/diff/no-cache passes18 files. Matrices and mutations support pure logic,
+not native recovery. Classification implementation is fully unreviewed — reviewer
+pending; earlier projection/native approvals remain scoped to their revisions.
+
+Independent threat-source audit found TM-1: experimental docs broadened filesystem
+substitution into arbitrary same-user host injection/DACL takeover and wrongly
+called that an existing owner requirement. Current READMEs distinguish required
+writer exclusion / isolated graph execution / custody substitution proofs (P7a)
+from broader host compromise (P7b, no stated guarantee or owner acceptance).
+Decision0009 inspected and full canonical contract grep closes the audit's named
+source gaps for explicit C wording. No canonical requirement was weakened and no
+OS ownership, credentials, personal apply or production changes were made.
+TM-1 corrections await focused review alongside this implementation packet.

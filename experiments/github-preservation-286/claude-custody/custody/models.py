@@ -430,6 +430,91 @@ class CustodyManifest(CustodyModel):
         return tuple(steps)
 
 
+class RecoveryClass(str, Enum):
+    """Stopped recovery facts; none authorizes retry, advance, verify or clear.
+
+    UNOBSERVABLE belongs to the future invocation boundary (missing record,
+    transport or parsing failure); classify never returns it.
+    """
+
+    UNOBSERVABLE = "unobservable"
+    UNBOUND = "unbound"
+    RECORD_BEFORE_STAGED = "record_before_staged"
+    CUSTODY_CHANGED = "custody_changed"
+    AT_RECORDED_PHASE = "at_recorded_phase"
+    EFFECT_AHEAD_OF_RECORD = "effect_ahead_of_record"
+    RECORD_AHEAD_OF_EFFECT = "record_ahead_of_effect"
+    DIVERGENT = "divergent"
+
+
+class JournalRecord(CustodyModel):
+    """Exp mirror of production MaintenanceRecord; extraction uses that record."""
+
+    version: Literal[1] = 1
+    operation_id: UUID
+    phase: JournalPhase
+
+
+class ReportedDirectory(CustodyModel):
+    """Untrusted directory facts as reported; shape only, never admission."""
+
+    identity: FileIdentity
+    name: str
+    reparse: bool
+    local_fixed_ntfs: bool
+    final_path_matches: bool
+    delete_sharing_denied: bool
+    anchor: FileIdentity | None
+    anchor_parent: FileIdentity | None
+    anchor_name: str | None
+    anchor_exclusive: bool
+
+
+class ReportedLocation(CustodyModel):
+    """Untrusted facts at one name as reported; may carry divergent attributes."""
+
+    directory: FileIdentity
+    name: str
+    identity: FileIdentity | None
+    regular: bool
+    reparse: bool
+    links: int = Field(ge=0)
+    exclusive_held: bool
+
+
+class ReportedState(CustodyModel):
+    """Untrusted report of three directories and the fixed L1-L14 names, in order.
+
+    Shape only: directories and identities per location are not checked here.
+    """
+
+    version: Literal[1] = 1
+    operation_id: UUID
+    identity_directory: ReportedDirectory
+    operations_directory: ReportedDirectory
+    maintenance_directory: ReportedDirectory
+    locations: tuple[ReportedLocation, ...] = Field(min_length=14, max_length=14)
+
+    @model_validator(mode="after")
+    def check_shape(self) -> "ReportedState":
+        """Require the fixed location names in L1-L14 order."""
+        sidecars = (ArtifactRole.WAL, ArtifactRole.SHM)
+        identity, operations = StoreRole.IDENTITY, StoreRole.OPERATIONS
+        names = (
+            *(role.file_name() for role in ArtifactRole),
+            *(role.file_name() for role in ArtifactRole),
+            identity.stage_name(),
+            operations.stage_name(),
+            *(identity.archive_name(role) for role in sidecars),
+            *(operations.archive_name(role) for role in sidecars),
+            PUBLICATION_NAME,
+            PUBLICATION_PENDING_NAME,
+        )
+        if tuple(location.name for location in self.locations) != names:
+            raise ValueError("custody_report_location_names")
+        return self
+
+
 class ExpectedLocation(CustodyModel):
     """Expected content of one fixed name in one held directory; None is absent."""
 
@@ -461,7 +546,7 @@ class PublicationRecord(CustodyModel):
     """Admitted facts as recorded at STAGED; describes, never proves or authorizes.
 
     `record_identity` (R) is the self-reported identity of the record file;
-    substitution by same-user code is not detectable here (P7).
+    substitution is not detectable by this model; it provides no integrity proof.
     """
 
     version: Literal[1] = 1
@@ -571,3 +656,95 @@ class PublicationRecord(CustodyModel):
             ExpectedLocation(directory=directory, name=name, identity=content)
             for directory, name, content in contents
         )
+
+    def classify(
+        self, journal: JournalRecord, observed: ReportedState
+    ) -> RecoveryClass:
+        """Classify untrusted reports against this record; a stopped fact only.
+
+        Rules (first match): unbound, record_before_staged, custody_changed,
+        at_recorded_phase, effect_ahead_of_record, record_ahead_of_effect,
+        divergent. Expectations come only from self.expected(phase).
+        """
+        name = str(self.operation_id)
+        if not (
+            journal.operation_id == self.operation_id == observed.operation_id
+            and self.manifest.maintenance.name == name
+            and observed.maintenance_directory.name == name
+        ):
+            return RecoveryClass.UNBOUND
+        phases = tuple(JournalPhase)
+        index = phases.index(journal.phase)
+        if index < phases.index(JournalPhase.STAGED):
+            return RecoveryClass.RECORD_BEFORE_STAGED
+        if self.custody_changed(observed):
+            return RecoveryClass.CUSTODY_CHANGED
+        current = self.expected(journal.phase)
+        if self.matches(observed, current):
+            return RecoveryClass.AT_RECORDED_PHASE
+        if index <= phases.index(JournalPhase.IDENTITY_SHM_ARCHIVED):
+            successor = self.expected(phases[index + 1])
+            if successor != current and self.matches(observed, successor):
+                return RecoveryClass.EFFECT_AHEAD_OF_RECORD
+        if (
+            phases.index(JournalPhase.OPERATIONS_WAL_ARCHIVED)
+            <= index
+            <= phases.index(JournalPhase.IDENTITY_PUBLISHED)
+        ):
+            predecessor = self.expected(phases[index - 1])
+            if predecessor != current and self.matches(observed, predecessor):
+                return RecoveryClass.RECORD_AHEAD_OF_EFFECT
+        return RecoveryClass.DIVERGENT
+
+    def custody_changed(self, observed: ReportedState) -> bool:
+        """Any reported directory or anchor drift from the recorded custody."""
+        pairs = (
+            (observed.identity_directory, self.manifest.identity.directory),
+            (observed.operations_directory, self.manifest.operations.directory),
+            (observed.maintenance_directory, self.manifest.maintenance),
+        )
+        return any(
+            reported.identity != admitted.identity
+            or reported.name != admitted.name
+            or reported.anchor != admitted.anchor
+            or reported.anchor_parent != admitted.identity
+            or reported.anchor_name != ANCHOR_NAME
+            or reported.reparse
+            or not reported.local_fixed_ntfs
+            or not reported.final_path_matches
+            or not reported.delete_sharing_denied
+            or not reported.anchor_exclusive
+            for reported, admitted in pairs
+        )
+
+    def matches(
+        self, observed: ReportedState, expected: tuple[ExpectedLocation, ...]
+    ) -> bool:
+        """Exact directory, name and identity, plus admission of present objects.
+
+        An expected-absent location reported with any non-default attribute
+        does not match (RC-8); it is never normalized.
+        """
+        for reported, location in zip(observed.locations, expected, strict=True):
+            if (
+                reported.directory != location.directory
+                or reported.name != location.name
+                or reported.identity != location.identity
+            ):
+                return False
+            if location.identity is None:
+                if (
+                    reported.regular
+                    or reported.reparse
+                    or reported.links
+                    or reported.exclusive_held
+                ):
+                    return False
+            elif (
+                not reported.regular
+                or reported.reparse
+                or reported.links != 1
+                or not reported.exclusive_held
+            ):
+                return False
+        return True
