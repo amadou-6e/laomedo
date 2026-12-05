@@ -26,6 +26,10 @@ SetName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.+=-]{1,200}$")
 TableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 VersionText = Annotated[str, StringConstraints(pattern=r"^[0-9][0-9A-Za-z.+-]{0,63}$")]
 PathText = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+WheelFilename = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9_.+!-]{1,250}\.whl$")
+]
+Origin = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.+!=-]{1,255}$")]
 SAFE_PATH_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-/@~=,"
 )
@@ -313,3 +317,98 @@ class VariantOutcome(BaseModel):
         if self.variant not in VARIANTS:
             raise ValueError("catalog_variant_invalid")
         return self
+
+
+class WheelInput(BaseModel):
+    """One wheel admitted only by an independently verified whole-file hash."""
+
+    model_config = STRICT
+
+    filename: WheelFilename = Field(description="Exact wheel file name.")
+    sha256: Sha256 = Field(
+        description="SHA-256 of the whole wheel, from the lock or a reviewed build."
+    )
+    origin: Literal["lock", "built"] = Field(
+        description="`lock`: a lock `--hash`; `built`: a reviewed workspace build."
+    )
+
+
+class FileAttribution(BaseModel):
+    """One expected installed file and the independent input it came from.
+
+    `generated` is explicit trust in the pinned pip, not identity or ownership.
+    """
+
+    model_config = STRICT
+
+    set_name: SetName = Field(description="Owning `FileSet` name.")
+    file: FileDigest = Field(description="Prefix- or harness-relative file digest.")
+    source: Literal["wheel", "generated", "base", "harness"] = Field(
+        description="W wheel member, G pinned-pip output, B base data, H Git blob."
+    )
+    origin: Origin = Field(
+        description="Wheel file name (W/G), base set name (B) or `harness` (H)."
+    )
+
+    @model_validator(mode="after")
+    def check_origin(self) -> "FileAttribution":
+        """Origin form follows the source; base and harness name their own set."""
+        if self.source in ("wheel", "generated"):
+            valid = self.origin.endswith(".whl")
+        elif self.source == "base":
+            valid = self.origin == self.set_name and self.set_name != "harness"
+        else:
+            valid = self.origin == "harness" and self.set_name == "harness"
+        if not valid:
+            raise ValueError("catalog_attribution_invalid")
+        return self
+
+    @staticmethod
+    def file_sets(
+        attributions: tuple["FileAttribution", ...], names: frozenset[str]
+    ) -> tuple[FileSet, ...]:
+        """Group into canonical sorted `FileSet`s; every name appears, even empty."""
+        grouped: dict[str, list[FileDigest]] = {name: [] for name in names}
+        for item in attributions:
+            if item.set_name not in grouped:
+                raise ValueError("catalog_attribution_invalid")
+            grouped[item.set_name].append(item.file)
+        return tuple(
+            FileSet(name=name, files=tuple(sorted(files, key=lambda f: f.path)))
+            for name, files in sorted(grouped.items())
+        )
+
+
+class ManifestReceipt(BaseModel):
+    """Provenance of an expected manifest; built by a future reviewed sealer only."""
+
+    model_config = STRICT
+
+    wheels: tuple[WheelInput, ...] = Field(
+        min_length=1, description="Admitted wheels, sorted by unique file name."
+    )
+    attributions: tuple[FileAttribution, ...] = Field(
+        min_length=1, description="Every expected file, sorted by set and path."
+    )
+    manifest_sha256: Sha256 = Field(description="SHA-256 of the manifest bytes.")
+
+    @model_validator(mode="after")
+    def check_receipt(self) -> "ManifestReceipt":
+        """Sorted unique wheels and files; W/G origins name an admitted wheel."""
+        names = [item.filename for item in self.wheels]
+        keys = [(item.set_name, item.file.path) for item in self.attributions]
+        if (
+            names != sorted(set(names))
+            or keys != sorted(set(keys))
+            or any(
+                item.origin not in names
+                for item in self.attributions
+                if item.source in ("wheel", "generated")
+            )
+        ):
+            raise ValueError("catalog_receipt_invalid")
+        return self
+
+    def file_sets(self, names: frozenset[str]) -> tuple[FileSet, ...]:
+        """Projection to the existing manifest `FileSet` format."""
+        return FileAttribution.file_sets(self.attributions, names)

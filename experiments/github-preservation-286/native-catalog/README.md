@@ -169,6 +169,46 @@ no classification (seeded tables stay a Q4 gate).
    project-auth checks passed, without waiving classification. An empty baseline
    must be `admitted`.
 
+## Manifest data block (authored, fully unreviewed, never run)
+
+Status: the NC-4 guard source is approved (review `4802`). This manifest block
+is **new source awaiting review**. It only parses data passed in as bytes or as
+typed objects: it opens no paths, fetches nothing, executes nothing, writes no
+files, and has no orchestration, OCI reading or runtime binding. It depends on
+the existing `packaging` 24.2 (`packaging.utils.parse_wheel_filename`,
+`canonicalize_name`, `packaging.version.Version`); nothing is installed.
+
+Initial unit verification passes 105 tests using synthetic archives, fakes and
+owned in-memory SQLite. Coordinator counterexamples exposed unresolved GNU-tar,
+deep file-parent collision and wheel-version grammar gaps; these must be fixed
+before independent review. This checkpoint is incomplete and is not evidence
+that real pip output or native artifacts are accepted.
+
+| Object | Call shape | Outcome |
+|---|---|---|
+| `models.WheelInput` | strict record: `filename`, `sha256`, `origin` (`lock`/`built`) | the whole-file trust root of one wheel |
+| `models.FileAttribution` | strict record: `set_name`, `file: FileDigest`, `source` (`wheel`/`generated`/`base`/`harness`), `origin`; `FileAttribution.file_sets(attributions, names)` | one expected file and its provenance; a deterministic projection to the existing `FileSet` records |
+| `models.ManifestReceipt` | strict record: `wheels`, `attributions`, `manifest_sha256`; `.file_sets(names)` | a provenance record for a future sealer (nothing constructs it yet) |
+| `manifest.WheelArchive` | `WheelArchive(data: bytes, wheel: WheelInput)` | checks the whole-file SHA **before** parsing, then a bounded zip parse, a single `.dist-info` identity matching the filename, `WHEEL`, `METADATA` and full RECORD closure with streamed member hashes; otherwise `CatalogFailure(binding, code)` |
+| `manifest.BuildTransfer` | `BuildTransfer(data: bytes, kind: "wheels" \| "install")`, exposing `.files` and `.report` | bounded in-memory plain tar parse. `wheels` accepts only top-level `*.whl` names. `install` accepts `report.json` and files under `root/usr/local/`, keyed relative to the prefix |
+| `manifest.InventoryAttribution` | `InventoryAttribution(schemes, base, harness).attribute(wheels, inventory)` returning `(FileSets, FileAttributions)` | classifies every builder file as W/G, adds the injected base and harness sets, and refuses anything left over |
+
+Boundaries and limits:
+- The installed inventory, scheme paths, base sets and harness set are
+  **injected data**. This code cannot prove that they came from a
+  verified clean builder, a qualified OCI reader or Git; that receipt proof is
+  missing and remains gated (G3/G4/G8).
+- Class G (installed RECORD/INSTALLER/REQUESTED, console scripts named in
+  `entry_points.txt`, and `#!python` first-line rewrites) is trusted to the
+  pinned pip. That trust is explicit; it does not establish identity or
+  ownership.
+- Fixed budgets in `settings.py` are refusal bounds. They are not a claim
+  that the full 331-package closure fits.
+- Unsupported, and therefore refused: RECORD hash algorithms other than
+  sha256, encrypted or non-stored/deflated zip members, PAX/GNU extended tar
+  headers, tar links and special files, and paths outside the `FileDigest`
+  character set.
+
 ## Not implemented (explicit)
 
 - No build or native execution is permitted before independent source review

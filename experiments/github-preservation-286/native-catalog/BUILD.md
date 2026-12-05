@@ -89,10 +89,13 @@ Hardening:
 
 The transfer is a tar of `/out` on stdout, read through the bounded `DockerCommand`. Entries that are non-regular or links, absolute, contain `..`, are duplicates, fall outside the expected names, or exceed the N/B bounds all refuse. The host never executes packages.
 
-## 5. Smallest next source block (BD-3; proposal, nothing written)
+## 5. Pure-data source block (BD-3; authored, unreviewed, never run)
 
-Allowed only after this revision is reviewed. No Docker builder, no
-orchestration and no `ManifestPreparer` until gates G2 to G6 exist.
+Authored after the 4f961914 review approved this block. The source is fully
+unreviewed and no checks have run. Per-wheel scheme paths are injected data.
+RECORD signature members are attributed as W and must be installed; whether
+pip installs them is a G4 item. No Docker builder, orchestration or
+`ManifestPreparer` exists, and none may be written until gates G2 to G6 exist.
 - **`catalog/models.py`:** `WheelInput(filename, sha256, origin)`, `FileAttribution(path, sha256, source, origin)` and `ManifestReceipt(inputs, wheels, attributions, manifest_sha256)`. `FileDigest`, `FileSet` and `BuildManifest` are reused unchanged.
 - **`catalog/settings.py`:** tar bounds, the closed G list, allowed transfer-name patterns, and the `.data` scheme keys.
 - **`catalog/manifest.py`** (class-only):

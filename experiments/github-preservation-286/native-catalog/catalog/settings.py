@@ -99,6 +99,32 @@ MAX_STDIN_BYTES = 64 * 1024 * 1024
 MAX_FILES = 200_000
 TMPFS_OPTIONS = "rw,nosuid,nodev,noexec,size=512m,mode=1777"
 
+# Manifest data block: refusal bounds, not a claim that the full closure fits.
+MAX_WHEEL_BYTES = 512 * 1024 * 1024
+MAX_WHEEL_MEMBERS = 50_000
+MAX_WHEEL_MEMBER_BYTES = 256 * 1024 * 1024
+MAX_WHEEL_EXPANDED_BYTES = 1024 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 200
+MAX_WHEEL_METADATA_BYTES = 16 * 1024 * 1024
+MAX_SCRIPT_BYTES = 1024 * 1024
+MAX_SHEBANG_BYTES = 256
+HASH_CHUNK_BYTES = 1024 * 1024
+MAX_TRANSFER_BYTES = 2 * 1024 * 1024 * 1024
+MAX_TRANSFER_ENTRIES = 400_000
+MAX_TRANSFER_MEMBER_BYTES = 512 * 1024 * 1024
+# Install scheme keys of the wheel format; values are injected per wheel.
+SCHEME_KEYS = frozenset({"purelib", "platlib", "headers", "scripts", "data"})
+# Closed G list: installed dist-info files written by the pinned pip.
+GENERATED_REQUIRED = ("RECORD", "INSTALLER")
+GENERATED_OPTIONAL = ("REQUESTED",)
+RECORD_SIGNATURES = ("RECORD.jws", "RECORD.p7s")
+ENTRY_POINT_GROUPS = ("console_scripts", "gui_scripts")
+ENTRY_POINT_NAME = r"^[A-Za-z0-9_.+-]{1,200}$"
+TRANSFER_WHEEL_NAME = r"^[A-Za-z0-9_.+!-]{1,250}\.whl$"
+TRANSFER_INSTALL_ROOT = "root/usr/local/"
+TRANSFER_INSTALL_DIRECTORIES = frozenset({"root", "root/usr", "root/usr/local"})
+TRANSFER_REPORT_NAME = "report.json"
+
 # Page 1 b-tree header page-type byte (sqlite_schema root), which always sits at
 # file offset 100. Expected to hold a b-tree table type before the write; 0xFF is
 # no valid type, so reading the schema must fail in the driver, not as payload.
