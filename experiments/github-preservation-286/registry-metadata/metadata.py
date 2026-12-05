@@ -84,18 +84,21 @@ class StrictJson:
 
     @classmethod
     def integer(cls, value: object, low: int, high: int) -> int:
+        """Return ``value`` if it is a non-bool int in ``[low, high]``; else ``invalid_integer``."""
         if type(value) is not int or not low <= value <= high:
             raise DocumentRefused("invalid_integer")
         return value
 
     @classmethod
     def digest(cls, value: object) -> str:
+        """Return a ``sha256:`` + 64 lowercase hex string; else ``invalid_digest``."""
         if not isinstance(value, str) or cls._DIGEST.fullmatch(value) is None:
             raise DocumentRefused("invalid_digest")
         return value
 
     @classmethod
     def media_type(cls, value: object) -> str:
+        """Return a syntactically valid media-type token (not membership); else ``media_type``."""
         if not isinstance(value, str) or cls._MEDIA_TYPE.fullmatch(value) is None:
             raise DocumentRefused("media_type")
         return value
@@ -124,6 +127,7 @@ class StrictJson:
 
     @classmethod
     def _unique_object(cls, pairs: list[tuple[str, object]]) -> dict:
+        """JSON object hook: build a dict, raising ``duplicate_key`` on a repeated key."""
         result: dict = {}
         for key, value in pairs:
             if key in result:
@@ -133,10 +137,12 @@ class StrictJson:
 
     @classmethod
     def _reject_constant(cls, name: str) -> object:
+        """JSON hook for NaN/Infinity literals: always ``non_finite_number``."""
         raise DocumentRefused("non_finite_number")
 
     @classmethod
     def _finite_float(cls, text: str) -> float:
+        """JSON float hook: overflowing literals such as ``1e999`` raise ``non_finite_number``."""
         value = float(text)
         if value != value or value in (float("inf"), float("-inf")):
             raise DocumentRefused("non_finite_number")
@@ -159,12 +165,19 @@ class RegistryMetadataVerifier:
         connection_factory: Callable[[str], http.client.HTTPSConnection] | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
+        """Store the connection factory and clock only; no connection, environment or I/O."""
         self._connection_factory = connection_factory or self._https_connection
         self._clock = clock or time.monotonic
         self._deadline = 0.0
         self._requests = 0
 
     def verify(self) -> MetadataVerification:
+        """Fetch and verify token -> root -> platform manifest -> config once, no retry.
+
+        Effects: at most ``REQUEST_COUNT_MAX`` HTTPS GETs to the fixed hosts within
+        the in-process budget. Returns the public receipt and verified raw bytes.
+        Raises a fixed ``RegistryMetadataError`` subclass at the first failure.
+        """
         self._deadline = self._clock() + TOTAL_BUDGET_SECONDS
         self._requests = 0
         token = self._anonymous_token()
@@ -239,6 +252,7 @@ class RegistryMetadataVerifier:
         )
 
     def _anonymous_token(self) -> str:
+        """Fetch the fixed anonymous pull token; ``AuthRefused`` if missing or malformed."""
         raw, _, _ = self._exchange(
             AUTH_HOST, AUTH_PATH, TOKEN_CONTENT_TYPES, TOKEN_BODY_MAX, None, False
         )
@@ -265,6 +279,7 @@ class RegistryMetadataVerifier:
         return token
 
     def _config_bytes(self, config: Descriptor, token: str) -> bytes:
+        """Fetch the config blob, following at most one exact-CDN redirect without the token."""
         content_types = frozenset({config.media_type, "application/octet-stream"})
         body, _, location = self._exchange(
             REGISTRY_HOST,
@@ -366,6 +381,7 @@ class RegistryMetadataVerifier:
                     connection.close()
 
     def _check_deadline(self) -> None:
+        """Raise ``deadline_exceeded`` once the in-process budget has passed."""
         if self._clock() > self._deadline:
             raise TransportRefused("deadline_exceeded")
 
@@ -398,6 +414,7 @@ class RegistryMetadataVerifier:
         digest_reason: str,
         size_reason: str,
     ) -> None:
+        """Check exact length (if given) then SHA-256 before any parse; ``DigestMismatch``."""
         if size is not None and len(raw) != size:
             raise DigestMismatch(size_reason)
         if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
@@ -405,6 +422,7 @@ class RegistryMetadataVerifier:
 
     @classmethod
     def _descriptor(cls, value: object, size_max: int) -> Descriptor:
+        """Validate one closed descriptor; ``data`` refuses, ``urls`` is ``foreign_layer``."""
         fields = StrictJson.object_with(
             value, DESCRIPTOR_KEYS, {"mediaType", "digest", "size"}
         )
@@ -426,6 +444,7 @@ class RegistryMetadataVerifier:
     def _document_header(
         cls, value: object, allowed: frozenset[str], required: set[str], media_type: str
     ) -> dict:
+        """Check closed keys, ``schemaVersion`` 2 and a body ``mediaType`` equal to the header."""
         document = StrictJson.object_with(
             value, allowed, required | {"schemaVersion", "mediaType"}
         )
@@ -472,6 +491,7 @@ class RegistryMetadataVerifier:
     def _manifest(
         cls, value: object, media_type: str
     ) -> tuple[Descriptor, tuple[Descriptor, ...]]:
+        """Return the config descriptor and 1..128 accepted stored-layer descriptors."""
         manifest = cls._document_header(
             value, MANIFEST_KEYS, {"config", "layers"}, media_type
         )

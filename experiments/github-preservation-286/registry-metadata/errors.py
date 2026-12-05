@@ -87,3 +87,28 @@ class PlatformRefused(RegistryMetadataError):
     reasons = frozenset(
         {"platform_missing", "platform_ambiguous", "platform_mismatch", "nested_index"}
     )
+
+
+class ProbeRefused(RegistryMetadataError):
+    """The outer probe stopped after source binding; nothing unverified was persisted.
+
+    Raised only by the parent ``RegistryProbe``. Public bytes are persisted only
+    after verification passes. A persistence failure may leave partial verified
+    public files; no completion marker is guaranteed. Other post-binding refusals
+    may write a fixed-code record. No child output, stderr or path is an argument.
+    """
+
+    code = "registry_probe_refused"
+    reasons = frozenset(
+        {
+            "environment_invalid",
+            "launch_failed",
+            "deadline_exceeded",
+            "kill_unconfirmed",
+            "child_stderr",
+            "output_too_large",
+            "output_malformed",
+            "digest_mismatch",
+            "persist_failed",
+        }
+    )

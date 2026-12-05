@@ -103,3 +103,30 @@ MANIFEST_KEYS = frozenset(
     }
 )
 ROOTFS_KEYS = frozenset({"type", "diff_ids"})
+
+# Outer probe values, used only after the parent's source binding succeeds. The
+# bootstrap scope keys and the five source basenames are owned by RegistryProbe.
+PROBE_DEADLINE_SECONDS = 120.0
+PROBE_REAP_SECONDS = 10.0
+PROBE_STDOUT_MAX = 9 * 1024 * 1024
+PROBE_RECORD_SCHEMA_VERSION = 1
+PROBE_CHILD_EXIT_VERIFIED = 0
+PROBE_CHILD_EXIT_REFUSED = 3
+PROBE_CHILD_EXIT_FAILED = 4
+PROBE_CHILD_FAILURE_CODE = "probe_child_unexpected"
+# Fixed child program; argv[1] is the verified source copy, argv[2] the bound
+# dependency directory. Paths are never interpolated into this source.
+PROBE_CHILD_SOURCE = (
+    "import sys; sys.path.append(sys.argv[2]); sys.path.insert(0, sys.argv[1]); "
+    "import probe; raise SystemExit(probe.ProbeChild.run())"
+)
+# Fixed, non-credential control; set in the parent before model imports and in
+# the fresh child environment, never inherited.
+PYDANTIC_PLUGINS_VARIABLE = "PYDANTIC_DISABLE_PLUGINS"
+PYDANTIC_PLUGINS_DISABLED = "__all__"
+# OS essentials read individually by name on Windows; nothing else is inherited.
+PROBE_WINDOWS_VARIABLES = ("SYSTEMROOT", "WINDIR")
+WINDOWS_DIRECTORY_PATTERN = r'^[A-Za-z]:\\[^;%"\x00-\x1f]*$'
+GIT_COMMIT_PATTERN = r"^[0-9a-f]{40}$"
+SHA256_HEX_PATTERN = r"^[0-9a-f]{64}$"
+UTC_SECONDS_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"

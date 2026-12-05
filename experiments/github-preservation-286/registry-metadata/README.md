@@ -4,8 +4,9 @@ Status: **source only.** Full source review `ff4a5e5f` approves implementation,
 security, design and tests through `68a60f29`; it read the entire seven-file diff.
 Focused recheck `68150c94` approves the single-owner digest-pattern cleanup
 through `d830f646` and resolves the host-name evidence question; no host was added.
-Later model field descriptions implement the selected M1.5 documentation rule;
-their metadata-only delta awaits review with the next probe design packet.
+Review `99cd4e3f` approves the later M1.5 model-field descriptions through
+`b7ccc538`. The new outer-probe source and method docstrings below await their
+own full source review; the earlier reviews do not cover them.
 The coordinator inspected
 the source and ran 31 synthetic, fake-HTTP unit tests: all pass. Pinned Black
 26.10.1 formatting and check pass on the six Python files. These checks imported
@@ -186,6 +187,199 @@ suppressed context.
 - **Document checks:** `_index_selection`, `_manifest` and `_config` apply the
   rules above. Every integer from a schema is bound-checked and rejects bool.
   Annotations stay allowed (an object of strings) but are not interpreted.
+
+## Outer probe (`probe.py`): synthetic checks only, source review pending
+
+**Status:** the plan was approved by design review `4d820220`, with recheck
+text in `REGISTRY-METADATA-PROBE-DESIGN-RECHECK.md`. This source is
+**fully unreviewed - reviewer pending**. Claude wrote the initial source; after
+confirmed quota refusals, the coordinator added synthetic tests and corrected
+bootstrap validation and the child projection failure boundary. The invoker has
+not launched a real child or made a registry request. Approving it
+does not grant a child launch or an R0 request; the coordinator assesses a
+separate invocation scope after a full review.
+
+### Dependency direction
+
+`probe.py` imports **only the standard library** at module load. After the
+source binding succeeds, the parent imports `settings`, `errors`, `models` and
+`metadata` from its own verified copy. No production module is imported.
+Nothing imports `probe.py` except the child's fixed source.
+
+### Entry point
+
+Run `<bound base python.exe> -I -S -X utf8 -B <worktree>/experiments/github-preservation-286/registry-metadata/probe.py`.
+It takes no arguments.
+- **Interpreter:** use the qualified **base** CPython interpreter directly. A
+  venv `Scripts/python.exe` redirector, `py.exe`, a shim or a shell are all
+  excluded.
+- **Before launch:** the coordinator independently checks the hash of this entry
+  script. A script checking its own hash is not a root of trust, and that check
+  remains future work.
+
+### `RegistryProbe` (parent)
+
+**Methods:** `main` → `run` → `_bind` → `_probe` → `_launch`, then `_payload`,
+`_verified`, `_write` and `_emit`. Construction does no I/O.
+
+**Binding (`_bind`), stdlib only.** Each failure gives a fixed bootstrap result:
+code `registry_probe_bootstrap_refused`, a fixed reason, exit 1. No traceback
+or exception text is shown.
+1. **Flags.** `main` checks that the interpreter flags `-I -S -X utf8 -B` are
+   all set (`interpreter_flags`).
+2. **Scope** (`scope_invalid`).
+   - It reads the ignored operator scope `<worktree>/.local/registry-metadata-scope.json`,
+     at most 64 KiB, as strict JSON with no duplicate keys.
+   - It must have exactly 7 keys: `schema_version` (1), `source_commit`,
+     `interpreter_path`, `interpreter_sha256`, `dependency_directory`,
+     `pydantic_version` and `files`.
+   - `files` must name exactly `settings.py`, `errors.py`, `models.py`,
+     `metadata.py` and `probe.py`.
+   - The scope is trusted operator or coordinator input. It is never a graph,
+     browser or agent API.
+3. **Interpreter** (`interpreter_unbound`). `sys.executable` must equal
+   `interpreter_path`, and that file's SHA-256 must equal `interpreter_sha256`.
+4. **Sources** (`source_unbound`). The five files are read **once each**, as
+   bytes, and their SHA-256 values are compared with the scope. The scope's
+   file names are fixed by this class; no other name is ever opened.
+5. **Run directory** (`path_unsafe`).
+   - It creates `<worktree>/.local/registry-metadata-r0/<uuid4 hex>/`.
+   - Every component must not be a symlink or junction and must resolve under
+     the workspace.
+   - The UUID directory is created exclusively and then checked again.
+   - It creates `src/` and `tmp/`, then copies **only** the five verified buffers
+     into `src/` with `open(..., "xb")`.
+6. **Feature import** (`feature_import_failed`).
+   - It refuses if any feature module name is already in `sys.modules`, so a
+     cached, unverified module is never used silently.
+   - It appends `dependency_directory` **after** the standard-library paths and
+     inserts `src/` first.
+   - It imports `settings` from the copy, then sets
+     `PYDANTIC_DISABLE_PLUGINS=__all__` in its own process environment.
+   - Only then does it import `errors`, `models` and `metadata`, each checked to
+     come from `src/`.
+   - It verifies the loaded Pydantic version and dependency-directory origin, and
+     checks `source_commit` against the verified settings pattern before launch.
+   - It never calls `site` or processes `.pth` files.
+
+**Bootstrap rule ownership:** the protocol for the scope keys and the five file
+names has one owner, the stdlib-only `RegistryProbe`. It cannot use the
+unverified `settings` file before binding. All other probe constants are owned
+by `settings.py` and used only after binding.
+
+**Launch (`_launch`).** The parent starts exactly one owned child:
+```
+[interpreter_path, -I, -S, -X, utf8, -B, -c, PROBE_CHILD_SOURCE, <run>/src, dependency_directory]
+```
+- `Popen` runs with `shell=False`, `stdin=DEVNULL`, stdout and stderr piped,
+  `close_fds=True` and `cwd=<run>`, plus `CREATE_NO_WINDOW` on Windows.
+- Paths are separate arguments, never interpolated.
+- **Environment:** a new empty mapping.
+  - On Windows, `SYSTEMROOT` and `WINDIR` are each read by name and must match
+    a drive path. `TEMP` and `TMP` point to `<run>/tmp` (`TMPDIR` on POSIX).
+  - The fixed `PYDANTIC_DISABLE_PLUGINS=__all__` is added; it is never
+    inherited.
+  - Nothing else is passed. The parent's environment is never enumerated or
+    copied.
+- **Deadline:** `communicate(timeout=120)`.
+  - On timeout it kills **only** the owned child, then waits 10 s to collect it.
+  - Captured bytes are discarded either way.
+  - The result is `deadline_exceeded`, or `kill_unconfirmed` if the child could
+    not be collected.
+  - There is no retry.
+
+**Validation (`_payload`, `_verified`)**, in order, stopping at the first
+failure:
+1. Any stderr byte gives `child_stderr`. stderr is never decoded, echoed or
+   persisted; only its length is recorded.
+2. stdout over 9 MiB gives `output_too_large`. This check runs *after*
+   `communicate` has buffered everything, so it is **not** a hard memory limit.
+   The bound rests on the reviewed child output (three documents of at most
+   2 MiB each, about 8.4 MiB in base64) and on the deadline.
+3. The rest gives `output_malformed` on failure:
+   - exactly one strict JSON line;
+   - an exact outcome and key set;
+   - the child's exit code paired with the outcome: `verified` with 0,
+     `refused` with 3, `failed` with 4;
+   - a `refused` code and reason registered by a helper error class;
+   - a strict `RegistryReceipt`;
+   - validated base64, at most 2 MiB per document.
+4. The parent rehashes the documents (`digest_mismatch`):
+   - the root against the fixed pin and the receipt;
+   - the selected manifest against its descriptor's digest and size, or the
+     direct root's identity;
+   - the config against its descriptor.
+
+   This is not a second registry parser.
+
+**Persistence (`_write`).**
+- Writes are exclusive into the run directory: `root.bin`, `manifest.bin`
+  (only when present) and `config.bin`, holding verified **public** bytes only.
+- `record.json` is written **last**, as a `ProbeRecord`. It holds the source and
+  interpreter hashes, the outcome with its code and reason or the receipt, the
+  stdout and stderr byte counts, and UTC seconds.
+  - It holds no path, username, environment name or value, token, header,
+    query string, stderr content or Pydantic version.
+  - A refusal before the models are bound writes no record.
+- There is no overwrite, deletion, move or replay. A write failure gives
+  `persist_failed`.
+- The parent prints one JSON line containing the outcome, code, reason and run
+  UUID. It exits with 0 only for `verified`.
+
+### `ProbeChild` (child)
+
+- **`run`:** imports the feature modules and checks that each resolves under
+  `argv[1]`.
+  - An import failure writes **nothing** and exits with 4. The parent then
+    refuses with `output_malformed`.
+  - Otherwise it calls `outcome(RegistryMetadataVerifier, errors, settings)`
+    and writes one JSON line.
+- **`outcome`:** calls `verify()` **once** and returns one of three results:
+  - **verified:** the receipt, plus the base64 documents;
+  - **refused:** a registered helper error's fixed `code` and `reason`;
+  - **failed:** an unnamed catch of any other `Exception`, giving
+    `probe_child_unexpected`.
+
+  It never formats a traceback, captures a frame, keeps exception text or
+  serializes the auth response.
+
+### `ProbeRefused` (in `errors.py`), code `registry_probe_refused`
+
+Its reasons are `environment_invalid`, `launch_failed`, `deadline_exceeded`,
+`kill_unconfirmed`, `child_stderr`, `output_too_large`, `output_malformed`,
+`digest_mismatch` and `persist_failed`.
+
+### Trust limits (explicit, not claimed away)
+
+- **The host toolchain is a trust root.**
+  - `interpreter_sha256` binds only that `python.exe`.
+  - `python3xx.dll`, the standard library and the installed Pydantic and
+    `pydantic_core` in `dependency_directory` are trusted and not
+    independently hash-qualified.
+  - This is not G3 or G8, and it proves nothing about interpreter or library
+    integrity.
+- **Descendant processes are an assumption.** The reviewed child code starts no
+  subprocess, and the trusted toolchain is *assumed* not to start one either.
+  The probe neither detects nor contains descendants: there is no process
+  enumeration, Job Object or `ctypes`. Killing and collecting the direct child
+  is not a deadline for a whole process tree.
+- **Custody is not proven.** Path and junction checks plus exclusive creation
+  narrow mistakes. They are not proof that the operating system keeps out
+  another process running as the same user, or that the interpreter wasn't
+  tampered with.
+- **Toolchain qualification is separate:** the coordinator successfully imported
+  existing Pydantic 2.13.5 and pydantic_core 2.46.5 using base CPython 3.12.10
+  with site and plugins disabled. This checks import compatibility, not dependency
+  integrity, a real probe child, or network behavior. The invocation scope must
+  bind its independently checked interpreter path, hash and dependency version.
+- **Tests are not acceptance:** `tests/test_probe.py` uses a fake `Popen`, fake
+  verifiers and disposable directories only. It proves nothing about Windows
+  custody, a real child or the network, and it never executes the default
+  interpreter.
+  - It binds the already-imported test modules through the explicit
+    `_prepare_imports` and `_import` override in `FixtureProbe`.
+  - The production verified-copy import is covered only by its refusal of
+    cached modules.
 
 ## Limits that are not claimed
 
