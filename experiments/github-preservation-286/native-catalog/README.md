@@ -1,7 +1,10 @@
 # Native catalog harness (Q3, exp only)
 
-**Status:** source reviewed at `847268a9`; corrections NC-1 and NC-7 await
-focused recheck. The coordinator ran 70 unit tests using fakes and owned in-memory
+**Status:** source approved at `a850943f` by focused recheck `0004f07c` after
+full source and test reviews at `847268a9`. NC-1, NC-7 and TG-1 are resolved.
+This is source approval only: native execution remains gated by the cold-handle
+proof (NC-4), independent build/base/runtime provenance and the hashed build inputs
+listed below. The coordinator ran 70 unit tests using fakes and owned in-memory
 SQLite after the corrections: all pass, with no skips. These include exporter,
 child receipt and cold-file coverage for TG-1. Pinned Black format/check passes for all 10 owned Python
 files. No Docker, native import, SQLite bootstrap or build has run. Design
