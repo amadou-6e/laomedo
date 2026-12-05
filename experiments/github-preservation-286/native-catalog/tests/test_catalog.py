@@ -3,11 +3,16 @@
 Run from `native-catalog/` with the reviewed production core package importable.
 """
 
+import contextlib
 import hashlib
+import io
+import json
 import os
 import posixpath
 import stat
+import subprocess
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -21,7 +26,12 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 )
 
 from catalog.bootstrap import FileSetCollector, NativeCatalogBootstrap, StdoutGuard
-from catalog.coordinator import CatalogCoordinator, DockerCli, OwnedContainer
+from catalog.coordinator import (
+    CatalogCoordinator,
+    DockerCli,
+    DockerCommand,
+    OwnedContainer,
+)
 from catalog.errors import CatalogFailure, CatalogPhase
 from catalog.models import (
     BuildManifest,
@@ -179,7 +189,10 @@ class FakeDocker:
         if verb == "container":
             return SimpleNamespace(returncode=0, stdout=self.inspect(argv[3]))
         if verb == "start":
-            return SimpleNamespace(returncode=0, stdout=self.outputs.pop(0))
+            # Each queued output is bytes (exit 0) or an (exit status, bytes) pair.
+            output = self.outputs.pop(0)
+            code, stdout = output if isinstance(output, tuple) else (0, output)
+            return SimpleNamespace(returncode=code, stdout=stdout)
         return SimpleNamespace(returncode=self.rm_code, stdout=b"")
 
     def inspect(self, identifier: str) -> bytes:
@@ -211,8 +224,6 @@ class FakeDocker:
         }
         if self.harden:
             self.harden(details)
-        import json
-
         return json.dumps([details]).encode()
 
     def verbs(self) -> list[str]:
@@ -672,7 +683,7 @@ class TestDocker(unittest.TestCase):
         failure = CandidateEnvelope.failure(
             CatalogFailure(CatalogPhase.NATIVE, "initialize_failed")
         )
-        docker = FakeDocker([failure.model_dump_json().encode()])
+        docker = FakeDocker([(1, failure.model_dump_json().encode())])
         with self.assertRaises(CatalogFailure) as caught:
             self.coordinator(docker).seal()
         self.assertEqual(
@@ -680,6 +691,72 @@ class TestDocker(unittest.TestCase):
             (CatalogPhase.NATIVE, "initialize_failed"),
         )
         self.assertEqual(docker.verbs().count("create"), 1)
+
+    def test_start_exit_status_matrix_never_seals(self):
+        candidate = Fixtures.envelope(Fixtures.candidate())
+        failure = (
+            CandidateEnvelope.failure(
+                CatalogFailure(CatalogPhase.NATIVE, "initialize_failed")
+            )
+            .model_dump_json()
+            .encode()
+        )
+        for output, code in (
+            ((1, candidate), "exit_status_mismatch"),
+            ((2, candidate), "exit_status_mismatch"),
+            ((137, candidate), "exit_status_mismatch"),
+            ((0, failure), "exit_status_mismatch"),
+            ((2, failure), "exit_status_mismatch"),
+            ((137, b"partial"), "container_exit_invalid"),
+            ((1, b""), "envelope_invalid"),
+        ):
+            docker = FakeDocker([output, candidate])
+            with self.assertRaises(CatalogFailure) as caught:
+                self.coordinator(docker).seal()
+            self.assertEqual(caught.exception.code, code)
+            self.assertEqual(docker.verbs(), ["create", "container", "start", "rm"])
+
+    def test_start_failure_kept_when_cleanup_also_fails(self):
+        cli = DockerCli(runner=FakeDocker())
+        container = OwnedContainer(cli, IMAGE, ("catalog.bootstrap",))
+        with (
+            mock.patch.object(
+                cli,
+                "run",
+                side_effect=[
+                    (0, f"{1:064x}".encode()),
+                    CatalogFailure(CatalogPhase.CONTAINER, "docker_timeout"),
+                    (1, b""),
+                ],
+            ) as run,
+            mock.patch.object(container, "verify_hardening"),
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                container.run()
+        self.assertEqual(caught.exception.code, "cleanup_failed_after_failure")
+        self.assertEqual(run.call_args_list[-1].args[0][:2], ["rm", "--force"])
+
+    def test_start_failure_propagates_after_owned_removal(self):
+        cli = DockerCli(runner=FakeDocker())
+        container = OwnedContainer(cli, IMAGE, ("catalog.bootstrap",))
+        with (
+            mock.patch.object(
+                cli,
+                "run",
+                side_effect=[
+                    (0, f"{1:064x}".encode()),
+                    CatalogFailure(CatalogPhase.CONTAINER, "docker_timeout"),
+                    (0, b""),
+                ],
+            ) as run,
+            mock.patch.object(container, "verify_hardening"),
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                container.run()
+        self.assertEqual(caught.exception.code, "docker_timeout")
+        self.assertEqual(
+            run.call_args_list[-1].args[0], ["rm", "--force", "--volumes", f"{1:064x}"]
+        )
 
     def test_garbage_output_refused(self):
         docker = FakeDocker([b"log line\n"])
@@ -715,12 +792,183 @@ class TestDocker(unittest.TestCase):
         self.assertEqual(caught.exception.code, "cleanup_failed")
 
 
+class FakeStream:
+    """Stdin/stdout fake: queued chunks, optional block until kill, write errors."""
+
+    def __init__(self, process, chunks=(), block=False, write_error=None) -> None:
+        """Bind the owning fake process."""
+        self.process = process
+        self.chunks = list(chunks)
+        self.block = block
+        self.write_error = write_error
+        self.write_limit = None
+        self.written = b""
+        self.closed = False
+
+    def read1(self, size):
+        """Next chunk; EOF, or block until the process is killed."""
+        if self.chunks:
+            return self.chunks.pop(0)
+        if self.block:
+            self.process.killed.wait(5)
+        return b""
+
+    def write(self, data):
+        """Record stdin or fail like a broken pipe."""
+        if self.write_error:
+            raise self.write_error
+        size = (
+            len(data) if self.write_limit is None else min(len(data), self.write_limit)
+        )
+        self.written += bytes(data[:size])
+        return size
+
+    def close(self):
+        """Record close."""
+        self.closed = True
+
+
+class FakeProcess:
+    """Popen fake; `wait_blocks` keeps the process alive until killed."""
+
+    def __init__(
+        self, chunks=(), code=0, block=False, wait_blocks=False, write_error=None
+    ):
+        """Build streams; nothing runs."""
+        self.killed = threading.Event()
+        self.stdin = FakeStream(self, write_error=write_error)
+        self.stdout = FakeStream(self, chunks, block)
+        self.code = code
+        self.wait_blocks = wait_blocks
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        """Act as the popen factory."""
+        self.calls.append((argv, kwargs))
+        return self
+
+    def wait(self, timeout=None):
+        """Exit status, or a timeout while blocked and not killed."""
+        if self.wait_blocks and not self.killed.wait(timeout):
+            raise subprocess.TimeoutExpired("docker", timeout)
+        return self.code
+
+    def kill(self):
+        """Owned CLI kill."""
+        self.killed.set()
+
+
+class TestDockerCommand(unittest.TestCase):
+    """Streamed bound, deadline, stdin and kill behaviour with fake processes."""
+
+    def run_command(self, process, stdin=b"in", timeout=2, limit=5):
+        command = DockerCommand(["docker", "start"], stdin, timeout, limit, process)
+        return command, command.run
+
+    def assert_code(self, process, code, **keywords):
+        command, run = self.run_command(process, **keywords)
+        with self.assertRaises(CatalogFailure) as caught:
+            run()
+        self.assertEqual(caught.exception.code, code)
+        return command
+
+    def test_output_and_stdin_within_bounds(self):
+        process = FakeProcess([b"ab", b"cd"], code=1)
+        _, run = self.run_command(process)
+        self.assertEqual(run(), (1, b"abcd"))
+        self.assertEqual(process.stdin.written, b"in")
+        self.assertTrue(process.stdin.closed)
+        argv, kwargs = process.calls[0]
+        self.assertEqual(argv, ["docker", "start"])
+        self.assertIs(kwargs["shell"], False)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+        self.assertFalse(process.killed.is_set())
+
+    def test_overflow_stops_reading_and_kills(self):
+        process = FakeProcess([b"abc", b"def", b"ghi"], block=True)
+        command = self.assert_code(process, "docker_output_too_large")
+        self.assertEqual(bytes(command.buffer), b"abc")
+        self.assertEqual(process.stdout.chunks, [b"ghi"])
+        self.assertTrue(process.killed.is_set())
+
+    def test_silent_process_times_out_and_is_killed(self):
+        process = FakeProcess(block=True)
+        self.assert_code(process, "docker_timeout", timeout=0.05)
+        self.assertTrue(process.killed.is_set())
+
+    def test_exit_not_reached_after_eof_times_out(self):
+        process = FakeProcess([b"ok"], wait_blocks=True)
+        self.assert_code(process, "docker_timeout", timeout=0.05)
+        self.assertTrue(process.killed.is_set())
+
+    def test_broken_stdin_refused_despite_exit_zero(self):
+        process = FakeProcess([b"{}"], write_error=BrokenPipeError())
+        self.assert_code(process, "docker_stdin_failed")
+
+    def test_partial_stdin_writes_deliver_the_complete_document(self):
+        process = FakeProcess([b"ok"])
+        process.stdin.write_limit = 1
+        _, run = self.run_command(process, stdin=b"document")
+        self.assertEqual(run(), (0, b"ok"))
+        self.assertEqual(process.stdin.written, b"document")
+        self.assertTrue(process.stdin.closed)
+
+    def test_stalled_stdin_cannot_accept_a_successful_exit(self):
+        process = FakeProcess([b"ok"])
+        process.stdin.write_limit = 0
+        self.assert_code(process, "docker_stdin_failed")
+        self.assertTrue(process.stdin.closed)
+
+    def test_missing_client_refused(self):
+        def popen(argv, **kwargs):
+            raise FileNotFoundError("docker")
+
+        self.assert_code(popen, "docker_unavailable")
+
+    def test_cli_uses_streamed_command_without_runner(self):
+        process = FakeProcess([b"x"])
+        self.assertEqual(DockerCli(popen=process).run(["rm", "id"]), (0, b"x"))
+        self.assertEqual(process.calls[0][0], ["docker", "rm", "id"])
+
+
+class TestCli(unittest.TestCase):
+    """Fixed machine output for invalid arguments; no argv text echoed."""
+
+    def main(self, argv):
+        docker = FakeDocker()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = CatalogCoordinator.main(argv, DockerCli(runner=docker))
+        return status, stdout.getvalue(), stderr.getvalue(), docker
+
+    def test_invalid_arguments_fixed_code(self):
+        for argv in (
+            [],
+            ["seal"],
+            ["unknown", "/secret/path"],
+            ["variant", "--image", IMAGE, "--manifest", "/secret/m"]
+            + ["--sealed", "s", "--variant", "nope"],
+            ["seal", "--image", IMAGE, "--manifest", "/secret/m"]
+            + ["--output", "o", "--extra"],
+            ["-h"],
+        ):
+            status, stdout, stderr, docker = self.main(argv)
+            self.assertEqual(status, 1)
+            self.assertEqual(
+                json.loads(stdout),
+                {"phase": "environment", "code": "arguments_invalid"},
+            )
+            self.assertEqual(stderr, "")
+            self.assertNotIn("secret", stdout)
+            self.assertEqual(docker.calls, [])
+
+
 class TestVariantHost(unittest.TestCase):
     """Host enforcement of fixed expected outcomes."""
 
-    def run_variant(self, variant, outcome, seeded=False, image=IMAGE):
+    def run_variant(self, variant, outcome, seeded=False, image=IMAGE, code=0):
         document = f'{{"variant":"{variant}","outcome":"{outcome}"}}'.encode()
-        docker = FakeDocker([document])
+        docker = FakeDocker([(code, document)])
         coordinator = CatalogCoordinator(
             DockerCli(runner=docker), IMAGE, Fixtures.manifest_bytes()
         )
@@ -729,10 +977,10 @@ class TestVariantHost(unittest.TestCase):
             docker,
         )
 
-    def assert_code(self, code, *arguments, **keywords):
+    def assert_code(self, expected_code, *arguments, **keywords):
         with self.assertRaises(CatalogFailure) as caught:
             self.run_variant(*arguments, **keywords)
-        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(caught.exception.code, expected_code)
 
     def test_expected_outcomes_accepted(self):
         for variant, outcome in (
@@ -750,6 +998,10 @@ class TestVariantHost(unittest.TestCase):
         self.assert_code("outcome_unexpected", "corrupt_page", "corrupt")
         self.assert_code("outcome_unexpected", "extra_view", "admitted")
         self.assert_code("outcome_unexpected", "extra_view", "blocked_seeded")
+
+    def test_nonzero_exit_never_passes(self):
+        for code in (1, 2, 137):
+            self.assert_code("exit_status_mismatch", "baseline", "admitted", code=code)
 
     def test_seeded_baseline_must_block(self):
         result, _ = self.run_variant("baseline", "blocked_seeded", seeded=True)

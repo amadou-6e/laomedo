@@ -1,7 +1,9 @@
 # Native catalog harness (Q3, exp only)
 
-**Status:** in-progress source; fully unreviewed, reviewer pending. Pure fake
-tests have run; no Docker, native import, SQLite bootstrap or build has run. Design
+**Status:** source candidate; fully unreviewed, reviewer pending. The coordinator
+ran 58 pure fake tests after the host-output, exit-status and CLI corrections:
+all pass, with no skips. Pinned Black format/check passes for all 10 owned Python
+files. No Docker, native import, SQLite bootstrap or build has run. Design
 approval 8ab636f2 covers authoring only. Building or running requires the
 coordinator's own source inspection and an independent source review first.
 B1 and Q4 are unanswered. This is not a production loader, caller, CLI, journal
@@ -31,7 +33,7 @@ no classification (seeded tables stay a Q4 gate).
 | `catalog/native.py` | `NativeBootstrapChild` | **only** module importing native code; runs as a child process inside the container |
 | `catalog/bootstrap.py` | `StdoutGuard`, `FileSetCollector`, `SchemaExporter`, `NativeCatalogBootstrap` | container parent: FD capture, child spawn, cold state, stdlib export, installed-file binding |
 | `catalog/variants.py` | `CatalogVariantDriver` | container: sealed artifact on stdin, baseline equality, cold copy, one mutation, reviewed core |
-| `catalog/coordinator.py` | `DockerCli`, `OwnedContainer`, `CatalogCoordinator` | host: owned hardened containers, candidate comparison, binding check, sealing |
+| `catalog/coordinator.py` | `FixedArgumentParser`, `DockerCommand`, `DockerCli`, `OwnedContainer`, `CatalogCoordinator` | host: fixed-code CLI parsing, streamed bounded docker CLI processes, owned hardened containers, exit-status checks, candidate comparison, binding check, sealing |
 
 ### Call shapes (implemented)
 
@@ -44,13 +46,19 @@ no classification (seeded tables stay a Q4 gate).
   <trusted.json> --output <artifact.json>` and `python -m catalog.coordinator
   variant --image sha256:<id> --manifest <trusted.json> --sealed
   <artifact.json> --variant <name>`. No shell, fixed `docker` argv, bounded
-  output and timeouts, no retry or replay.
+  output and timeouts, no retry or replay. Invalid arguments print only
+  `{"phase":"environment","code":"arguments_invalid"}` (exit 1); argv text,
+  paths and parser messages are never printed.
 
 ## Contracts
 
-1. **Output (CD-3):** before any native or third-party import the parent
-   `dup`s fd 1 to a saved descriptor and `dup2`s a tmpfs capture file over fds
-   1/2. The single JSON envelope (candidate or fixed failure) is written only to
+1. **Output (CD-3):** after the Linux/uid-65532 check and before any native
+   import or native/SQLite write, the parent `dup`s fd 1 to a saved descriptor
+   and `dup2`s a tmpfs capture file over fds 1/2. Module-load imports of the
+   stdlib, Pydantic, the production core models and the harness run **before**
+   the guard; they make no native call and read no credentials, and an import
+   failure yields no envelope, which the host refuses. No earlier third-party
+   guard is claimed. The single JSON envelope (candidate or fixed failure) is written only to
    the saved descriptor. The child's fds 1/2 are capture files; its receipt goes
    over an inherited pipe. Write volume is bounded by the tmpfs size, the
    coordinator's timeout and output limit; logs, keys, DB bytes and messages are
@@ -99,6 +107,23 @@ no classification (seeded tables stay a Q4 gate).
    socket, explicit environment; the created container is **inspected and
    verified before start**; only that owned container is removed. An ambiguous
    create/start/wait is reported and never retried.
+   **Host process bound:** each docker CLI call is a `DockerCommand`: `Popen`
+   with stdin/stdout pipes and stderr discarded, a feeder thread and a reader
+   thread. The reader stores at most `MAX_ENVELOPE_BYTES` and stops at the
+   first chunk that would exceed it. The caller waits only on events and
+   `wait` with the remaining wall-clock budget (60 s per command, 900 s for
+   `start`), never on an unbounded join or `communicate`. Timeout, overflow
+   or a read error kills only that CLI process (bounded wait) and refuses
+   with `docker_timeout`, `docker_output_too_large` or `docker_output_failed`.
+   A short or broken stdin refuses with `docker_stdin_failed` even if the exit
+   is 0. A missing client gives `docker_unavailable`. After any verify or
+   start failure the owned container is removed with `rm --force`. If that
+   removal also fails, the result is `cleanup_failed_after_failure`, never
+   success.
+   **Exit status:** a candidate or variant outcome counts only with exit 0. A
+   valid failure envelope keeps its fixed phase/code only with exit 1. Every
+   other pairing refuses: `exit_status_mismatch`, `container_exit_invalid`
+   for unparsable output with exit ∉ {0,1}, otherwise `envelope_invalid`.
 7. **Sealing:** two candidates from two fresh containers must be byte-equal on
    objects, FKs, AUTOINCREMENT, counts, seeded tables, cold state, file sets,
    entry points and runtime versions, and match the manifest; then
@@ -117,9 +142,13 @@ no classification (seeded tables stay a Q4 gate).
 
 ## Not implemented (explicit)
 
-- Source inspection still requires streaming enforcement of the host output
-  bound and refusal of success envelopes from nonzero container exits. No build
-  or native execution is permitted before these corrections and source review.
+- No build or native execution is permitted before independent source review
+  and the coordinator's own inspection of these corrections.
+- The streamed host bound is exercised only with fake processes/streams; real
+  docker CLI pipe behaviour, kill semantics and `--attach` exit propagation
+  are unverified.
+- **Image provenance:** an existing native base image ID has not been verified
+  against Git/lock provenance; it remains a fail-closed input.
 - **Manifest preparation:** no tool here builds the trusted `BuildManifest`
   from clean exports, wheels and the build mapping for generated native files.
   No manifest or image exists; the coordinator refuses without one.
@@ -137,7 +166,11 @@ no classification (seeded tables stay a Q4 gate).
 `tests/test_catalog.py` (pure, fakes only): strict models, binding
 missing/extra/hash/traversal, candidate comparison and no-seal, failure
 envelopes, exact Docker argv/hardening verification, owned cleanup and no
-replay. They import the production core package and must run with it on the
-path. The coordinator's initial run passes 44 tests with no skips; these are
-fake-only checks, not container hardening, native bootstrap or private acceptance.
-The author ran no checks.
+replay, the start exit-status matrix, streamed bounds (overflow, timeout,
+unexited process, broken stdin, missing client) with fake `Popen`/streams,
+and fixed-code CLI argument errors. They import the production core package
+and must run with it on the path. The coordinator ran 58 tests after the I/O
+corrections, including partial and stalled stdin writes: all passed, none skipped.
+Those are fake-only checks, not container hardening, native bootstrap or private
+acceptance. The author ran no checks. B1/Q4 remain
+unanswered, and coverage is fresh Linux only.
