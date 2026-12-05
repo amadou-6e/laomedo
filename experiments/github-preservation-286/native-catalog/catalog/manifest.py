@@ -16,7 +16,9 @@ import stat
 import tarfile
 import zipfile
 import zlib
+from collections.abc import Mapping
 from email.parser import BytesParser
+from types import MappingProxyType
 
 from packaging.utils import (
     InvalidWheelFilename,
@@ -104,6 +106,9 @@ class WheelArchive:
             OSError,
         ):
             self.refuse("wheel_archive_invalid")
+        # Expose only read-only views of the verified results.
+        self.members = MappingProxyType(self.members)
+        self.scripts = MappingProxyType(self.scripts)
 
     @staticmethod
     def refuse(code: str):
@@ -356,7 +361,8 @@ class BuildTransfer:
     are allowed only on the expected roots and are not files. Refused: PAX or
     GNU extended headers (detected through the public offsets), links, devices,
     FIFOs, unsafe or duplicate names, a file that is also an ancestor at any
-    depth, and every bound overrun. Nothing is written to disk.
+    depth, a tail after the last member that is not a complete zero trailer,
+    and every bound overrun. Nothing is written to disk.
     """
 
     def __init__(self, data: bytes, kind: str) -> None:
@@ -380,6 +386,7 @@ class BuildTransfer:
                         self.refuse("transfer_entry_unsafe")
                     names.add(member.name)
                     self.accept(archive, member)
+                self.require_end(data, archive.offset)
         except (tarfile.TarError, EOFError, OSError):
             self.refuse("transfer_entry_unsafe")
         if (
@@ -393,6 +400,24 @@ class BuildTransfer:
     def refuse(code: str):
         """Fixed binding failure; no diagnostics."""
         raise CatalogFailure(CatalogPhase.BINDING, code)
+
+    def require_end(self, data: bytes, offset: int) -> None:
+        """Everything after the last parsed member is a complete zero trailer.
+
+        CPython's `TarFile.next()` stops quietly at a zero, empty, truncated or
+        invalid header after offset 0, leaving `offset` at that header. So the
+        unparsed tail starts at `offset`. It must be block aligned, at least the
+        two-block end marker, and contain only zeros. That refuses truncation,
+        a missing marker, trailing or concatenated data and partial headers.
+        """
+        tail = data[offset:]
+        if (
+            len(data) % tarfile.BLOCKSIZE
+            or not 0 < offset <= len(data)
+            or len(tail) < 2 * tarfile.BLOCKSIZE
+            or tail.count(0) != len(tail)
+        ):
+            self.refuse("transfer_entry_unsafe")
 
     def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
         """Admit one directory or regular file by the builder protocol.
@@ -454,11 +479,18 @@ class InventoryAttribution:
 
     def __init__(
         self,
-        schemes: dict[str, dict[str, str]],
+        schemes: Mapping[str, Mapping[str, str]],
         base: tuple[FileSet, ...],
         harness: FileSet,
     ) -> None:
-        """Validate the injected inputs; no file is read."""
+        """Snapshot and validate the injected inputs; no file is read.
+
+        The schemes are copied into read-only maps before validation, so later
+        edits to the caller's dicts cannot change what was checked.
+        """
+        schemes = MappingProxyType(
+            {name: MappingProxyType(dict(scheme)) for name, scheme in schemes.items()}
+        )
         names = [item.name for item in base]
         if (
             not schemes

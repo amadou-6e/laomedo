@@ -1,10 +1,12 @@
 # BUILD: independent BuildManifest preparation and the NC-4 cold proof (design)
 
-Status: design. Not yet re-reviewed after the BD-1 to BD-3 corrections. No
+Status: design. BD-1 to BD-3 and NC-4 source were approved by review `4802` at `4f961914` (source only). No
 package acquisition, build, install or native run has occurred for it. The
 harness source was approved at `a850943f` (source only). The NC-4 guard (§6)
-is now authored in source but unreviewed and never executed. Native execution
-stays gated (§7). B1/Q4 are unanswered; the scope is fresh Linux only.
+has not been exercised in a real container. Native execution
+stays gated (§7). B1 is decided: in-place, preserving the file name and
+FileId, with verified backup and recovery. That grants no inspection, apply
+or downtime. Q4 is pending. The scope is fresh Linux only.
 
 ## 1. Goal and rule
 
@@ -166,4 +168,12 @@ close.
 | G7 | NC-4 source reviewed, and later evidenced in a real owned container |
 | G8 | Base, rootfs and runtime closure bound by bytes (no label waiver) |
 
-Still open: B1 and Q4.
+Still open: Q4. B1 is decided (in-place, with verified backup and
+recovery), but its exclusion, custody, journal, fault and durability
+requirements remain.
+
+The manifest data block's review returned REVISE for MD-1 (unparsed tar
+tail). The correction passes 112 synthetic unit tests with zero skips and the pinned Black check on 12 owned files; a focused recheck is
+pending. The `BuildTransfer` end-of-archive rule: total length a multiple of
+512, and a zero-only tail of at least two blocks after the last parsed
+member.

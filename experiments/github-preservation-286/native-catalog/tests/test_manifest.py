@@ -446,6 +446,36 @@ class TestBuildTransfer(RefusalAssertions):
                     "install",
                 )
 
+    def test_complete_zero_trailer_required_after_last_member(self):
+        raw = Synthetic.tar([(WHEEL_NAME, b"w")])
+        two = Synthetic.tar([(WHEEL_NAME, b"w"), ("b-1-py3-none-any.whl", b"x")])
+        install = Synthetic.tar([("root/usr/local/a", b"1")])
+        bad = b"X" * 512
+        for kind, data in (
+            ("wheels", raw[:1024]),  # cut at a member boundary: no end marker
+            ("wheels", raw[:1536]),  # only one zero block
+            ("wheels", raw + b"X"),  # unaligned non-zero tail
+            ("wheels", raw[:1024] + bad),  # invalid next header
+            ("wheels", raw[:1024] + bad + bytes(1024)),  # invalid header, padded
+            ("wheels", raw[:1536] + bad + bytes(1024)),  # non-zero before padding end
+            ("wheels", raw + bad),  # non-zero after full padding
+            ("wheels", raw + raw),  # concatenated second archive
+            ("wheels", two[:1536]),  # second header present, its data missing
+            ("install", install[:1024]),
+            ("install", install + bad),
+        ):
+            with self.subTest(kind=kind, size=len(data)):
+                self.assert_code("transfer_entry_unsafe", BuildTransfer, data, kind)
+
+    def test_minimal_and_padded_trailers_accepted(self):
+        raw = Synthetic.tar([(WHEEL_NAME, b"w")])
+        for data in (raw[:2048], raw, raw + bytes(1024)):
+            with self.subTest(size=len(data)):
+                transfer = BuildTransfer(data, "wheels")
+                self.assertEqual(transfer.files, {WHEEL_NAME: b"w"})
+        install = Synthetic.tar([("root/usr/local", None), ("root/usr/local/a", b"1")])
+        self.assertEqual(BuildTransfer(install[:2560], "install").files, {"a": b"1"})
+
     def test_bounds(self):
         data = Synthetic.tar([(WHEEL_NAME, b"wheel"), ("b-1-py3-none-any.whl", b"x")])
         with mock.patch("catalog.manifest.MAX_TRANSFER_ENTRIES", 1):
@@ -482,6 +512,25 @@ class TestInventoryAttribution(RefusalAssertions):
         self.assertEqual(sources[("pip==25.0", f"{SITE}/pip/__init__.py")], "base")
         self.assertEqual(sources[("harness", "catalog/models.py")], "harness")
         self.assertEqual(attributions, self.attribute()[1])
+
+    def test_injected_schemes_snapshotted_and_views_read_only(self):
+        schemes = {WHEEL_NAME: dict(Synthetic.SCHEME)}
+        attribution = InventoryAttribution(
+            schemes, Synthetic.base(), Synthetic.harness()
+        )
+        schemes[WHEEL_NAME]["scripts"] = ""
+        schemes[WHEEL_NAME]["purelib"] = "../escape"
+        sets, _ = self.attribute(attribution=attribution)
+        self.assertIn("demo-pkg==1.0", [item.name for item in sets])
+        wheel = Synthetic.archive()
+        for target, key, value in (
+            (wheel.members, "x", ("0" * 64, 0)),
+            (wheel.scripts, "x", b""),
+            (attribution.schemes, WHEEL_NAME, {}),
+            (attribution.schemes[WHEEL_NAME], "scripts", "x"),
+        ):
+            with self.subTest(key=key), self.assertRaises(TypeError):
+                target[key] = value
 
     def test_optional_requested_accepted(self):
         inventory = dict(Synthetic.inventory(), **{f"{SITE}/{INFO}/REQUESTED": b""})
