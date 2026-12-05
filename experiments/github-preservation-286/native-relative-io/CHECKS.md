@@ -401,3 +401,31 @@ supporting checks only, no SQLite/Windows collection or integration acceptance.
 Coordinator inspected all new runner, model, settings, fake/support and inert-test
 changes; no native primitive or reviewed frozen-copy source was changed.
 ET-4 removes operational subscription details from tracked documentation; those belong only in the ignored handoff. ET-5 refreshes review status and removes the superseded pending-check statement. ET-1..3 remain disclosed nonblocking coverage suggestions; no executable change.
+
+## Empty-sidecar-v1 actual synthetic collection (2026-12-05)
+
+Only after source/test reviews `9acdb3b9` and `bf624fcf` approved `c7e16a55`, and
+coordinator inspection, one invocation of `python -E -s -B -m relative_io.empty_sidecar`
+completed with exit 0. Windows build 19045, Python 3.12.13, SQLite 3.53.1;
+`status=collected`, `rollback_ignores_empty_sidecars=ignored`,
+`migration_ready=false`. Both newly created fixture roots/files are retained.
+
+At every reached point M retained its identity, length 1536 and header bytes
+1/1. All four mode queries in each case returned DELETE. In the sidecar case,
+W and H retained their created identities and length 0 through read, literal
+insert/commit and final verification. The independent baseline kept both names
+absent. Journal was absent at every observation in both cases. Literal pre/post
+rows, schema, integrity and foreign-key checks passed; no lifecycle error.
+This supports only rollback-mode behavior with fresh empty sidecars in these
+single-process synthetic fixtures. It does not show WAL-mode behavior, cold WAL,
+P3–P8, old-launcher/mapping/writer exclusion, durability, global-journal safety,
+contract adoption, real-account acceptance, preservation or apply readiness.
+
+`empty-sidecar-observations-v1.json` is the actual report.
+`empty-sidecar-source-binding-v1.json` binds all 14 module hashes to executed
+bytes and reviewed Git source `c7e16a55`, with explicit CRLF-to-LF normalization
+only and both raw/normalized observation hashes. All comparisons match.
+This is source reproducibility, not authentication or custody. No existing app
+state, real profile database, credentials, Agent run or GitHub operation was used.
+ET-4/ET-5 documentation corrections are included; no executable changed after
+review. Independent evidence and focused documentation recheck are pending.
