@@ -264,11 +264,11 @@ Boundaries and limits:
   outside the `FileDigest` character set.
 - Still open: whether pip actually installs RECORD signature members (G4).
 
-## Base view reader (initial source approved; refinement recheck pending)
+## Base view reader (source approved; no real-image acceptance)
 
 Status: the BASE.md design was approved by recheck `d836b374`
 (`995b28`→`495ada6`). That approval covers the design and authoring of this
-block only, **not this code**. The coordinator inspected the full new source/test delta and ran 123 unit tests on synthetic in-memory archives and existing fake boundaries: all passed, with zero skips, in 0.265s. Pinned Black 26.10.1 format and no-cache check pass on 13 owned Python files. Initial source review `8a293315` approves `495ada6b..c27bd295` for source/security/spec/tests and selected standards. The coordinator then consolidated the identical path rule under `FileDigest.canonical`, bounded the zero-trailer scan to chunks, and added coverage for non-UTF-8 targets and sparse headers. These refinements pass 124 synthetic unit checks with zero skips (0.263s) and pinned Black on 13 owned files; their focused recheck is pending. No
+block only, **not this code**. The coordinator inspected the full new source/test delta and ran 123 unit tests on synthetic in-memory archives and existing fake boundaries: all passed, with zero skips, in 0.265s. Pinned Black 26.10.1 format and no-cache check pass on 13 owned Python files. Initial source review `8a293315` approves `495ada6b..c27bd295` for source/security/spec/tests and selected standards. The coordinator then consolidated the identical path rule under `FileDigest.canonical`, bounded the zero-trailer scan to chunks, and added coverage for non-UTF-8 targets and sparse headers. These refinements pass 124 synthetic unit checks with zero skips (0.263s) and pinned Black on 13 owned files; focused recheck `2a46fe88` approves `c27bd295..e7299f7f` for source/security/spec/tests and selected standards, closing BV-1 to BV-4. No
 real archive, image or resource request (R0/R1/R2) exists. B1 and Q4 are
 settled, but native field classification is not complete, and no personal
 apply is allowed.
@@ -350,7 +350,7 @@ verified backup and recovery); Q4 is decided (preserve known credentials unchang
 MD-7: TarFile.offset is an internal CPython attribute, not a documented public API. The ending check relies on pinned CPython 3.12 behaviour and must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.
 
 The next data-only base-view and builder-input proposal is in [BASE.md](BASE.md).
-It is fully unreviewed — reviewer pending. It adds no executable source or
+Its corrected design is approved at `495ada6b` by `d836b374`. It grants no executable resource operation or
 permission to acquire artifacts, create containers, build or run native code.
 Its qualified-engine and archive-format premises remain open gates.
 
