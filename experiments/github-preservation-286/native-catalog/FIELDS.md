@@ -8,7 +8,9 @@ of known fields: most encoding citations have not been independently checked,
 and the native schema fingerprint, paired verification and runtime binding are
 unfinished. The review read the complete V3-to-V4 diff, the actual preservation
 contract and selected native schemas; other source facts were accepted as cited.
-No executable classification record, loader or caller exists.
+No executable classification record, loader or caller exists. Subsequent encoding
+review `cf0bc731` requests corrections FE-1/FE-4 and explicit coverage gaps.
+The corrections below await its focused recheck; field admission remains incomplete.
 
 Nothing was executed, imported or decrypted. No runtime installation, database,
 private input or credential was read. Source writing rules do not prove the
@@ -81,15 +83,21 @@ lfx inputs and `mcp_component.py`; `api/v1/flows_helpers.py` L722–751; core
 |---|---|---|---|
 | `apikey.api_key` | identity | Fernet C; legacy P possible; non-`gAAAAA` passes through | exact TEXT |
 | `apikey.api_key_hash` | identity | sha256 or NULL; native backfills on login | as stored, no backfill |
-| `variable.value` | identity | C if `type` = "Credential", P if "Generic" | exact; any other `type` refuses (A1) |
-| `deployment_provider_account.api_key`, plus its plain settings | identity | C / P | exact |
-| `sso_config.client_secret_encrypted`, `provider_settings` | identity | envelope C; closed JSON schema | structurally valid envelope / protocol-matching closed JSON schema, preserved without reserialization (`auth/sso.py:54-143,215-225,444-505`) |
+| `variable.value`, `type` | identity candidate | Current default writers encrypt only when type is `"Credential"`; other types, including NULL, take the plaintext branch. Relabelled Generic ciphertext is handled by native reads; legacy Credential plaintext is not ruled out. Type is not an encoding check | Preserve exact bytes, never enforce a ciphertext prefix by type. Only Credential/Generic are candidates; NULL or any other type remains explicitly unclassified and refuses (A1) |
+| `variable.default_fields`, `is_environment_managed` | identity candidate | Nullable JSON list / nullable boolean in the model (`variable/model.py:21,42,47`) | Explicit field inventory only, not admitted or proven secret-free; preserve unchanged if later classified |
+| `deployment_provider_account.api_key` | identity candidate | Current CRUD encrypts a stripped value; legacy stored forms remain unverified | Preserve stored bytes; never strip or normalize during preservation |
+| `deployment_provider_account.provider_key`, `name`, `provider_url`, `provider_tenant_id`, timestamps | identity candidate | Provider enum plus plain metadata/settings in the model | Named fields only; free strings are not proven secret-free and remain unadmitted |
+| `sso_config.client_secret_encrypted`, `provider_settings` | identity candidate | Default type decorators validate a versioned AES-GCM envelope (not Fernet) / closed provider JSON on normal writes | Proposed structural shapes only, preserved without reserialization. CHECKs are model-declared; their presence and meaning in any database require the G2–G8 schema fingerprint, never inferred from model imports |
+| Other `sso_config` fields | identity candidate | `id`, `slug`, `display_name`, `protocol`, `enabled`, `sort_order`, `email_claim`, `username_claim`, `user_id_claim`, timestamps, `created_by`, `updated_by` (`sso.py:264-324`) | Explicit inventory, unadmitted. User audit fields have identity FKs; plain strings are not secret-free proof |
+| `sso_user_profile` | identity candidate | `id`, `user_id` FK, `sso_provider`, `sso_user_id`, `email`, names, `picture`, login/creation/update timestamps (`sso.py:228-261`) | `sso_provider` intentionally has no FK: immutable connection slug or legacy provider key. Its semantic reference and legacy target remain unclassified, not silently dropped |
+| `sso_settings` | identity candidate | Singleton `id`, `enforce_sso` (`sso.py:723-730`) | Proposed identity settings only. Model singleton CHECK does not prove actual migrated DDL |
 | `mcp_server.config` | identity row | `env`/`headers` C or legacy P; other keys P | A2 |
-| `user.password`, `user.store_api_key` | identity | H; C, `""` or NULL | exact |
+| `user.password`, `user.store_api_key` | identity candidate | Default hash helper / encrypted Store key writer; source also assigns `""` in memory and model permits NULL. Full password-writer closure and persistence of that empty assignment are unverified | Preserve exact stored values; never infer historical row encoding solely from these writers |
+| `user.optins`, `profile_image` | identity candidate | Arbitrary nullable JSON / nullable string in the model | Explicit inventory only, not admitted or asserted secret-free |
 | `folder.auth_settings` | operational | J | **core rule:** SQL NULL, or TEXT JSON minifying to `null`/`{}`; everything else refuses (project auth) |
 | `flow.data`, `flow_version.data`, `flow.a2a_card_overrides` | operational | J | §3 gate; the a2a writer is known (owner checks, `flows_helpers.py:736-740`), its content is unclassified |
 
-All identity fields are preserved byte-exact: no decrypt, reserialization,
+All proposed identity preservation is byte-exact: no decrypt, reserialization,
 backfill or rotation. Paired digest checks run inside the owner boundary
 without logging.
 
@@ -166,8 +174,10 @@ Paths below are beneath `src/backend/base/langflow/` in native
   the decrypt, masking or hash-backfill readers.
 - `services/variable/constants.py:1-2` and
   `services/variable/service.py:549-552,598-600,661`: recognized type names and
-  conditional encryption. Native Generic values are plaintext, not proven free
-  of secrets; the proposal keeps the identity row protected.
+  conditional encryption by current default writers. `service.py:407-416`
+  handles relabelled Generic ciphertext; `612-614` permits arbitrary type updates.
+  Neither type nor ciphertext prefix proves existing encoding or secret absence;
+  NULL/unknown types remain unclassified. The proposal keeps the identity row protected.
 - `services/database/models/deployment_provider_account/crud.py:34-43,186,265`:
   provider account writes.
 - `services/database/models/auth/sso.py:54-143,215-225,444-505`: provider schema and secret envelope.
@@ -181,3 +191,26 @@ Paths below are beneath `src/backend/base/langflow/` in native
 
 The exact schema/column ownership and actual stored-value checks remain required;
 this list is not an executable catalog and must not be used as one.
+
+## Encoding findings and remaining source coverage
+
+- **FE-1 corrected, recheck pending:** variable type is a nullable free string;
+  encodings above describe current default writers and possible older forms,
+  never a prefix-based acceptance predicate. Extra variable fields are inventoried.
+- **FE-4 clarified, recheck pending:** the table never establishes real database
+  CHECKs from model declarations. G2–G8 must bind actual DDL. Other SSO fields,
+  profiles, policy settings and the profile's semantic provider reference are now
+  explicit unadmitted candidates.
+- **FE-2 additional source read:** `api_key/crud.py:38-40` actually computes
+  `hashlib.sha256(...).hexdigest()`; `services/auth/utils.py:472-481` delegates
+  encrypt/decrypt to the active auth service. This confirms those default-source
+  facts, not an installed plugin or historical rows.
+- **FE-3:** remaining provider-account model fields were read through its read
+  schema. The inventory names the plain columns; legacy encoding and complete
+  alternate-writer closure remain unverified.
+- **FE-6:** only the default hash helper and selected user API write sites were
+  searched; exhaustive password writers and persisted-empty Store-key behavior
+  remain unverified. `optins` and `profile_image` are explicit, unadmitted fields.
+- Other variable writers, active auth-service/plugin substitution, SSO migration
+  constraint fidelity and existing-row shape are still open. No source fact here
+  permits interpreting, decrypting, coercing, reserializing or normalizing values.
