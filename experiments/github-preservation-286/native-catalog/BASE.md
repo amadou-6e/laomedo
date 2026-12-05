@@ -1,6 +1,6 @@
 # Base view and builder inputs: next design (G2/G3/G4/G8), fresh Linux only
 
-Status: design proposal only, fully unreviewed — reviewer pending. Nothing here was run, fetched, built or
+Status: design proposal only. Initial review `2b7db787` returned REVISE for BB-1 to BB-3; those design corrections and BB-4/BB-5 clarifications are now authored, recheck pending. Nothing here was run, fetched, built or
 inspected. This is not acceptance, approval or authorization.
 
 **Context:**
@@ -26,7 +26,7 @@ inspected. This is not acceptance, approval or authorization.
 - That pip on CPython 3.12 uses `sysconfig` schemes.
 - That `docker save` layer blobs hash to `RootFS.Layers` diff IDs.
 
-**Missing facts that block adoption** (each must be sourced before any code):
+**Missing facts that block adoption** (source/provenance evidence is required before accepting a real base view; a separately reviewed fail-closed pure-data reader can precede observations):
 - **M1:** whether `2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301` is an image-index or a platform-manifest digest, and which `linux/amd64` manifest and config it resolves to.
 - **M2:** whether the base pip version and its `RECORD` hashes are complete, read from base bytes rather than labels.
 - **M3:** the shared-library closure of `lib-dynload/_sqlite3*.so` (libsqlite3, libc and others). No ELF parser exists and none should be invented.
@@ -36,10 +36,7 @@ inspected. This is not acceptance, approval or authorization.
 
 ## 1. Trust roots, stated explicitly
 
-1. **A qualified local Docker engine is the explicit trust root for flattening
-   base layers.** Its scope is reading the bytes of one digest-pinned image
-   from one owned, never-started container. It is not trusted for provenance
-   of the image beyond the digest, nor for the builder.
+1. **A qualified local Docker engine is the explicit trust root for flattening base layers.** Its scope is reading one digest-pinned image from one owned, never-started container. Choose BB-1 option (b): establish the registry descriptor/config chain independently through R0 before R1. Engine inspect must agree with the verified config and diff IDs; those strings cannot establish the chain themselves. The engine is not an independent builder-output provenance source.
 2. **The registry digest** binds the exact registry index/manifest and its descriptor chain. Platform-manifest layer descriptors hash transferred layer blobs; the config separately records uncompressed `rootfs.diff_ids`. These are distinct digests. Both chains need verification; image inspect strings alone are not independent registry verification.
 3. **Lock `--hash` values and reviewed PyPI hashes** bind wheels and sdists.
 4. **Git blob hashes** bind the native and core sources and the harness.
@@ -58,22 +55,22 @@ observations settle M1 and M6. If they cannot, use an existing standard OCI
 tool, reviewed and pinned, rather than a custom parser.
 
 **Proposed bindings (receipt fields; no secrets, no environment values):**
-- **Engine:** server version, OS/arch and storage driver from `docker version` and `docker info` (fixed `--format` fields only); an explicitly identified local endpoint only. Do not infer locality from the context name or inherit `DOCKER_HOST`, `DOCKER_CONTEXT`, TLS/auth overrides or CLI-injected proxy settings; endpoint and child environment must be qualified before create or network operations.
+- **Engine:** pin the client executable/version and use an explicit local `--host` endpoint; on Windows qualify the Docker Desktop named-pipe endpoint and Linux server VM rather than assuming a context name proves locality. Use an owned empty `DOCKER_CONFIG`, an environment excluding all inherited `DOCKER_*` and `*_PROXY` overrides, and no credential helpers or saved registry authentication. Record only fixed, safe server version, OS/arch, storage-driver and proxy/mirror-presence summaries from `docker version` and `docker info`; do not export raw URLs, credentials or logs. Engine-side proxy/mirror behavior is a separate qualification fact. Endpoint/environment/daemon qualification is mandatory before create or network operations; an explicitly identified local endpoint only. Do not infer locality from the context name or inherit `DOCKER_HOST`, `DOCKER_CONTEXT`, TLS/auth overrides or CLI-injected proxy settings; endpoint and child environment must be qualified before create or network operations.
 - **Image:** `docker image inspect` must show `RepoDigests` containing the pinned digest, plus the exact `Id` (config digest), `Os`, `Architecture`, `RootFS.Layers` (diff IDs), and empty `Config.Volumes`.
 - **Container:** `docker create --platform linux/amd64 --pull never --network none --entrypoint /nonexistent <image@digest>`, never started:
   - no `-v`, `--mount`, `-e`, `--env-file`, ports or secrets;
   - the container is inspected before any read, and must be in state `created` with no mounts;
   - removal uses the owned ID only (`rm --force <id>`), the same owned-ID lifecycle as `OwnedContainer`.
-- **Read:** `docker cp <id>:<path> -` for fixed subtrees only: `/usr/local` and the M3-derived library paths. The archive goes to stdout through the existing bounded `DockerCommand`; the budget for `/usr/local` is to be reviewed, with about 512 MiB proposed.
-  - Without `-L`: links are recorded, never followed.
+- **Read:** the whole root filesystem, through `docker export <id>` or a separately qualified `docker cp <id>:/ -`. Choose export for the first proposed R1. The archive goes to bounded stdout through `DockerCommand`; propose a 1 GiB transfer ceiling, subject to input sizing review. M3 does not determine the read set. After reading, package-manager data inside the base (dpkg status, package .list and md5sums records) may identify candidate runtime-library files. Such records are ownership/discovery evidence only: weak md5sums are not integrity proofs, and uncovered libraries keep G8 open. Do not execute ldd or implement an ELF parser.
+  - Links are recorded as data, never followed or extracted. Export semantics must be qualified; no cp link-follow flag is assumed.
 - **Excluded from the next request:** parsing docker save or OCI archives. Its encoding and relation to compressed descriptor digests versus uncompressed diff IDs are not qualified here. Do not compare arbitrary save-member hashes directly with RootFS.Layers. Use separately qualified tooling if that verification is later needed.
 
 **Base reader (future source, separate from `BuildTransfer`, which stays unchanged):**
 - stdlib `tarfile`, the same plain-USTAR and end-of-archive rules, and bounds;
 - regular files hashed;
-- symlinks and hardlinks recorded as `(path, link target)` without following them;
+- symlinks and hardlinks recorded as `(path, link target)` without filesystem following. Resolve hardlink content only from a validated regular-file target in the same complete in-memory inventory; refuse missing targets, cycles or conflicting identities. Symlink targets remain explicit records, never extraction instructions;
 - directories ignored;
-- devices, FIFOs, PAX/GNU extensions and whiteouts refused (`cp` output should have none);
+- devices, FIFOs, PAX/GNU extensions and whiteouts initially refuse. Do not assume Docker emits USTAR only: any observed PAX keys/xattrs are a review hold point. A later closed allowlist (for example path/linkpath/mtime if justified) must use stdlib tarfile semantics and obtain source review before acceptance. BuildTransfer remains unchanged;
 - engine-injected paths (M6) handled by an explicit reviewed list, never silently.
 
 **Two outputs, kept distinct:**
@@ -121,17 +118,19 @@ The builder may produce expected data only after the base view binds:
 
   If any uses arbitrary `setup.py` logic, building it executes package code. That needs explicit review, or a reviewed reduced native closure that proves these packages are not needed. They are never silently dropped.
 
-## 5. Smallest next reviewable block: an acquisition and observation request, not code
+## 5. Ordered hold points and the smallest pure-data source block
 
-**H0. Independent review of this document.** This is the hold point; nothing below runs before it.
+**H0. Independent review of the corrected design.** This is the hold point; no resource operation below runs before it. BB-1 option (b) uses R0 independently verified public metadata, not an engine assertion.
+
+**R0. Public registry metadata only, proposed separately from image acquisition.** Anonymous read of the one full pinned reference: fetch index if applicable, the unique linux/amd64 platform manifest, and config JSON. Require SHA-256 of exact raw response bytes to match every descriptor, refuse missing/ambiguous platform, unsupported media type, oversized or malformed JSON and unqualified redirects. Record safe digest/platform/diff-ID metadata only; no Docker, image/layer download, saved authentication or private input. This is a finite JSON metadata-chain check, not an OCI archive or layer parser. Establish explicit scope before requests; this design does not itself execute or grant a request.
 
 **R1. Engine and base read** (one session, owned objects only):
 - **Inputs:** the pinned digest; the platform `linux/amd64`.
-- **Commands:** `docker version` and `docker info` (fixed fields); `docker pull --platform linux/amd64 <repo>@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301` (the only network step, separately approved); `image inspect`; `create` (flags above); `container inspect`; `cp <id>:/usr/local -` (bounded); `rm --force <id>`.
+- **Commands:** `docker version` and `docker info` (fixed fields); `docker pull --platform linux/amd64 <repo>@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301` (the only network step, separately approved); `image inspect`; `create` (flags above); `container inspect`; `export <id>` (whole rootfs, bounded); `rm --force <id>`.
 - **Receipt:** the engine fields; the digest, platform, config `Id` and diff IDs; the container's inspect summary; the tar SHA-256 and size; the distinction between descriptor hashes and diff IDs (not asserted equal); the cleanup result.
 - **Hold points:**
   - after `image inspect`, review M1;
-  - after the first `cp`, review M6 and the link inventory before any reader source is accepted.
+  - after the first export, review M6, link inventory, special entries and any PAX keys/xattrs before broader acceptance. The initial reader must already have source review and fail closed; an unsupported archive is evidence for review, not permission to relax it.
 
 **R2. PyPI acquisition** (separately approved, network only here):
 - exact hatchling closure wheels, setuptools 83.0.0 and the four sdists;
@@ -139,10 +138,12 @@ The builder may produce expected data only after the base view binds:
 - metadata read as data only.
 - **Receipt:** filename, SHA-256, size, source URL class; no credentials.
 
-**Authoring only, after review of R1/R2 evidence:**
-- a base-reader class (separate from `BuildTransfer`);
-- a proposed link-aware runtime record plus a collector extension (G8);
-- a reviewed builder argv and scheme receipt record (G4).
+**Smallest source block after H0, before any R1 observation:**
+- a pure-data BaseView reader class, separate from BuildTransfer, with strict initial refusal of PAX/GNU/devices/whiteouts and all unexplained engine-injected paths (initial allowlist empty);
+- a proposed link-aware canonical runtime record in models.py;
+- synthetic in-memory archive tests only. No path opens, extraction, Docker calls, collector extension, orchestration, ManifestPreparer or builder. The reader can be checked and reviewed before any real archive exists, avoiding a reader-before-observation cycle.
+
+Only after separately reviewed R0/R1/R2 evidence may a collector extension, builder vector/scheme receipt or later orchestration be proposed. No current source authoring approval or resource authorization is inferred.
 
 No orchestration, `ManifestPreparer` or placeholder authorization is written until those exist.
 
