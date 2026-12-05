@@ -5,10 +5,7 @@ full source and test reviews at `847268a9`. NC-1, NC-7 and TG-1 are resolved.
 This is source approval only: native execution remains gated by the cold-handle
 proof (NC-4), independent build/base/runtime provenance and the hashed build inputs
 listed below. The NC-4 guard source was approved by review `4802` (source
-only; never run in a container). The manifest data block is under review: the
-independent review of `4f961914`→`65e91a0f` returned **REVISE for MD-1 only**.
-The MD-1 fix passes synthetic unit checks, and a focused recheck is
-pending (see "Manifest data block").
+only; never run in a container). The manifest data block is source-approved: full review `defc79ef` covers `4f961914`→`65e91a0f`, and focused recheck `6b240009` approves `65e91a0f`→`1d80cb85`, resolving MD-1 and MD-3 (see "Manifest data block").
 The coordinator ran 86 unit tests using fakes and owned in-memory
 SQLite after the corrections: all pass, with no skips. These include exporter,
 child receipt and cold-file coverage for TG-1. Pinned Black format/check passes for all 10 owned Python
@@ -177,13 +174,13 @@ no classification (seeded tables stay a Q4 gate).
    project-auth checks passed, without waiving classification. An empty baseline
    must be `admitted`.
 
-## Manifest data block (MD-1 corrected; recheck pending)
+## Manifest data block (source approved; no native acceptance)
 
 Status: the NC-4 guard source is approved (review `4802`). The independent
 review of this block (`4f961914`→`65e91a0f`) found MDI-1 to MDI-5 fixed and
-returned **REVISE** for one defect, MD-1.
+returned **REVISE** for one defect, MD-1. Focused recheck `6b240009` approves the correction at `1d80cb85`, resolving MD-1 and the optional MD-3 mutability finding for source, security, specification, tests and the selected standards.
 
-**MD-1 (corrected and unit checked; independent recheck pending).** In CPython 3.12, `TarFile.next()`
+**MD-1 (resolved by focused review at `1d80cb85`).** In CPython 3.12, `TarFile.next()`
 treats a zero, empty, truncated or invalid header after offset 0 as the
 normal end and stops quietly. The coordinator confirmed four in-memory
 counterexamples that were accepted at `65e91a0f`:
@@ -192,8 +189,7 @@ counterexamples that were accepted at `65e91a0f`:
 - the raw stream plus a trailing `X`;
 - the first 1024 bytes followed by an invalid 512-byte header.
 
-The fix: after iteration, the unparsed tail starts at the public
-`archive.offset`, which `next()` leaves at the first header it did not parse.
+The fix relies on pinned CPython 3.12 behaviour: after iteration, `archive.offset` points to the first header `next()` did not parse. The unparsed tail starts there.
 `BuildTransfer` now refuses with `transfer_entry_unsafe` unless:
 - the total length is a multiple of 512;
 - the offset is within the data;
@@ -313,3 +309,5 @@ container hardening, native bootstrap or private acceptance. The delegated autho
 ran no checks; the coordinator implemented and checked the confirmed review
 corrections. B1 is decided (in-place, preserving file name and FileId, with
 verified backup and recovery); Q4 is pending. Coverage is fresh Linux only.
+
+MD-7: TarFile.offset is an internal CPython attribute, not a documented public API. The ending check relies on pinned CPython 3.12 behaviour and must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.

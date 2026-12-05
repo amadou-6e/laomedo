@@ -91,14 +91,13 @@ Hardening:
 
 The transfer is a tar of `/out` on stdout, read through the bounded `DockerCommand`. Entries that are non-regular or links, absolute, contain `..`, are duplicates, fall outside the expected names, or exceed the N/B bounds all refuse. The host never executes packages.
 
-## 5. Pure-data source block (BD-3; unit checked, unreviewed)
+## 5. Pure-data source block (BD-3; source approved, unit checked)
 
-Authored after the 4f961914 review approved this block. The source is fully
-unreviewed. At checkpoint `1d0fdc66` the coordinator ran the then-existing
+Authored after the 4f961914 review approved this block. Full source review `defc79ef` and focused recheck `6b240009` approve the manifest block through `1d80cb85`; MD-1 and MD-3 are resolved. At checkpoint `1d0fdc66` the coordinator ran the then-existing
 unit tests on synthetic data; that is code-unit execution, not pip, wheel,
 build or native acceptance. Fixes for coordinator findings MDI-1 to MDI-5
 (GNU/PAX extended tar headers, file ancestors at any depth, the
-`Wheel-Version` grammar, fixture wording, method cohesion) passed the coordinator's 109 synthetic unit tests (zero skips) and pinned Black 26.10.1 check of 12 owned Python files. Independent review remains pending. Per-wheel scheme paths are injected data.
+`Wheel-Version` grammar, fixture wording, method cohesion) passed the coordinator's 109 synthetic unit tests (zero skips) and pinned Black 26.10.1 check of 12 owned Python files. The subsequent MD-1/MD-3 correction passes 112 synthetic unit tests and is independently source-approved. Per-wheel scheme paths are injected data.
 RECORD signature members are attributed as W and must be installed; whether
 pip installs them is a G4 item. No Docker builder, orchestration or
 `ManifestPreparer` exists, and none may be written until gates G2 to G6 exist.
@@ -128,7 +127,7 @@ Refusal codes:
 - `file_unattributed`, `generated_unexpected`, `pyc_unexpected`, `direct_url_unexpected`
 - `base_data_missing`
 
-## 6. NC-4 cold proof (authored in `catalog/bootstrap.py`, unreviewed)
+## 6. NC-4 cold proof (source approved; not exercised in a container)
 
 `ProcessQuiescence` runs inside the owned container only. The host first
 requires the default private `PidMode` and `HostConfig.Init` absent, `None` or
@@ -173,7 +172,6 @@ recovery), but its exclusion, custody, journal, fault and durability
 requirements remain.
 
 The manifest data block's review returned REVISE for MD-1 (unparsed tar
-tail). The correction passes 112 synthetic unit tests with zero skips and the pinned Black check on 12 owned files; a focused recheck is
-pending. The `BuildTransfer` end-of-archive rule: total length a multiple of
+tail). The correction passes 112 synthetic unit tests with zero skips and the pinned Black check on 12 owned files; focused recheck `6b240009` approves the delta through `1d80cb85`. The `BuildTransfer` end-of-archive rule: total length a multiple of
 512, and a zero-only tail of at least two blocks after the last parsed
 member.
