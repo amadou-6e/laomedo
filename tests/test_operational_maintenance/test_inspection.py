@@ -442,6 +442,37 @@ class MemorySqliteInspectionTests(unittest.TestCase):
             InspectionRefusal.UNRECOGNIZED_SCHEMA,
         )
 
+    def test_catalog_views_and_their_triggers_have_recognized_parents(self):
+        view = "CREATE VIEW project_ids AS SELECT id FROM folder"
+        trigger = (
+            "CREATE TRIGGER project_insert INSTEAD OF INSERT ON project_ids "
+            "BEGIN SELECT 1; END"
+        )
+        self.installation.execute(view)
+        self.installation.execute(trigger)
+        catalog = MiniatureInstallation.catalog()
+        report = self.installation.inspect(
+            MiniatureInstallation.catalog(
+                objects=(
+                    *catalog.objects,
+                    CatalogObject(
+                        type=CatalogObjectType.VIEW,
+                        name="project_ids",
+                        table_name="project_ids",
+                        sql=view,
+                    ),
+                    CatalogObject(
+                        type=CatalogObjectType.TRIGGER,
+                        name="project_insert",
+                        table_name="project_ids",
+                        sql=trigger,
+                    ),
+                )
+            )
+        )
+        self.assertEqual(report.status, "admitted", SQLITE)
+        self.assertNotIn("project_ids", {item.name for item in report.tables})
+
     def test_populated_data_needs_classification_or_membership(self):
         self.installation.execute("INSERT INTO flow VALUES (1, NULL)")
         unclassified = MiniatureInstallation.catalog(classified_tables=frozenset())

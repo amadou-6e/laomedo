@@ -84,6 +84,8 @@ classification are prerequisites before any admitted result is relied on.
   table, and `sqlite_sequence` presence that disagrees with declared
   AUTOINCREMENT tables. There is no default classification: an empty
   `classified_tables` refuses every populated store table.
+  Views and their triggers may name recognized views as parents; indexes must
+  belong to tables. Views never join store memberships or per-table counts.
 - `InspectionRefusal`: fixed safe codes, one per ordered check.
 - `TableCount(name, rows)` and `InspectionReport(version, status, refusal,
   native_revision, tables)`: `rows` is a strict non-bool int in `0..2^63-1`.
@@ -93,7 +95,8 @@ classification are prerequisites before any admitted result is relied on.
 
 `settings.py` holds the pinned native source revision and migration head, the
 version table/column, the project-authentication table/column, the internal
-table names and the count ceiling. These are fixed protocol values.
+table names and the count ceiling. These are fixed protocol values. The native
+source revision records provenance only; it is not checked by this logic core.
 
 ### Operation (`inspection.py`)
 

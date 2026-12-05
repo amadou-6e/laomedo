@@ -40,13 +40,15 @@ class InstallationInspection:
             raise MaintenanceError()
         self.catalog = catalog
 
-    def inspect(self, connection) -> InspectionReport:
+    def inspect(self, connection: sqlite3.Connection) -> InspectionReport:
         """Run the ordered checks and return a safe report.
 
         Parameters
         ----------
         connection : sqlite3.Connection
-            Read-only connection opened and admitted by the caller.
+            Read-only standard-library connection opened and admitted by the
+            caller, using the default tuple row factory. Other database drivers
+            and connection adapters are not supported.
 
         Returns
         -------

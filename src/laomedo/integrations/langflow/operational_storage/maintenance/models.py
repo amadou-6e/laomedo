@@ -202,12 +202,19 @@ class InstallationCatalog(BaseModel):
         """Refuse inconsistent names, memberships, internal objects and FKs."""
         names = [item.name for item in self.objects]
         tables = self.tables
+        relations = tables | {
+            item.name for item in self.objects if item.type is CatalogObjectType.VIEW
+        }
         internal = {VERSION_TABLE, SEQUENCE_TABLE}
         stores = self.operational_tables | self.identity_tables
         if (
             self.native_revision != NATIVE_MIGRATION_HEAD
             or len(names) != len(set(names))
-            or any(item.table_name not in tables for item in self.objects)
+            or any(item.table_name not in relations for item in self.objects)
+            or any(
+                item.type is CatalogObjectType.INDEX and item.table_name not in tables
+                for item in self.objects
+            )
             or VERSION_TABLE not in tables
             or PROJECT_TABLE not in self.operational_tables
             or self.operational_tables & self.identity_tables
