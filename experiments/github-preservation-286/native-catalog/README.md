@@ -182,6 +182,6 @@ classification refusal. Child receipts, exit codes, timeouts, headers and sideca
 use fake processes and filesystem calls. The coordinator ran 70 tests after the
 review corrections: all passed, none skipped. These are unit checks, not real
 container hardening, native bootstrap or private acceptance. The delegated author
-ran no checks; the coordinator implemented the confirmed review corrections while
-both Claude accounts were exhausted. B1/Q4 remain
+ran no checks; the coordinator implemented and checked the confirmed review
+corrections. B1/Q4 remain
 unanswered, and coverage is fresh Linux only.
