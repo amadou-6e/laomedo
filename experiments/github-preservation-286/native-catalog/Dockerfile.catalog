@@ -1,0 +1,23 @@
+# Derived Q3 catalog image. Authored only: never built or run in this change.
+#
+# NATIVE_BASE_IMAGE must be the exact verified image ID (sha256:...) of the
+# reviewed native image built from Dockerfile.native at fec71dca. The build
+# context must contain only:
+#   wheels/        the reviewed production core wheel (fc216) and nothing else
+#   requirements.txt  that wheel pinned with --hash
+#   catalog/       the tracked harness package from this directory
+# Never the whole workspace, .local, .env, credentials or host state.
+ARG NATIVE_BASE_IMAGE
+FROM ${NATIVE_BASE_IMAGE}
+
+USER root
+COPY requirements.txt /tmp/catalog-requirements.txt
+COPY wheels/ /tmp/catalog-wheels/
+RUN python -m pip install --no-index --no-deps --require-hashes \
+        --find-links /tmp/catalog-wheels -r /tmp/catalog-requirements.txt \
+    && rm -rf /tmp/catalog-requirements.txt /tmp/catalog-wheels
+COPY catalog/ /opt/native-catalog/catalog/
+
+USER 65532:65532
+ENTRYPOINT ["python"]
+CMD ["-E", "-s", "-c", "import runpy,sys;sys.path.insert(0,'/opt/native-catalog');runpy.run_module(sys.argv[1],run_name='__main__',alter_sys=True)", "catalog.bootstrap"]

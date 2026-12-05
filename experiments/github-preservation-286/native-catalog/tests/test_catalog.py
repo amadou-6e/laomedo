@@ -1,0 +1,873 @@
+"""Pure harness tests: fakes only; no native import, Docker, SQLite access or network.
+
+Run from `native-catalog/` with the reviewed production core package importable.
+"""
+
+import hashlib
+import os
+import posixpath
+import stat
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from pydantic import ValidationError
+
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    CatalogObject,
+    CatalogObjectType,
+    TableCount,
+)
+
+from catalog.bootstrap import FileSetCollector, NativeCatalogBootstrap, StdoutGuard
+from catalog.coordinator import CatalogCoordinator, DockerCli, OwnedContainer
+from catalog.errors import CatalogFailure, CatalogPhase
+from catalog.models import (
+    BuildManifest,
+    CandidateEnvelope,
+    CatalogCandidate,
+    ColdState,
+    FileDigest,
+    FileSet,
+    NativeReceipt,
+    SealedCatalog,
+    SidecarObservation,
+)
+from catalog.settings import (
+    BOOT_CODE,
+    CONTAINER_USER,
+    NATIVE_SOURCE_REVISION,
+    ROOT,
+    TMPFS_OPTIONS,
+)
+from catalog.variants import CatalogVariantDriver
+
+IMAGE = "sha256:" + "1" * 64
+SITE = "/usr/local/lib/python3.12/site-packages"
+
+
+class Fixtures:
+    """Class-owned builders of strict test records."""
+
+    @staticmethod
+    def sidecars(wal=None, journal=None) -> tuple[SidecarObservation, ...]:
+        """Observation tuple; a size means present."""
+        return tuple(
+            SidecarObservation(suffix=suffix, present=size is not None, size=size)
+            for suffix, size in (("-wal", wal), ("-shm", None), ("-journal", journal))
+        )
+
+    @staticmethod
+    def file_sets(sha: str = "a" * 64) -> tuple[FileSet, ...]:
+        """One harness set."""
+        return (
+            FileSet(
+                name="harness",
+                files=(FileDigest(path="catalog/models.py", sha256=sha),),
+            ),
+        )
+
+    @classmethod
+    def candidate(
+        cls, seeded: bool = False, entry_points: tuple = ()
+    ) -> CatalogCandidate:
+        """Minimal valid candidate; `seeded` adds a populated table."""
+        objects = [
+            CatalogObject(
+                type=CatalogObjectType.TABLE,
+                name="alembic_version",
+                table_name="alembic_version",
+                sql="CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)",
+            ),
+            CatalogObject(
+                type=CatalogObjectType.TABLE,
+                name="flow",
+                table_name="flow",
+                sql="CREATE TABLE flow (id INTEGER)",
+            ),
+        ]
+        return CatalogCandidate(
+            version=1,
+            native_revision="386662af02e9",
+            objects=tuple(objects),
+            foreign_keys=(),
+            autoincrement_tables=(),
+            counts=(
+                TableCount(name="alembic_version", rows=1),
+                TableCount(name="flow", rows=1 if seeded else 0),
+            ),
+            seeded_tables=("flow",) if seeded else (),
+            cold_state=ColdState(
+                header_write=2,
+                header_read=2,
+                before=cls.sidecars(),
+                after=cls.sidecars(),
+            ),
+            file_sets=cls.file_sets(),
+            entry_points=entry_points,
+            python_version="3.12.12",
+            sqlite_version="3.46.1",
+        )
+
+    @classmethod
+    def manifest_bytes(cls, sha: str = "a" * 64) -> bytes:
+        """Serialized trusted manifest matching `candidate()` when sha is default."""
+        return (
+            BuildManifest(
+                version=1,
+                native_revision=NATIVE_SOURCE_REVISION,
+                python_version="3.12.12",
+                sqlite_version="3.46.1",
+                file_sets=cls.file_sets(sha),
+                entry_points=(),
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+    @classmethod
+    def envelope(cls, candidate: CatalogCandidate) -> bytes:
+        """Candidate envelope bytes."""
+        return (
+            CandidateEnvelope(
+                status="candidate", candidate=candidate, phase=None, code=None
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+    @classmethod
+    def sealed_bytes(cls, seeded: bool = False, image: str = IMAGE) -> bytes:
+        """Sealed artifact bound to the default manifest."""
+        return (
+            SealedCatalog(
+                version=1,
+                complete=True,
+                image_id=image,
+                manifest_sha256=hashlib.sha256(cls.manifest_bytes()).hexdigest(),
+                candidate=cls.candidate(seeded),
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+
+class FakeDocker:
+    """Scripted docker runner; records argv; inspect mirrors the create argv."""
+
+    def __init__(self, outputs=(), create_code=0, rm_code=0, harden=None) -> None:
+        """Queue start outputs; `harden` may mutate the inspect document."""
+        self.outputs = list(outputs)
+        self.create_code = create_code
+        self.rm_code = rm_code
+        self.harden = harden
+        self.calls: list[list[str]] = []
+        self.created: list[list[str]] = []
+
+    def __call__(self, argv, **kwargs):
+        """Answer one fixed docker command."""
+        assert kwargs["shell"] is False and argv[0] == "docker"
+        self.calls.append(argv)
+        verb = argv[1]
+        if verb == "create":
+            self.created.append(argv)
+            return SimpleNamespace(
+                returncode=self.create_code,
+                stdout=f"{len(self.created):064x}\n".encode(),
+            )
+        if verb == "container":
+            return SimpleNamespace(returncode=0, stdout=self.inspect(argv[3]))
+        if verb == "start":
+            return SimpleNamespace(returncode=0, stdout=self.outputs.pop(0))
+        return SimpleNamespace(returncode=self.rm_code, stdout=b"")
+
+    def inspect(self, identifier: str) -> bytes:
+        """Hardened inspect document for the last created container."""
+        argv = self.created[-1]
+        name = argv[argv.index("--name") + 1]
+        image_index = argv.index("--entrypoint") + 2
+        details = {
+            "Id": identifier,
+            "Name": "/" + name,
+            "Image": argv[image_index],
+            "State": {"Status": "created"},
+            "Mounts": [],
+            "Config": {
+                "User": CONTAINER_USER,
+                "Labels": {OwnedContainer.LABEL: name},
+                "Entrypoint": ["python"],
+                "Cmd": argv[image_index + 1 :],
+            },
+            "HostConfig": {
+                "NetworkMode": "none",
+                "ReadonlyRootfs": True,
+                "Privileged": False,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges"],
+                "Tmpfs": {ROOT: TMPFS_OPTIONS},
+                "IpcMode": "private",
+            },
+        }
+        if self.harden:
+            self.harden(details)
+        import json
+
+        return json.dumps([details]).encode()
+
+    def verbs(self) -> list[str]:
+        """Docker subcommands in call order."""
+        return [argv[1] for argv in self.calls]
+
+
+class FakeFs:
+    """lstat/realpath fakes over a fixed POSIX tree."""
+
+    def __init__(self, directories=(), files=(), links=(), real=None) -> None:
+        """Declare entries; `real` overrides realpath results."""
+        self.modes = {path: stat.S_IFDIR | 0o755 for path in directories}
+        self.modes.update({path: stat.S_IFREG | 0o644 for path in files})
+        self.modes.update({path: stat.S_IFLNK | 0o777 for path in links})
+        self.real = real or {}
+
+    def lstat(self, path):
+        """Mode-only stat result."""
+        if path not in self.modes:
+            raise FileNotFoundError(path)
+        return SimpleNamespace(st_mode=self.modes[path])
+
+    def realpath(self, path):
+        """Identity unless overridden."""
+        return self.real.get(path, path)
+
+    def patch(self):
+        """Patch os.lstat and os.path.realpath together."""
+        lstat = mock.patch.object(os, "lstat", side_effect=self.lstat)
+        realpath = mock.patch.object(os.path, "realpath", side_effect=self.realpath)
+        return lstat, realpath
+
+
+class HashingCollector(FileSetCollector):
+    """Collector with fake hashing and a fixed walk; no real file reads."""
+
+    def __init__(self, walks: dict) -> None:
+        """Fixed roots."""
+        super().__init__(prefix="/usr/local", harness="/opt/native-catalog")
+        self.walks = walks
+
+    def site_roots(self):
+        """One fixed site root."""
+        return [SITE]
+
+    def walk(self, root):
+        """Fixed listing."""
+        return self.walks[root]
+
+    @staticmethod
+    def sha256(path):
+        """Digest of the path text, not of any file."""
+        return hashlib.sha256(path.encode()).hexdigest()
+
+
+class TestModels(unittest.TestCase):
+    """Strict record shapes."""
+
+    def test_envelope_candidate_with_failure_field_refused(self):
+        candidate = Fixtures.candidate()
+        for phase, code in (
+            (CatalogPhase.NATIVE, None),
+            (None, "x"),
+            (CatalogPhase.NATIVE, "x"),
+        ):
+            with self.assertRaises(ValidationError):
+                CandidateEnvelope(
+                    status="candidate", candidate=candidate, phase=phase, code=code
+                )
+
+    def test_envelope_failure_requires_both_fields_and_no_candidate(self):
+        for phase, code in ((CatalogPhase.NATIVE, None), (None, "x"), (None, None)):
+            with self.assertRaises(ValidationError):
+                CandidateEnvelope(
+                    status="failure", candidate=None, phase=phase, code=code
+                )
+        with self.assertRaises(ValidationError):
+            CandidateEnvelope(
+                status="failure",
+                candidate=Fixtures.candidate(),
+                phase=CatalogPhase.NATIVE,
+                code="x",
+            )
+        CandidateEnvelope(
+            status="failure", candidate=None, phase=CatalogPhase.NATIVE, code="x"
+        )
+
+    def test_envelope_code_bounded(self):
+        with self.assertRaises(ValidationError):
+            CandidateEnvelope(
+                status="failure",
+                candidate=None,
+                phase=CatalogPhase.NATIVE,
+                code="x" * 65,
+            )
+
+    def test_receipt_codes_fixed(self):
+        NativeReceipt(status="failed", code="initialize_failed")
+        for status, code in (
+            ("failed", "anything_else"),
+            ("ok", "initialize_failed"),
+            ("failed", None),
+        ):
+            with self.assertRaises(ValidationError):
+                NativeReceipt(status=status, code=code)
+
+    def test_counts_and_sizes_refuse_bool(self):
+        with self.assertRaises(ValidationError):
+            TableCount(name="flow", rows=True)
+        with self.assertRaises(ValidationError):
+            SidecarObservation(suffix="-wal", present=True, size=True)
+
+    def test_file_digest_paths(self):
+        for path in ("/abs", "a/../b", "a//b", "./a", "a/b c", ""):
+            with self.assertRaises(ValidationError):
+                FileDigest(path=path, sha256="a" * 64)
+        FileDigest(path="bin/lfx", sha256="a" * 64)
+
+    def test_file_set_sorted_unique(self):
+        first = FileDigest(path="b", sha256="a" * 64)
+        second = FileDigest(path="a", sha256="a" * 64)
+        with self.assertRaises(ValidationError):
+            FileSet(name="x", files=(first, second))
+        with self.assertRaises(ValidationError):
+            FileSet(name="x", files=(second, second))
+
+    def test_cold_before_rule(self):
+        self.assertTrue(ColdState.admits_before(Fixtures.sidecars()))
+        self.assertTrue(ColdState.admits_before(Fixtures.sidecars(wal=0)))
+        self.assertFalse(ColdState.admits_before(Fixtures.sidecars(wal=5)))
+        self.assertFalse(ColdState.admits_before(Fixtures.sidecars(journal=0)))
+        self.assertFalse(ColdState.admits_before(tuple(reversed(Fixtures.sidecars()))))
+
+    def test_candidate_seeded_must_match_counts(self):
+        data = Fixtures.candidate(seeded=True).model_dump()
+        data["seeded_tables"] = ()
+        with self.assertRaises(ValidationError):
+            CatalogCandidate.model_validate(data, strict=False)
+
+
+class TestManifest(unittest.TestCase):
+    """Binding comparison against an independently supplied manifest."""
+
+    def manifest(self, **changes) -> BuildManifest:
+        data = BuildManifest.model_validate_json(Fixtures.manifest_bytes()).model_dump()
+        data.update(changes)
+        return BuildManifest.model_validate(data, strict=False)
+
+    def assert_code(self, manifest, code):
+        with self.assertRaises(CatalogFailure) as caught:
+            manifest.verify(Fixtures.candidate())
+        self.assertEqual(caught.exception.code, code)
+
+    def test_match(self):
+        self.manifest().verify(Fixtures.candidate())
+
+    def test_hash_mismatch(self):
+        manifest = BuildManifest.model_validate_json(Fixtures.manifest_bytes("b" * 64))
+        self.assert_code(manifest, "file_set_content_mismatch")
+
+    def test_extra_and_missing_sets(self):
+        extra = FileSet(name="unowned", files=())
+        self.assert_code(
+            self.manifest(file_sets=[*Fixtures.file_sets(), extra]),
+            "file_set_names_mismatch",
+        )
+        self.assert_code(self.manifest(file_sets=[extra]), "file_set_names_mismatch")
+
+    def test_extra_file_in_set(self):
+        files = [
+            FileDigest(path="catalog/models.py", sha256="a" * 64),
+            FileDigest(path="catalog/zz.py", sha256="a" * 64),
+        ]
+        self.assert_code(
+            self.manifest(file_sets=[FileSet(name="harness", files=tuple(files))]),
+            "file_set_content_mismatch",
+        )
+
+    def test_runtime_mismatch(self):
+        self.assert_code(self.manifest(python_version="3.12.11"), "runtime_mismatch")
+        self.assert_code(self.manifest(entry_points=("plugin",)), "runtime_mismatch")
+
+
+class TestStdoutGuard(unittest.TestCase):
+    """Platform/uid checked before any filesystem or descriptor effect."""
+
+    def assert_no_effects(self, platform, uid):
+        effects = {
+            name: mock.MagicMock() for name in ("listdir", "mkdir", "open", "dup2")
+        }
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(os, "getuid", create=True, return_value=uid),
+            mock.patch.multiple(os, **effects),
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                StdoutGuard().install()
+        self.assertEqual(caught.exception.code, "not_container")
+        for effect in effects.values():
+            effect.assert_not_called()
+
+    def test_windows_refused_before_fs(self):
+        self.assert_no_effects("win32", 65532)
+
+    def test_wrong_uid_refused_before_fs(self):
+        self.assert_no_effects("linux", 0)
+
+    def test_emit_handles_partial_writes_on_saved_fd(self):
+        guard = StdoutGuard()
+        guard.saved_fd = 42
+        written = []
+
+        def write(fd, view):
+            written.append((fd, bytes(view[:3])))
+            return min(3, len(view))
+
+        with (
+            mock.patch.object(os, "write", side_effect=write),
+            mock.patch.object(os, "close") as close,
+        ):
+            guard.emit('{"a":1}')
+        self.assertEqual(b"".join(chunk for _, chunk in written), b'{"a":1}')
+        self.assertEqual({fd for fd, _ in written}, {42})
+        close.assert_called_once_with(42)
+
+
+class TestNativeReceipt(unittest.TestCase):
+    """Child receipt write; native.py has no module-level native import."""
+
+    def test_partial_writes_and_close(self):
+        from catalog.native import NativeBootstrapChild
+
+        child = NativeBootstrapChild()
+        written = []
+
+        def write(fd, view):
+            written.append(bytes(view[:1]))
+            return 1
+
+        with (
+            mock.patch.object(os, "write", side_effect=write),
+            mock.patch.object(os, "close") as close,
+        ):
+            child.write_receipt(NativeReceipt(status="ok", code=None))
+        self.assertEqual(
+            b"".join(written),
+            NativeReceipt(status="ok", code=None).model_dump_json().encode(),
+        )
+        close.assert_called_once_with(3)
+
+
+class TestColdOrder(unittest.TestCase):
+    """No SQLite export when the before state is not cold."""
+
+    def bootstrap(self, before):
+        instance = NativeCatalogBootstrap(StdoutGuard())
+        instance.check_container = mock.MagicMock()
+        instance.prepare_directories = mock.MagicMock()
+        instance.run_child = mock.MagicMock()
+        instance.header = mock.MagicMock(return_value=(2, 2))
+        instance.sidecars = mock.MagicMock(return_value=before)
+        return instance
+
+    def test_bad_before_never_exports(self):
+        for before in (Fixtures.sidecars(wal=10), Fixtures.sidecars(journal=0)):
+            with mock.patch("catalog.bootstrap.SchemaExporter") as exporter:
+                with self.assertRaises(CatalogFailure) as caught:
+                    self.bootstrap(before).native_fields()
+            self.assertEqual(caught.exception.code, "cold_state_refused")
+            exporter.assert_not_called()
+
+    def test_cold_before_exports_then_observes_after(self):
+        instance = self.bootstrap(Fixtures.sidecars(wal=0))
+        with mock.patch("catalog.bootstrap.SchemaExporter") as exporter:
+            exporter.return_value.export.return_value = {}
+            fields = instance.native_fields()
+        exporter.return_value.export.assert_called_once()
+        self.assertEqual(instance.sidecars.call_count, 2)
+        self.assertEqual(fields["cold_state"].before, Fixtures.sidecars(wal=0))
+
+
+class TestCollector(unittest.TestCase):
+    """RECORD path closure, symlink components and identity (fake filesystem)."""
+
+    DIRECTORIES = (
+        "/usr/local/lib",
+        "/usr/local/lib/python3.12",
+        SITE,
+        SITE + "/lfx",
+        "/usr/local/bin",
+        "/opt/native-catalog/catalog",
+    )
+    FILES = (
+        SITE + "/lfx/a.py",
+        SITE + "/stray.pth",
+        "/usr/local/bin/lfx",
+        "/opt/native-catalog/catalog/models.py",
+    )
+
+    def run_with(self, fs, action):
+        lstat, realpath = fs.patch()
+        with lstat, realpath:
+            return action()
+
+    def resolve(self, path, fs=None):
+        fs = fs or FakeFs(self.DIRECTORIES, self.FILES)
+        collector = FileSetCollector(prefix="/usr/local", harness="/opt/native-catalog")
+        return self.run_with(fs, lambda: collector.resolve(path))
+
+    def assert_code(self, path, code, fs=None):
+        with self.assertRaises(CatalogFailure) as caught:
+            self.resolve(path, fs)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_console_entry_canonicalized_into_prefix(self):
+        self.assertEqual(self.resolve(SITE + "/../../../bin/lfx"), "/usr/local/bin/lfx")
+
+    def test_outside_closure(self):
+        for path in (
+            "/run/fc/config/secret_key",
+            "/proc/self/environ",
+            SITE + "/../../../../../etc/passwd",
+            "relative",
+        ):
+            self.assert_code(path, "path_outside_closure")
+
+    def test_symlink_component_refused_before_read(self):
+        fs = FakeFs(
+            [d for d in self.DIRECTORIES if d != "/usr/local/bin"],
+            self.FILES,
+            links=["/usr/local/bin"],
+        )
+        self.assert_code("/usr/local/bin/lfx", "symlink_unexpected", fs)
+        fs = FakeFs(
+            self.DIRECTORIES,
+            [f for f in self.FILES if f != "/usr/local/bin/lfx"],
+            links=["/usr/local/bin/lfx"],
+        )
+        self.assert_code("/usr/local/bin/lfx", "symlink_unexpected", fs)
+
+    def test_missing_and_identity(self):
+        self.assert_code(SITE + "/lfx/missing.py", "record_file_missing")
+        fs = FakeFs(self.DIRECTORIES, self.FILES, real={"/usr/local/bin/lfx": "/etc/x"})
+        self.assert_code("/usr/local/bin/lfx", "path_identity_mismatch", fs)
+
+    def test_collect_full_record_unowned_and_harness(self):
+        distribution = SimpleNamespace(
+            metadata={"Name": "lfx"},
+            version="1.0",
+            files=["lfx/a.py", "../../../bin/lfx"],
+            locate_file=lambda entry: posixpath.join(SITE, entry),
+        )
+        collector = HashingCollector(
+            {
+                SITE: [SITE + "/lfx/a.py", SITE + "/stray.pth"],
+                "/opt/native-catalog": ["/opt/native-catalog/catalog/models.py"],
+            }
+        )
+        fs = FakeFs(self.DIRECTORIES + ("/opt/native-catalog",), self.FILES)
+        with (
+            mock.patch(
+                "catalog.bootstrap.importlib.metadata.distributions",
+                return_value=[distribution],
+            ),
+            mock.patch(
+                "catalog.bootstrap.importlib.metadata.entry_points", return_value=[]
+            ),
+        ):
+            sets, entry_points = self.run_with(fs, collector.collect)
+        paths = {item.name: [f.path for f in item.files] for item in sets}
+        self.assertEqual(
+            paths,
+            {
+                "harness": ["catalog/models.py"],
+                "lfx==1.0": ["bin/lfx", "lib/python3.12/site-packages/lfx/a.py"],
+                "unowned": ["lib/python3.12/site-packages/stray.pth"],
+            },
+        )
+        self.assertEqual(entry_points, ())
+
+    def test_record_missing_refused(self):
+        distribution = SimpleNamespace(metadata={"Name": "x"}, version="1", files=None)
+        with mock.patch(
+            "catalog.bootstrap.importlib.metadata.distributions",
+            return_value=[distribution],
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                HashingCollector({}).collect()
+        self.assertEqual(caught.exception.code, "record_missing")
+
+
+class TestDocker(unittest.TestCase):
+    """Exact hardening, owned cleanup, no retry."""
+
+    def coordinator(self, docker, manifest=None):
+        return CatalogCoordinator(
+            DockerCli(runner=docker), IMAGE, manifest or Fixtures.manifest_bytes()
+        )
+
+    def test_create_argv_hardened(self):
+        argv = OwnedContainer(
+            DockerCli(runner=None), IMAGE, ("catalog.bootstrap",)
+        ).create_arguments()
+        for flag, value in (
+            ("--network", "none"),
+            ("--user", CONTAINER_USER),
+            ("--cap-drop", "ALL"),
+            ("--security-opt", "no-new-privileges"),
+            ("--tmpfs", f"{ROOT}:{TMPFS_OPTIONS}"),
+            ("--pull", "never"),
+        ):
+            self.assertEqual(argv[argv.index(flag) + 1], value)
+        self.assertIn("--read-only", argv)
+        self.assertEqual(
+            argv[-6:], [IMAGE, "-E", "-s", "-c", BOOT_CODE, "catalog.bootstrap"]
+        )
+        for forbidden in (
+            "-v",
+            "--volume",
+            "--mount",
+            "-p",
+            "--publish",
+            "--privileged",
+            "--env",
+            "-e",
+        ):
+            self.assertNotIn(forbidden, argv)
+
+    def test_seal_two_equal_candidates(self):
+        envelope = Fixtures.envelope(Fixtures.candidate())
+        docker = FakeDocker([envelope, envelope])
+        sealed = self.coordinator(docker).seal()
+        self.assertTrue(sealed.complete)
+        self.assertEqual(docker.verbs(), ["create", "container", "start", "rm"] * 2)
+        self.assertEqual(docker.calls[3][2:], ["--force", "--volumes", f"{1:064x}"])
+
+    def test_different_candidates_not_sealed(self):
+        docker = FakeDocker(
+            [
+                Fixtures.envelope(Fixtures.candidate()),
+                Fixtures.envelope(Fixtures.candidate(entry_points=("x",))),
+            ]
+        )
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker).seal()
+        self.assertEqual(caught.exception.code, "candidates_differ")
+
+    def test_manifest_mismatch_not_sealed(self):
+        envelope = Fixtures.envelope(Fixtures.candidate())
+        docker = FakeDocker([envelope, envelope])
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker, Fixtures.manifest_bytes("c" * 64)).seal()
+        self.assertEqual(caught.exception.code, "file_set_content_mismatch")
+
+    def test_failure_envelope_no_replay(self):
+        failure = CandidateEnvelope.failure(
+            CatalogFailure(CatalogPhase.NATIVE, "initialize_failed")
+        )
+        docker = FakeDocker([failure.model_dump_json().encode()])
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker).seal()
+        self.assertEqual(
+            (caught.exception.phase, caught.exception.code),
+            (CatalogPhase.NATIVE, "initialize_failed"),
+        )
+        self.assertEqual(docker.verbs().count("create"), 1)
+
+    def test_garbage_output_refused(self):
+        docker = FakeDocker([b"log line\n"])
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker).seal()
+        self.assertEqual(caught.exception.code, "envelope_invalid")
+
+    def test_hardening_mismatch_removes_without_start(self):
+        for change in (
+            lambda d: d["HostConfig"].update(NetworkMode="bridge"),
+            lambda d: d["HostConfig"].update(Binds=["/:/host"]),
+            lambda d: d.update(Mounts=[{"Type": "volume"}]),
+            lambda d: d["HostConfig"].update(CapAdd=["SYS_ADMIN"]),
+            lambda d: d.update(Image="sha256:" + "2" * 64),
+        ):
+            docker = FakeDocker(harden=change)
+            with self.assertRaises(CatalogFailure) as caught:
+                self.coordinator(docker).seal()
+            self.assertEqual(caught.exception.code, "hardening_mismatch")
+            self.assertEqual(docker.verbs(), ["create", "container", "rm"])
+
+    def test_create_failure_no_cleanup_no_retry(self):
+        docker = FakeDocker(create_code=1)
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker).seal()
+        self.assertEqual(caught.exception.code, "create_failed")
+        self.assertEqual(docker.verbs(), ["create"])
+
+    def test_cleanup_failure_reported(self):
+        docker = FakeDocker([Fixtures.envelope(Fixtures.candidate())], rm_code=1)
+        with self.assertRaises(CatalogFailure) as caught:
+            self.coordinator(docker).seal()
+        self.assertEqual(caught.exception.code, "cleanup_failed")
+
+
+class TestVariantHost(unittest.TestCase):
+    """Host enforcement of fixed expected outcomes."""
+
+    def run_variant(self, variant, outcome, seeded=False, image=IMAGE):
+        document = f'{{"variant":"{variant}","outcome":"{outcome}"}}'.encode()
+        docker = FakeDocker([document])
+        coordinator = CatalogCoordinator(
+            DockerCli(runner=docker), IMAGE, Fixtures.manifest_bytes()
+        )
+        return (
+            coordinator.variant(Fixtures.sealed_bytes(seeded, image), variant),
+            docker,
+        )
+
+    def assert_code(self, code, *arguments, **keywords):
+        with self.assertRaises(CatalogFailure) as caught:
+            self.run_variant(*arguments, **keywords)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_expected_outcomes_accepted(self):
+        for variant, outcome in (
+            ("baseline", "admitted"),
+            ("extra_view", "extra_objects"),
+            ("altered_ddl", "unrecognized_schema"),
+            ("version_missing", "unrecognized_version"),
+            ("corrupt_page", "driver_refused"),
+        ):
+            result, docker = self.run_variant(variant, outcome)
+            self.assertEqual(result.outcome, outcome)
+            self.assertEqual(docker.verbs(), ["create", "container", "start", "rm"])
+
+    def test_unexpected_outcomes_refused(self):
+        self.assert_code("outcome_unexpected", "corrupt_page", "corrupt")
+        self.assert_code("outcome_unexpected", "extra_view", "admitted")
+        self.assert_code("outcome_unexpected", "extra_view", "blocked_seeded")
+
+    def test_seeded_baseline_must_block(self):
+        result, _ = self.run_variant("baseline", "blocked_seeded", seeded=True)
+        self.assertEqual(result.outcome, "blocked_seeded")
+        self.assert_code("outcome_unexpected", "baseline", "admitted", seeded=True)
+        self.assert_code("outcome_unexpected", "baseline", "blocked_seeded")
+
+    def test_sealed_binding_checked_before_docker(self):
+        docker = FakeDocker()
+        coordinator = CatalogCoordinator(
+            DockerCli(runner=docker), IMAGE, Fixtures.manifest_bytes()
+        )
+        with self.assertRaises(CatalogFailure) as caught:
+            coordinator.variant(
+                Fixtures.sealed_bytes(image="sha256:" + "3" * 64), "baseline"
+            )
+        self.assertEqual(caught.exception.code, "sealed_binding_mismatch")
+        self.assertEqual(docker.calls, [])
+
+
+class TestVariantDriver(unittest.TestCase):
+    """Container driver ordering with fakes; imports the reviewed core inspection."""
+
+    FIELDS = (
+        "objects",
+        "foreign_keys",
+        "autoincrement_tables",
+        "counts",
+        "seeded_tables",
+        "cold_state",
+    )
+
+    def driver(self, variant, seeded=False, fields_change=None):
+        sealed = SealedCatalog.model_validate_json(Fixtures.sealed_bytes(seeded))
+        fields = {name: getattr(sealed.candidate, name) for name in self.FIELDS}
+        if fields_change:
+            fields.update(fields_change)
+        bootstrap = mock.MagicMock()
+        bootstrap.native_fields.return_value = fields
+        bootstrap.candidate.return_value = sealed.candidate
+        driver = CatalogVariantDriver(StdoutGuard(), variant, sealed)
+        order = []
+        for name in ("copy", "convert", "mutate"):
+            setattr(
+                driver, name, mock.MagicMock(side_effect=lambda n=name: order.append(n))
+            )
+        driver.inspect = mock.MagicMock(
+            side_effect=lambda: order.append("inspect") or "admitted"
+        )
+        patches = (
+            mock.patch(
+                "catalog.variants.NativeCatalogBootstrap", return_value=bootstrap
+            ),
+            mock.patch("catalog.variants.FileSetCollector"),
+        )
+        return driver, order, patches
+
+    def test_convert_before_mutation_for_every_variant(self):
+        for variant in ("baseline", "extra_view", "corrupt_page"):
+            driver, order, (first, second) = self.driver(variant)
+            with first, second:
+                driver.run()
+            self.assertEqual(order, ["copy", "convert", "mutate", "inspect"])
+
+    def test_seeded_baseline_blocked_without_copy(self):
+        driver, order, (first, second) = self.driver("baseline", seeded=True)
+        with first, second:
+            self.assertEqual(driver.run().outcome, "blocked_seeded")
+        self.assertEqual(order, [])
+
+    def test_baseline_mismatch_before_copy(self):
+        driver, order, (first, second) = self.driver(
+            "extra_view", fields_change={"seeded_tables": ("x",)}
+        )
+        with first, second:
+            with self.assertRaises(CatalogFailure) as caught:
+                driver.run()
+        self.assertEqual(caught.exception.code, "baseline_mismatch")
+        self.assertEqual(order, [])
+
+    def corrupt(self, current):
+        driver = CatalogVariantDriver(
+            StdoutGuard(),
+            "corrupt_page",
+            SealedCatalog.model_validate_json(Fixtures.sealed_bytes()),
+        )
+        with (
+            mock.patch.object(os, "open", create=True, return_value=7),
+            mock.patch.object(os, "pread", create=True, return_value=current),
+            mock.patch.object(os, "pwrite", create=True, return_value=1) as pwrite,
+            mock.patch.object(os, "close"),
+            mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+        ):
+            driver.corrupt()
+        return pwrite
+
+    def test_corrupt_writes_one_fixed_byte_after_target_check(self):
+        pwrite = self.corrupt(b"\x0d")
+        pwrite.assert_called_once_with(7, b"\xff", 100)
+
+    def test_corrupt_unexpected_target_not_written(self):
+        driver = CatalogVariantDriver(
+            StdoutGuard(),
+            "corrupt_page",
+            SealedCatalog.model_validate_json(Fixtures.sealed_bytes()),
+        )
+        with (
+            mock.patch.object(os, "open", create=True, return_value=7),
+            mock.patch.object(os, "pread", create=True, return_value=b"\x00"),
+            mock.patch.object(os, "pwrite", create=True) as pwrite,
+            mock.patch.object(os, "close"),
+            mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                driver.corrupt()
+        self.assertEqual(caught.exception.code, "corrupt_target_unexpected")
+        pwrite.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

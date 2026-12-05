@@ -1,0 +1,124 @@
+"""Fixed harness protocol values; experiment-only budgets, never normal runners."""
+
+NATIVE_SOURCE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"
+NATIVE_MIGRATION_HEAD = "386662af02e9"
+
+ROOT = "/run/fc"
+DB_DIRECTORY = "/run/fc/db"
+CONFIG_DIRECTORY = "/run/fc/config"
+HOME_DIRECTORY = "/run/fc/home"
+WORK_DIRECTORY = "/run/fc/cwd"
+CAPTURE_DIRECTORY = "/run/fc/capture"
+COPY_DIRECTORY = "/run/fc/copy"
+DATABASE_PATH = "/run/fc/db/langflow.db"
+DATABASE_ENV_URL = "sqlite:////run/fc/db/langflow.db"
+DATABASE_SERVICE_URL = "sqlite+aiosqlite:////run/fc/db/langflow.db"
+FRESH_DIRECTORIES = (
+    DB_DIRECTORY,
+    CONFIG_DIRECTORY,
+    HOME_DIRECTORY,
+    WORK_DIRECTORY,
+    CAPTURE_DIRECTORY,
+    COPY_DIRECTORY,
+)
+SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+
+HARNESS_ROOT = "/opt/native-catalog"
+BOOT_CODE = (
+    "import runpy,sys;sys.path.insert(0,'/opt/native-catalog');"
+    "runpy.run_module(sys.argv[1],run_name='__main__',alter_sys=True)"
+)
+CONTAINER_UID = 65532
+CONTAINER_USER = "65532:65532"
+LINUX_PATH = "/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# Exact environment of the native child; nothing else is inherited.
+CHILD_ENVIRONMENT = {
+    "PATH": LINUX_PATH,
+    "HOME": HOME_DIRECTORY,
+    "LANG": "C.UTF-8",
+    "LANGFLOW_CONFIG_DIR": CONFIG_DIRECTORY,
+    "LANGFLOW_DATABASE_URL": DATABASE_ENV_URL,
+    "LANGFLOW_ALEMBIC_LOG_TO_STDOUT": "true",
+    "LANGFLOW_DO_NOT_TRACK": "true",
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
+RECEIPT_FD = 3
+EXPECTED_ENTRY_POINTS: tuple[str, ...] = ()
+# The only codes a native child receipt may carry.
+NATIVE_FAILURE_CODES = frozenset(
+    {
+        "child_preconditions",
+        "entry_points_unexpected",
+        "config_dir_mismatch",
+        "database_service_identity",
+        "database_url_mismatch",
+        "initialize_failed",
+        "head_mismatch",
+        "alembic_check_failed",
+        "metadata_tables_missing",
+        "capture_missing",
+        "capture_too_large",
+        "swallow_marker_present",
+        "native_unexpected",
+    }
+)
+
+# Fixed markers of native swallow/skip paths (database utils/service source).
+SWALLOW_MARKERS = (
+    "already exists",
+    "Wrong revision in DB",
+    "Failed to set PRAGMA",
+    "Migration attempted to create existing table",
+    "Error checking migrations",
+)
+
+# Experiment-only budgets.
+CHILD_TIMEOUT_SECONDS = 600
+CONTAINER_TIMEOUT_SECONDS = 900
+DOCKER_COMMAND_TIMEOUT_SECONDS = 60
+MAX_RECEIPT_BYTES = 4096
+MAX_CAPTURE_SCAN_BYTES = 64 * 1024 * 1024
+MAX_ENVELOPE_BYTES = 64 * 1024 * 1024
+MAX_STDIN_BYTES = 64 * 1024 * 1024
+MAX_FILES = 200_000
+TMPFS_OPTIONS = "rw,nosuid,nodev,noexec,size=512m,mode=1777"
+
+# Page 1 b-tree header page-type byte (sqlite_schema root), which always sits at
+# file offset 100. Expected to hold a b-tree table type before the write; 0xFF is
+# no valid type, so reading the schema must fail in the driver, not as payload.
+CORRUPT_PAGE_OFFSET = 100
+CORRUPT_PAGE_EXPECTED = (0x05, 0x0D)
+CORRUPT_PAGE_BYTES = b"\xff"
+VARIANTS = (
+    "baseline",
+    "extra_view",
+    "altered_ddl",
+    "version_wrong",
+    "version_extra",
+    "version_missing",
+    "corrupt_page",
+)
+VARIANT_SQL = {
+    "extra_view": ("CREATE VIEW catalog_variant_view AS SELECT 1",),
+    "version_wrong": ("UPDATE alembic_version SET version_num = '000000000000'",),
+    "version_extra": ("INSERT INTO alembic_version VALUES ('111111111111')",),
+    "version_missing": ("DELETE FROM alembic_version",),
+}
+ALTERED_DDL_TABLE = "alembic_version"
+ALTERED_DDL_SQL = (
+    'ALTER TABLE "alembic_version" ADD COLUMN catalog_variant_column INTEGER',
+)
+# Host-enforced expected outcome per variant. A seeded sealed baseline turns
+# `baseline` into `blocked_seeded` (Q4 gate, never waived). `corrupt_page`
+# expects the core's safe driver refusal; the `corrupt` integrity refusal is a
+# distinct code that this variant does not claim to exercise.
+VARIANT_EXPECTED = {
+    "baseline": "admitted",
+    "extra_view": "extra_objects",
+    "altered_ddl": "unrecognized_schema",
+    "version_wrong": "unrecognized_version",
+    "version_extra": "unrecognized_version",
+    "version_missing": "unrecognized_version",
+    "corrupt_page": "driver_refused",
+}

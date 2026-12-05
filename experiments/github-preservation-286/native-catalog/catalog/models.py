@@ -1,0 +1,315 @@
+"""Strict harness records; schema rows reuse the reviewed production core models."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    CatalogForeignKey,
+    CatalogObject,
+    TableCount,
+)
+
+from catalog.errors import CatalogFailure, CatalogPhase
+from catalog.settings import (
+    NATIVE_FAILURE_CODES,
+    NATIVE_MIGRATION_HEAD,
+    NATIVE_SOURCE_REVISION,
+    SIDECAR_SUFFIXES,
+    VARIANTS,
+)
+
+STRICT = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+Code = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+SetName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.+=-]{1,200}$")]
+TableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+VersionText = Annotated[str, StringConstraints(pattern=r"^[0-9][0-9A-Za-z.+-]{0,63}$")]
+PathText = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+SAFE_PATH_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-/@~=,"
+)
+
+
+class FileDigest(BaseModel):
+    """One installed file by package-relative path and content digest."""
+
+    model_config = STRICT
+
+    path: PathText = Field(description="POSIX path relative to its set root.")
+    sha256: Sha256 = Field(description="Lowercase SHA-256 of the file bytes.")
+
+    @model_validator(mode="after")
+    def check_path(self) -> "FileDigest":
+        """Refuse absolute, traversal, empty-segment and unusual paths."""
+        parts = self.path.split("/")
+        if (
+            self.path.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)
+            or not set(self.path) <= SAFE_PATH_CHARACTERS
+        ):
+            raise ValueError("catalog_path_invalid")
+        return self
+
+
+class FileSet(BaseModel):
+    """Every file of one installed distribution, the unowned set or the harness."""
+
+    model_config = STRICT
+
+    name: SetName = Field(
+        description="Distribution `name==version`, `unowned` or `harness`."
+    )
+    files: tuple[FileDigest, ...] = Field(
+        description="All files, sorted by path, each path exactly once."
+    )
+
+    @model_validator(mode="after")
+    def check_order(self) -> "FileSet":
+        """Require sorted unique paths so equality is exact."""
+        paths = [item.path for item in self.files]
+        if paths != sorted(set(paths)):
+            raise ValueError("catalog_file_set_invalid")
+        return self
+
+
+class BuildManifest(BaseModel):
+    """Trusted expected installed file sets, prepared independently of any run.
+
+    Built from clean tracked exports, verified hash-pinned wheels and an explicit
+    mapping of generated native files. Never learned from a container under
+    inspection. Reproducibility evidence, not authentication.
+    """
+
+    model_config = STRICT
+
+    version: Literal[1] = Field(description="Manifest format version.")
+    native_revision: Literal["fec71dca901949c09ed4d63315804337cd2eb13d"] = Field(
+        description="Pinned native Git revision of the exported sources."
+    )
+    python_version: VersionText = Field(description="Exact interpreter version.")
+    sqlite_version: VersionText = Field(description="Exact sqlite3 library version.")
+    file_sets: tuple[FileSet, ...] = Field(
+        min_length=1, description="Expected sets, sorted by unique name."
+    )
+    entry_points: tuple[str, ...] = Field(
+        description="Expected `lfx.services` entry-point names (reviewed: empty)."
+    )
+
+    @model_validator(mode="after")
+    def check_sets(self) -> "BuildManifest":
+        """Require sorted unique set names and the reviewed source revision."""
+        names = [item.name for item in self.file_sets]
+        if (
+            names != sorted(set(names))
+            or self.native_revision != NATIVE_SOURCE_REVISION
+        ):
+            raise ValueError("catalog_manifest_invalid")
+        return self
+
+    def verify(self, candidate: "CatalogCandidate") -> None:
+        """Refuse any missing, extra, unmapped or mismatched binding."""
+        if (
+            candidate.python_version != self.python_version
+            or candidate.sqlite_version != self.sqlite_version
+            or candidate.entry_points != self.entry_points
+        ):
+            raise CatalogFailure(CatalogPhase.BINDING, "runtime_mismatch")
+        expected = {item.name: item.files for item in self.file_sets}
+        actual = {item.name: item.files for item in candidate.file_sets}
+        if expected.keys() != actual.keys():
+            raise CatalogFailure(CatalogPhase.BINDING, "file_set_names_mismatch")
+        for name, files in expected.items():
+            if files != actual[name]:
+                raise CatalogFailure(CatalogPhase.BINDING, "file_set_content_mismatch")
+
+
+class SidecarObservation(BaseModel):
+    """Presence and size of one SQLite sidecar name beside the main file."""
+
+    model_config = STRICT
+
+    suffix: Literal["-wal", "-shm", "-journal"] = Field(description="Sidecar suffix.")
+    present: bool = Field(description="Whether a regular file exists at that name.")
+    size: int | None = Field(
+        ge=0, description="Byte size when present; None when absent."
+    )
+
+    @model_validator(mode="after")
+    def check_size(self) -> "SidecarObservation":
+        """Size exactly when present."""
+        if self.present != (self.size is not None):
+            raise ValueError("catalog_sidecar_invalid")
+        return self
+
+
+class ColdState(BaseModel):
+    """Database header mode and sidecars before and after the stdlib export."""
+
+    model_config = STRICT
+
+    header_write: int = Field(ge=0, le=255, description="Header byte 18.")
+    header_read: int = Field(ge=0, le=255, description="Header byte 19.")
+    before: tuple[SidecarObservation, ...] = Field(
+        min_length=3, max_length=3, description="After native exit, before export."
+    )
+    after: tuple[SidecarObservation, ...] = Field(
+        min_length=3, max_length=3, description="After the read-only export closed."
+    )
+
+    @model_validator(mode="after")
+    def check_cold(self) -> "ColdState":
+        """Fixed order on both observations; the before state must be cold."""
+        if (
+            not self.admits_before(self.before)
+            or tuple(item.suffix for item in self.after) != SIDECAR_SUFFIXES
+        ):
+            raise ValueError("catalog_cold_state_invalid")
+        return self
+
+    @staticmethod
+    def admits_before(before: tuple[SidecarObservation, ...]) -> bool:
+        """Canonical cold rule, also applied before any SQLite open.
+
+        Fixed sidecar order, no journal, and a WAL that is absent or empty.
+        """
+        return (
+            tuple(item.suffix for item in before) == SIDECAR_SUFFIXES
+            and not before[2].present
+            and (not before[0].present or before[0].size == 0)
+        )
+
+
+class NativeReceipt(BaseModel):
+    """Bounded child receipt: success, or one fixed failure code."""
+
+    model_config = STRICT
+
+    status: Literal["ok", "failed"] = Field(description="Native phase outcome.")
+    code: Code | None = Field(description="Fixed failure code when failed.")
+
+    @model_validator(mode="after")
+    def check_code(self) -> "NativeReceipt":
+        """A code exactly when failed, and only from the fixed native code set."""
+        if (self.status == "failed") != (self.code is not None) or (
+            self.code is not None and self.code not in NATIVE_FAILURE_CODES
+        ):
+            raise ValueError("catalog_receipt_invalid")
+        return self
+
+
+class CatalogCandidate(BaseModel):
+    """Public DDL inventory and bindings of one fresh container run; no authority."""
+
+    model_config = STRICT
+
+    version: Literal[1] = Field(description="Candidate format version.")
+    native_revision: Literal["386662af02e9"] = Field(description="Observed head.")
+    objects: tuple[CatalogObject, ...] = Field(
+        min_length=1, description="sqlite_schema rows sorted by (type, name)."
+    )
+    foreign_keys: tuple[CatalogForeignKey, ...] = Field(
+        description="Foreign-key tuples sorted by child table and position."
+    )
+    autoincrement_tables: tuple[TableName, ...] = Field(
+        description="Sorted tables whose stored SQL declares AUTOINCREMENT."
+    )
+    counts: tuple[TableCount, ...] = Field(description="Per-table row counts.")
+    seeded_tables: tuple[TableName, ...] = Field(
+        description="Populated tables other than alembic_version; a Q4 gate."
+    )
+    cold_state: ColdState = Field(description="Header mode and sidecars.")
+    file_sets: tuple[FileSet, ...] = Field(description="Installed file bindings.")
+    entry_points: tuple[str, ...] = Field(description="Observed lfx.services names.")
+    python_version: VersionText = Field(description="Interpreter version.")
+    sqlite_version: VersionText = Field(description="sqlite3 library version.")
+
+    @model_validator(mode="after")
+    def check_inventory(self) -> "CatalogCandidate":
+        """Internal objects, sequence rule, sorted counts and seeded consistency."""
+        names = [item.name for item in self.objects]
+        tables = {item.name for item in self.objects if item.type.value == "table"}
+        counted = [item.name for item in self.counts]
+        populated = {item.name for item in self.counts if item.rows}
+        if (
+            self.native_revision != NATIVE_MIGRATION_HEAD
+            or len(names) != len(set(names))
+            or counted != sorted(tables)
+            or ("sqlite_sequence" in tables) != bool(self.autoincrement_tables)
+            or not set(self.autoincrement_tables) <= tables
+            or list(self.autoincrement_tables) != sorted(set(self.autoincrement_tables))
+            or list(self.seeded_tables) != sorted(populated - {"alembic_version"})
+        ):
+            raise ValueError("catalog_candidate_invalid")
+        return self
+
+
+class CandidateEnvelope(BaseModel):
+    """The only stdout document of a container run."""
+
+    model_config = STRICT
+
+    status: Literal["candidate", "failure"] = Field(description="Run outcome.")
+    candidate: CatalogCandidate | None = Field(description="Present on success.")
+    phase: CatalogPhase | None = Field(description="Failure phase.")
+    code: Code | None = Field(description="Bounded fixed failure code.")
+
+    @model_validator(mode="after")
+    def check_shape(self) -> "CandidateEnvelope":
+        """Candidate only with no failure field; failure only with both and no candidate."""
+        if self.status == "candidate":
+            valid = (
+                self.candidate is not None and self.phase is None and self.code is None
+            )
+        else:
+            valid = (
+                self.candidate is None
+                and self.phase is not None
+                and self.code is not None
+            )
+        if not valid:
+            raise ValueError("catalog_envelope_invalid")
+        return self
+
+    @classmethod
+    def failure(cls, error: CatalogFailure) -> "CandidateEnvelope":
+        """Envelope of a fixed failure."""
+        return cls(status="failure", candidate=None, phase=error.phase, code=error.code)
+
+
+class SealedCatalog(BaseModel):
+    """Host-sealed artifact: two equal candidates matching the trusted manifest.
+
+    `complete` means only that DDL collection finished; it is not authentication,
+    classification, Windows or history coverage, or preservation authority.
+    """
+
+    model_config = STRICT
+
+    version: Literal[1] = Field(description="Artifact format version.")
+    complete: Literal[True] = Field(description="Set only by the sealer.")
+    image_id: Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")] = (
+        Field(description="Exact derived image ID both containers ran.")
+    )
+    manifest_sha256: Sha256 = Field(
+        description="SHA-256 of the trusted manifest bytes."
+    )
+    candidate: CatalogCandidate = Field(description="The agreed candidate.")
+
+
+class VariantOutcome(BaseModel):
+    """Only output of a variant run: its name and one fixed outcome code."""
+
+    model_config = STRICT
+
+    variant: TableName = Field(description="Fixed variant name.")
+    outcome: TableName = Field(
+        description="Core refusal code, `admitted`, `blocked_seeded` or a failure code."
+    )
+
+    @model_validator(mode="after")
+    def check_variant(self) -> "VariantOutcome":
+        """Only fixed variants."""
+        if self.variant not in VARIANTS:
+            raise ValueError("catalog_variant_invalid")
+        return self
