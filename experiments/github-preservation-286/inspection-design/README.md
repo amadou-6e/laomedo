@@ -142,8 +142,7 @@ bootstrap artifact can establish that.
      ```
 
      `json()` minifies valid text, so whitespace variants of `null`/`{}`
-     compare equal. A column value stored as SQLite BLOB/JSONB, or a non-text
-     storage class, is an open edge for the acceptance test, not assumed empty.
+     compare equal. Non-text storage, including BLOB/JSONB, is explicitly refused before JSON functions.
    - Any other row: `project_authentication_present`. That covers malformed
      JSON, a list, a scalar or a non-empty object.
    - Only a count is fetched, never the value. No truthiness or coercion.
