@@ -22,6 +22,13 @@ Pinned inputs: native `fec71dca`, reviewed production core `fc216dd7`
 (`maintenance/{models,inspection,settings,errors}.py`), design
 `catalog-design/README.md`, review 8ab636f2 (CD-1..CD-6).
 
+## Native field evidence
+
+[`FIELDS.md`](FIELDS.md) records the source-bound credential candidates and the
+complete authorization-reference gate inventory. Recheck `a6faef86` approves
+the gate inventory only; independent encoding review, schema binding and actual
+field admission remain incomplete. It adds no executable classifier or caller.
+
 ## Boundary
 
 Collects the exact `sqlite_schema` + FK inventory of a **fresh Linux native
