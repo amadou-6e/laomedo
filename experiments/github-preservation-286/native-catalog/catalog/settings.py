@@ -118,6 +118,10 @@ SCHEME_KEYS = frozenset({"purelib", "platlib", "headers", "scripts", "data"})
 GENERATED_REQUIRED = ("RECORD", "INSTALLER")
 GENERATED_OPTIONAL = ("REQUESTED",)
 RECORD_SIGNATURES = ("RECORD.jws", "RECORD.p7s")
+# `Wheel-Version` header grammar: ASCII `<major>.<minor>`; only major 1 is
+# supported, and any decimal minor within it is accepted.
+WHEEL_VERSION_PATTERN = r"([0-9]+)\.([0-9]+)"
+SUPPORTED_WHEEL_MAJOR = 1
 ENTRY_POINT_GROUPS = ("console_scripts", "gui_scripts")
 ENTRY_POINT_NAME = r"^[A-Za-z0-9_.+-]{1,200}$"
 TRANSFER_WHEEL_NAME = r"^[A-Za-z0-9_.+!-]{1,250}\.whl$"

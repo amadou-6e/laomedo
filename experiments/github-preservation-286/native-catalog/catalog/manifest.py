@@ -47,10 +47,12 @@ from catalog.settings import (
     MAX_WHEEL_METADATA_BYTES,
     RECORD_SIGNATURES,
     SCHEME_KEYS,
+    SUPPORTED_WHEEL_MAJOR,
     TRANSFER_INSTALL_DIRECTORIES,
     TRANSFER_INSTALL_ROOT,
     TRANSFER_REPORT_NAME,
     TRANSFER_WHEEL_NAME,
+    WHEEL_VERSION_PATTERN,
 )
 
 
@@ -120,6 +122,15 @@ class WheelArchive:
             and all(part not in ("", ".", "..") for part in parts)
         )
 
+    @staticmethod
+    def shadowed(names, files) -> bool:
+        """True when any name has a file as an ancestor, at any depth."""
+        for name in names:
+            parts = name.split("/")
+            if any("/".join(parts[:depth]) in files for depth in range(1, len(parts))):
+                return True
+        return False
+
     def entries(self, archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
         """Validate every entry; return file entries by name."""
         infos = archive.infolist()
@@ -160,9 +171,7 @@ class WheelArchive:
             if expanded > MAX_WHEEL_EXPANDED_BYTES:
                 self.refuse("wheel_member_too_large")
             files[name] = info
-        if directories & set(files) or any(
-            posixpath.dirname(name) in files for name in [*files, *directories]
-        ):
+        if directories & set(files) or self.shadowed([*files, *directories], files):
             self.refuse("wheel_member_unsafe")
         return files
 
@@ -221,9 +230,12 @@ class WheelArchive:
         return str(values[0]).strip()
 
     def read_wheel(self, archive, files: dict) -> bool:
-        """`Wheel-Version` 1.x and an explicit `Root-Is-Purelib`."""
+        """ASCII `Wheel-Version` major 1 (any minor), and explicit `Root-Is-Purelib`."""
         message = self.headers(archive, files, "WHEEL")
-        if not self.single(message, "Wheel-Version").startswith("1."):
+        match = re.fullmatch(
+            WHEEL_VERSION_PATTERN, self.single(message, "Wheel-Version"), re.ASCII
+        )
+        if match is None or int(match.group(1)) != SUPPORTED_WHEEL_MAJOR:
             self.refuse("wheel_metadata_invalid")
         purelib = self.single(message, "Root-Is-Purelib").lower()
         if purelib not in ("true", "false"):
@@ -341,9 +353,10 @@ class BuildTransfer:
 
     `wheels`: top-level `*.whl` files only. `install`: `report.json` and files
     under `root/usr/local/`, keyed relative to the prefix. Directory entries
-    are allowed only on the expected roots and are not files. PAX/GNU extended
-    headers, links, devices, FIFOs, unsafe or duplicate names and every bound
-    overrun refuse. Nothing is written to disk.
+    are allowed only on the expected roots and are not files. Refused: PAX or
+    GNU extended headers (detected through the public offsets), links, devices,
+    FIFOs, unsafe or duplicate names, a file that is also an ancestor at any
+    depth, and every bound overrun. Nothing is written to disk.
     """
 
     def __init__(self, data: bytes, kind: str) -> None:
@@ -353,6 +366,8 @@ class BuildTransfer:
         self.kind = kind
         self.files: dict[str, bytes] = {}
         self.report: bytes | None = None
+        self.directories: set[str] = set()
+        self.regular: set[str] = set()
         names: set[str] = set()
         try:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
@@ -367,8 +382,10 @@ class BuildTransfer:
                     self.accept(archive, member)
         except (tarfile.TarError, EOFError, OSError):
             self.refuse("transfer_entry_unsafe")
-        if not self.files or any(
-            posixpath.dirname(key) in self.files for key in self.files
+        if (
+            not self.files
+            or self.directories & self.regular
+            or WheelArchive.shadowed(self.regular | self.directories, self.regular)
         ):
             self.refuse("transfer_entry_unsafe")
 
@@ -378,9 +395,19 @@ class BuildTransfer:
         raise CatalogFailure(CatalogPhase.BINDING, code)
 
     def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
-        """Admit one directory or regular file by the builder protocol."""
+        """Admit one directory or regular file by the builder protocol.
+
+        `tarfile` consumes GNU long-name and PAX extended headers, then reports
+        a plain member. A plain USTAR member's data starts exactly one header
+        block after its own header, so any other `offset_data` reveals a
+        consumed extended header and refuses.
+        """
         name = member.name
-        if member.pax_headers or not WheelArchive.safe(name):
+        if (
+            member.pax_headers
+            or member.offset_data != member.offset + tarfile.BLOCKSIZE
+            or not WheelArchive.safe(name)
+        ):
             self.refuse("transfer_entry_unsafe")
         if member.isdir():
             if self.kind != "install" or not (
@@ -388,6 +415,7 @@ class BuildTransfer:
                 or name.startswith(TRANSFER_INSTALL_ROOT)
             ):
                 self.refuse("transfer_entry_unsafe")
+            self.directories.add(name)
             return
         if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
             self.refuse("transfer_entry_unsafe")
@@ -407,6 +435,7 @@ class BuildTransfer:
         content = stream.read(member.size + 1) if stream is not None else b""
         if len(content) != member.size:
             self.refuse("transfer_entry_unsafe")
+        self.regular.add(name)
         if key is None:
             self.report = content
         else:
@@ -464,7 +493,8 @@ class InventoryAttribution:
         """Deterministic expected sets plus per-file provenance; leftovers refuse."""
         expected = self.expected(wheels)
         base_paths = {item.path for fileset in self.base for item in fileset.files}
-        if base_paths & set(expected):
+        installed = base_paths | set(expected)
+        if base_paths & set(expected) or WheelArchive.shadowed(installed, installed):
             self.refuse("set_collision")
         attributions = []
         for path in sorted(inventory):
@@ -509,33 +539,37 @@ class InventoryAttribution:
     def expected(self, wheels: tuple[WheelArchive, ...]) -> dict[str, tuple]:
         """Installed path -> (wheel, kind, member) for every W and G file."""
         expected: dict[str, tuple] = {}
-
-        def claim(path, entry):
-            if path in expected:
-                self.refuse("set_collision")
-            expected[path] = entry
-
         for wheel in wheels:
             scheme = self.schemes.get(wheel.wheel.filename)
             if scheme is None:
                 self.refuse("injection_missing")
-
-            def installed(key, rest, scheme=scheme):
-                return posixpath.join(scheme[key], rest) if scheme[key] else rest
-
             for member in wheel.members:
                 if member == wheel.record_path:
                     continue
                 key, rest = wheel.destination(member)
                 kind = "script" if key == "scripts" else "member"
-                claim(installed(key, rest), (wheel, kind, member))
+                path = self.installed(scheme, key, rest)
+                self.claim(expected, path, (wheel, kind, member))
             for name in GENERATED_REQUIRED + GENERATED_OPTIONAL:
                 key, rest = wheel.destination(f"{wheel.dist_info}/{name}")
                 kind = "optional" if name in GENERATED_OPTIONAL else "generated"
-                claim(installed(key, rest), (wheel, kind, None))
+                path = self.installed(scheme, key, rest)
+                self.claim(expected, path, (wheel, kind, None))
             for name in sorted(wheel.entry_points):
-                claim(installed("scripts", name), (wheel, "generated", None))
+                path = self.installed(scheme, "scripts", name)
+                self.claim(expected, path, (wheel, "generated", None))
         return expected
+
+    def claim(self, expected: dict[str, tuple], path: str, entry: tuple) -> None:
+        """Record one expected installed path; a second claimant is a collision."""
+        if path in expected:
+            self.refuse("set_collision")
+        expected[path] = entry
+
+    @staticmethod
+    def installed(scheme: dict[str, str], key: str, rest: str) -> str:
+        """Prefix-relative installed path under one injected scheme directory."""
+        return posixpath.join(scheme[key], rest) if scheme[key] else rest
 
     def classify(self, wheel: WheelArchive, kind: str, member, data: bytes) -> str:
         """W when bytes equal the member; G for pinned-pip output and rewrites."""

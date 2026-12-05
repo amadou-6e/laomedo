@@ -169,10 +169,26 @@ no classification (seeded tables stay a Q4 gate).
    project-auth checks passed, without waiving classification. An empty baseline
    must be `admitted`.
 
-## Manifest data block (authored, fully unreviewed, never run)
+## Manifest data block (unit checked, fully unreviewed)
 
 Status: the NC-4 guard source is approved (review `4802`). This manifest block
-is **new source awaiting review**. It only parses data passed in as bytes or as
+is **new source awaiting review**. At checkpoint `1d0fdc66` the coordinator ran
+the 105 then-existing unit tests (all passed) and pinned Black. That was code
+unit execution on synthetic data only, not real pip, wheel, build or native
+acceptance.
+
+The coordinator then found four in-memory counterexamples, MDI-1 to MDI-3,
+which were accepted when they should have refused:
+
+| Finding | Counterexample | Authored fix |
+|---|---|---|
+| MDI-1 | a GNU long-name tar member | refuse any member whose public `TarInfo.offset_data` is not `offset + BLOCKSIZE`, which reveals a consumed GNU or PAX extended header |
+| MDI-2 | deep file ancestors such as files `a` and `a/b/c`, in both zip and tar | one shared ancestor check at every depth, for zip and tar entries and for injected base paths together with expected installed paths |
+| MDI-3 | `Wheel-Version: 1.bogus` | ASCII `<major>.<minor>` grammar, major 1 only, any decimal minor |
+
+The coordinator checked these fixes and their regression tests: **109 unit tests passed**, with zero skips, using only in-memory synthetic archives and fake boundaries. Pinned Black 26.10.1 and the no-cache formatting check passed on all 12 owned Python files. Independent review of the complete manifest block remains pending. Test fixtures are hand-authored
+synthetic data shaped like a qualified builder's output, not observed pip
+behaviour. It only parses data passed in as bytes or as
 typed objects: it opens no paths, fetches nothing, executes nothing, writes no
 files, and has no orchestration, OCI reading or runtime binding. It depends on
 the existing `packaging` 24.2 (`packaging.utils.parse_wheel_filename`,
@@ -206,8 +222,10 @@ Boundaries and limits:
   that the full 331-package closure fits.
 - Unsupported, and therefore refused: RECORD hash algorithms other than
   sha256, encrypted or non-stored/deflated zip members, PAX/GNU extended tar
-  headers, tar links and special files, and paths outside the `FileDigest`
-  character set.
+  headers (detected through the public `TarInfo` offsets), tar links and
+  special files, any file that is also an ancestor of another entry, and paths
+  outside the `FileDigest` character set.
+- Still open: whether pip actually installs RECORD signature members (G4).
 
 ## Not implemented (explicit)
 

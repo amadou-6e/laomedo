@@ -89,14 +89,18 @@ Hardening:
 
 The transfer is a tar of `/out` on stdout, read through the bounded `DockerCommand`. Entries that are non-regular or links, absolute, contain `..`, are duplicates, fall outside the expected names, or exceed the N/B bounds all refuse. The host never executes packages.
 
-## 5. Pure-data source block (BD-3; authored, unreviewed, never run)
+## 5. Pure-data source block (BD-3; unit checked, unreviewed)
 
 Authored after the 4f961914 review approved this block. The source is fully
-unreviewed and no checks have run. Per-wheel scheme paths are injected data.
+unreviewed. At checkpoint `1d0fdc66` the coordinator ran the then-existing
+unit tests on synthetic data; that is code-unit execution, not pip, wheel,
+build or native acceptance. Fixes for coordinator findings MDI-1 to MDI-5
+(GNU/PAX extended tar headers, file ancestors at any depth, the
+`Wheel-Version` grammar, fixture wording, method cohesion) passed the coordinator's 109 synthetic unit tests (zero skips) and pinned Black 26.10.1 check of 12 owned Python files. Independent review remains pending. Per-wheel scheme paths are injected data.
 RECORD signature members are attributed as W and must be installed; whether
 pip installs them is a G4 item. No Docker builder, orchestration or
 `ManifestPreparer` exists, and none may be written until gates G2 to G6 exist.
-- **`catalog/models.py`:** `WheelInput(filename, sha256, origin)`, `FileAttribution(path, sha256, source, origin)` and `ManifestReceipt(inputs, wheels, attributions, manifest_sha256)`. `FileDigest`, `FileSet` and `BuildManifest` are reused unchanged.
+- **`catalog/models.py`:** `WheelInput(filename, sha256, origin)`, `FileAttribution(set_name, file: FileDigest, source, origin)` and `ManifestReceipt(wheels, attributions, manifest_sha256)`. `FileDigest`, `FileSet` and `BuildManifest` are reused unchanged.
 - **`catalog/settings.py`:** tar bounds, the closed G list, allowed transfer-name patterns, and the `.data` scheme keys.
 - **`catalog/manifest.py`** (class-only):
   - `WheelArchive`: zip reading and RECORD verification.
