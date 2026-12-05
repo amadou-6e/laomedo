@@ -17,6 +17,7 @@ from uuid import uuid4
 from laomedo.agents.agents.codex.agent import CodexAgent as LocalRunner
 from laomedo.agents.errors import RunnerError
 from laomedo.agents.agents.base.utils import _json
+from laomedo.agents.agents.base.models import VerifiedReviewProvenance
 from laomedo.host.runner.http.server import RunnerServer as serve
 
 from laomedo.agents.interface.bridge import HttpAgentBridge
@@ -127,6 +128,7 @@ class EarlyRunnerTests(unittest.TestCase):
 
     def test_preworker_cancel_and_same_request_retry_never_dispatch(self):
         gate = threading.Event()
+        self.addCleanup(gate.set)
         first = self.runner.start_async(self.body, response_gate=gate)
         self.assertEqual(first["status"], "prepared")
         self.assertEqual(self.runner.status(first["run_id"])["run_id"], first["run_id"])
@@ -142,6 +144,92 @@ class EarlyRunnerTests(unittest.TestCase):
         self.assertEqual(self.runner.status(first["run_id"])["status"], "cancelled")
         self.assertEqual(BlockingServer.turn_starts, 0)
         self.assertFalse((self.state / "turn-ledger.json").exists())
+
+    def test_cold_preparation_refusal_leaves_same_request_retry_unreserved(self):
+        with patch.object(
+            self.runner,
+            "_prepare",
+            side_effect=RunnerError(
+                "runner_model_catalog_unavailable_check_runner_connection"
+            ),
+        ):
+            with self.assertRaisesRegex(
+                RunnerError, "runner_model_catalog_unavailable"
+            ):
+                self.runner.start_async(self.body)
+        self.assertEqual(list((self.state / "runs").iterdir()), [])
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        settled = threading.Event()
+        original = self.runner._async_worker
+
+        def worker(*args):
+            try:
+                original(*args)
+            finally:
+                settled.set()
+
+        with patch.object(self.runner, "_async_worker", side_effect=worker):
+            first = self.runner.start_async(self.body, response_gate=gate)
+            try:
+                self.assertEqual(
+                    self.runner.start_async(self.body)["run_id"], first["run_id"]
+                )
+                self.assertEqual(len(list((self.state / "runs").iterdir())), 1)
+                self.assertEqual(BlockingServer.turn_starts, 0)
+            finally:
+                self.runner.cancel(first["run_id"])
+                gate.set()
+                self.assertTrue(settled.wait(3))
+
+    def test_verified_review_provenance_is_retained_and_binds_request_identity(self):
+        self.runner.provider = "claude"
+        self.runner._supports_verified_review = True
+        body = {key: value for key, value in self.body.items() if key != "skill_ref"}
+        body["skill_refs"] = []
+        provenance = VerifiedReviewProvenance(
+            source_run=str(uuid4()),
+            source_connection=str(uuid4()),
+            source_generation=1,
+            source_hash="source",
+            post_run_hash="post",
+            patch_hash="patch",
+        )
+        with self.runner.request_lock:
+            with self.assertRaisesRegex(RunnerError, "verified_review_unavailable"):
+                self.runner.start_async(body, verified_review=provenance)
+        gate = threading.Event()
+        first = self.runner.start_async(
+            body, response_gate=gate, verified_review=provenance
+        )
+        self.assertEqual(first["verified_review"], provenance.to_record())
+        self.assertEqual(
+            self.runner.start_async(body, verified_review=provenance)["run_id"],
+            first["run_id"],
+        )
+        with self.assertRaisesRegex(RunnerError, "request_identity_conflict"):
+            self.runner.start_async(body)
+        with self.assertRaisesRegex(RunnerError, "request_identity_conflict"):
+            self.runner.start_async(
+                body,
+                verified_review=provenance.model_copy(update={"patch_hash": "other"}),
+            )
+        with self.assertRaisesRegex(RunnerError, "invalid_request"):
+            self.runner.start_async(
+                {**body, "github_authorization_ref": "unapproved"},
+                verified_review=provenance,
+            )
+        with self.assertRaisesRegex(
+            RunnerError, "verified_review_resume_not_supported"
+        ):
+            self.runner.resume_async(first["run_id"], {})
+        with self.assertRaisesRegex(
+            RunnerError, "verified_review_resume_not_supported"
+        ):
+            with self.runner.resume_guard(first["run_id"]):
+                pass
+        self.runner.cancel(first["run_id"])
+        gate.set()
 
     def test_http_ack_before_turn_completion_and_active_cancel(self):
         base = self.start_http()

@@ -6,6 +6,12 @@ public provider nodes. The established
 component identity remains stable. Provider IDs, node names, ports and saved
 settings remain unchanged. This package is optional; core imports must not load it.
 
+`install_worker_transport` installs only the private-pipe HTTP adapter inside the
+confined worker. `_isolated_channel` selects the job's virtual endpoint before
+ordinary saved-provider binding; no runner token or host endpoint enters that
+worker. Claude's Verified Changes input uses host-derived immutable workspace
+evidence, not a worker-provided patch or review grant.
+
 The public framework methods retain their required names. `_prepare` validates
 and builds a request; `_http` crosses the configured runner boundary; output
 methods expose the retained outcome. `update_build_config` refreshes model/effort

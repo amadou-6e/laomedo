@@ -23,6 +23,26 @@ unchanged. The authenticated `inventory` action accepts only its request ID.
 `_pending_status` projects the installation slug from that attempt's exact owned
 App journal version, independently of newer deployment configuration.
 It never imports host Git, gh, environment or credential-helper authentication.
+
+`GitHubRepositoryAccess.require_write_permission` checks the current selected
+App's installation permissions and exact repository membership using bounded
+fixed-origin GETs. Issue and PR operations require their respective write
+permission; absence, suspension, malformed metadata and identity changes refuse
+the operation. Unrelated installations cannot lend their permissions to the
+selected repository. This proves only the installation's current upper bound;
+GitHub still enforces the authenticated user's intersecting rights on each write.
+It does not persist permissions as durable consent or change read-only inventory.
+As with the existing complete inventory, a suspended or malformed installation
+refuses verification even if another installation appears to match. Partial or
+ambiguous provider metadata never becomes affirmative write authority.
+
+`GitHubConnectionService.authorize_operation` reuses canonical current read
+admission, checks the saved App version's current installation permission, and
+fences generation, session and deadline before returning the existing host-only
+read proof for credential custody. Fine-grained token permissions remain
+unverified until GitHub accepts or rejects the exact operation. No grant or
+mutation is created by either method. Existing App permission upgrades still
+require their installation owner's explicit acceptance on GitHub.
 When Add verifies an account already connected to this profile, `_stage` binds
 the attempt to the existing connection and its current generation. Consent can
 replace that connection only after Save; Cancel preserves it. `commit_connection`
@@ -48,6 +68,10 @@ ambiguous 403/404 and transport failures remain fenced and retryable.
 
 `provisioning.py` owns private App manifest registration for each GitHub account.
 `GitHubAppProvisioner.begin` creates a bounded profile/lease-bound registration;
+new private Apps request Contents/Metadata read and Issues/Pull requests write,
+as required for saved-account nodes. GitHub's permission is an upper bound;
+neither registration nor installation approves a graph mutation. Existing Apps
+are never silently replaced or upgraded by this manifest change.
 `complete` consumes its state before exchanging the one-use code and delegates
 credential custody to `configure_app`. Unused signing material is never persisted.
 `GitHubManifestClient.convert` accepts only a fixed GitHub conversion destination,
@@ -136,8 +160,20 @@ an expired browser credential through the same fenced refresh path and never
 starts a new sign-in automatically.
 `disconnect` fences before deleting and reports unconfirmed cleanup accurately.
 `authorize_read` checks current generation, consent and online access; `current`
-is its synchronous response-release fence. `cleanup` handles only journaled
+is its synchronous response-release fence. `selected_repository` returns the consented
+repository matching a canonical key, or `None`. `confirm_read` rechecks scope,
+deadline and consent under the commit lock after a buffered read, and
+`read_access_token` returns the live token only while those checks hold, under
+the same lock; callers outside this module never read the journal, lock or
+credential helper. `commit_exclusive` lends the commit lock to the Skills store;
+it and `provisioning.py`'s direct lock use remain tracked residuals. `cleanup` handles only journaled
 inactive targets, excluding live pending attempts. `status` exposes safe metadata.
+`run_generation_current` additionally permits a live graph's original generation
+to reach the current one only through successful refresh commits recorded by
+this broker. An unrecorded transition (reconnect, consent change, revocation or
+uncertain refresh) cannot be bridged by matching metadata. Restart drops both
+this continuity proof and all run authority. Private buffered read responses keep
+their existing exact-generation release fence.
 
 `GitHubConnectionScope` is a trusted in-process projection supplied by the browser
 adapter: verified owner, masked lease binding and a bound revalidation callback.
@@ -184,3 +220,17 @@ Renewal requires reauthorization when GitHub confirms a changed identity or
 location. Temporary and ambiguous verification failures stay fenced and can be
 retried without another sign-in. No automatic redirect or consent migration is
 permitted.
+
+## Saved accounts in graph nodes (#286)
+
+Saved-account graph-run authority and node reads live in
+[`../node_runs/`](../node_runs/README.md). They depend on this package only through
+`GitHubConnectionService` public methods: `authorize_read`, `selected_repository`,
+`confirm_read`, `read_access_token` and `run_generation_current`. This package
+never imports node-run modules.
+
+Parent integration checkpoint: graph-node access remains disabled until the
+isolated native/runtime wiring, approval UI and live acceptance are complete.
+Verified routine refresh may retain an admitted job only after online verification
+commits successfully; verification uncertainty and explicit reconnect or consent
+changes break continuity and cannot resurrect old job authority.

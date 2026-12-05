@@ -18,6 +18,7 @@ from laomedo.host.mediation.errors import KnownRejected
 from laomedo.host.mediation.errors import MediationError
 import re
 import secrets
+from math import isfinite
 
 
 class GitHubPRGateway:
@@ -74,8 +75,29 @@ class GitHubPRGateway:
         except Exception:
             raise ValueError("pr_grant_unavailable") from None
 
-    def prepare_feedback(self, repository_url, labels, state, pr_number, expected):
+    def prepare_feedback(
+        self,
+        repository_url,
+        labels,
+        state,
+        pr_number,
+        expected,
+        *,
+        request_id=None,
+        deadline=None,
+    ):
         """Reserve trusted identity before the model; never put this ticket in its task."""
+        stable = request_id is not None
+        if stable != (deadline is not None) or (
+            stable
+            and (
+                not isinstance(request_id, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id) is None
+                or type(deadline) not in (int, float)
+                or not isfinite(deadline)
+            )
+        ):
+            raise ValueError("pr_feedback_ticket_invalid")
         initial = self.execute(repository_url, labels, state, pr_number)
         if not isinstance(expected, str) or initial["content_digest"] != expected:
             raise ValueError("pr_changed_since_agent_read")
@@ -84,10 +106,13 @@ class GitHubPRGateway:
         if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ref):
             raise ValueError("pr_feedback_not_configured")
         binding_digest = self._feedback_binding(ref, pr)
-        ticket, request_id = secrets.token_hex(32), "pr-feedback-" + secrets.token_hex(
-            24
-        )
+        ticket = secrets.token_hex(32)
+        request_id = request_id if stable else "pr-feedback-" + secrets.token_hex(24)
         issued_monotonic = self.mediation.monotonic()
+        issued_wall = self.mediation.now()
+        lifetime = deadline - issued_monotonic if stable else 300
+        if lifetime <= 0:
+            raise ValueError("pr_feedback_ticket_invalid")
         context = PullRequestFeedbackContext(
             repository_url=repository_url,
             labels=labels,
@@ -96,9 +121,45 @@ class GitHubPRGateway:
             expected=expected,
             pr=pr,
             issued_monotonic=issued_monotonic,
-            expires_monotonic=issued_monotonic + 300,
+            expires_monotonic=issued_monotonic + lifetime,
         ).to_payload()
         with closing(self.mediation._connect()) as db, db:
+            if stable:
+                db.execute("BEGIN IMMEDIATE")
+                if (
+                    self.mediation.monotonic() >= issued_monotonic + lifetime
+                    or self.mediation.now() >= issued_wall + lifetime
+                ):
+                    raise ValueError("pr_feedback_ticket_invalid")
+                previous = db.execute(
+                    "SELECT * FROM pr_feedback_tickets WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                if previous is not None:
+                    prior = json.loads(previous["context"])
+                    prior_issued = prior.pop("issued_monotonic")
+                    prior_deadline = prior.pop("expires_monotonic")
+                    comparable = {
+                        key: value
+                        for key, value in context.items()
+                        if key not in {"issued_monotonic", "expires_monotonic"}
+                    }
+                    if (
+                        prior != comparable
+                        or previous["grant_ref"] != ref
+                        or previous["binding_digest"] != binding_digest
+                        or prior_deadline > deadline
+                    ):
+                        raise ValueError("pr_operation_conflict")
+                    if (
+                        self.mediation.now() >= previous["expires"]
+                        or not prior_issued <= issued_monotonic < prior_deadline
+                    ):
+                        raise ValueError("pr_feedback_ticket_invalid")
+                    return {
+                        "schema_version": "laomedo.pr-feedback-ticket.v1",
+                        "ticket": previous["ticket"],
+                    }
             db.execute(
                 "INSERT INTO pr_feedback_tickets VALUES (?,?,?,?,?,?)",
                 (
@@ -107,7 +168,7 @@ class GitHubPRGateway:
                     ref,
                     binding_digest,
                     json.dumps(context),
-                    self.mediation.now() + 300,
+                    issued_wall + lifetime,
                 ),
             )
         return {"schema_version": "laomedo.pr-feedback-ticket.v1", "ticket": ticket}

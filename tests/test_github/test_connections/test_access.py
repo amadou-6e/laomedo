@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from laomedo.github.connections.client import GitHubReadClient, GitHubRepositoryAccess
 from laomedo.github.connections.errors import GitHubRepositoryAccessError
+from laomedo.github.connections.errors import GitHubAppPermissionsRequired
 from laomedo.github.connections.models import (
     GitHubConnectionCredential,
     GitHubPrincipal,
@@ -76,6 +77,117 @@ class GitHubRepositoryAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 request.headers["Authorization"], "Bearer github_pat_synthetic"
             )
+
+    async def test_current_app_write_permission_is_bound_to_exact_repository(self):
+        installation = self.responses["/user/installations"]["installations"][0]
+        installation["permissions"] = {"issues": "write", "pull_requests": "write"}
+        repository = GitHubRepositoryIdentity(**self.repository)
+        for kind in ("issue", "pr"):
+            await self.access.require_write_permission(
+                repository, app_slug="synthetic-app", kind=kind
+            )
+        self.assertTrue(self.requests)
+        self.assertTrue(all(request.method == "GET" for request in self.requests))
+        installation["permissions"]["issues"] = "read"
+        # A current PR permission cannot lend write access to an Issue operation.
+        with self.assertRaises(GitHubAppPermissionsRequired):
+            await self.access.require_write_permission(
+                repository, app_slug="synthetic-app", kind="issue"
+            )
+        await self.access.require_write_permission(
+            repository, app_slug="synthetic-app", kind="pr"
+        )
+        # Read inventory remains supported without requiring write permission.
+        self.assertEqual(
+            (
+                await self.access.inventory("browser", app_slug="synthetic-app")
+            ).repositories,
+            (repository,),
+        )
+
+    async def test_missing_or_malformed_app_permission_does_not_claim_write_access(
+        self,
+    ):
+        installation = self.responses["/user/installations"]["installations"][0]
+        repository = GitHubRepositoryIdentity(**self.repository)
+        for permissions in (
+            None,
+            [],
+            {"issues": True},
+            {"issues": "admin"},
+            {"issues": ["write"]},
+        ):
+            with self.subTest(permissions=permissions):
+                installation["permissions"] = permissions
+                with self.assertRaises(GitHubRepositoryAccessError):
+                    await self.access.require_write_permission(
+                        repository, app_slug="synthetic-app", kind="issue"
+                    )
+        for permissions in ({}, {"issues": "read"}):
+            with self.subTest(permissions=permissions):
+                installation["permissions"] = permissions
+                with self.assertRaises(GitHubAppPermissionsRequired):
+                    await self.access.require_write_permission(
+                        repository, app_slug="synthetic-app", kind="issue"
+                    )
+
+    async def test_another_installation_cannot_lend_its_permissions_to_selected_repo(
+        self,
+    ):
+        first = self.responses["/user/installations"]["installations"][0]
+        first["permissions"] = {"issues": "read"}
+        self.responses["/user/installations"] = {
+            "total_count": 2,
+            "installations": [
+                first,
+                {**first, "id": 13, "permissions": {"issues": "write"}},
+            ],
+        }
+        self.responses["/user/installations/13/repositories"] = {
+            "total_count": 1,
+            "repositories": [
+                {**self.repository, "id": 789, "full_name": "synthetic/other"}
+            ],
+        }
+        with self.assertRaises(GitHubAppPermissionsRequired):
+            await self.access.require_write_permission(
+                GitHubRepositoryIdentity(**self.repository),
+                app_slug="synthetic-app",
+                kind="issue",
+            )
+
+    async def test_ambiguous_installation_or_changed_membership_refuses_write(self):
+        installation = self.responses["/user/installations"]["installations"][0]
+        installation["permissions"] = {"issues": "write"}
+        repository = GitHubRepositoryIdentity(**self.repository)
+        for change in (
+            {"app_slug": "another-app"},
+            {"suspended_at": "2026-01-01"},
+            {"id": True},
+        ):
+            with self.subTest(change=change):
+                self.responses["/user/installations"]["installations"] = [
+                    {**installation, **change}
+                ]
+                with self.assertRaises(GitHubRepositoryAccessError):
+                    await self.access.require_write_permission(
+                        repository, app_slug="synthetic-app", kind="issue"
+                    )
+        self.responses["/user/installations"]["installations"] = [installation]
+        for candidates in (
+            [],
+            [{**self.repository, "full_name": "elsewhere/private"}],
+            [self.repository, self.repository],
+        ):
+            with self.subTest(candidates=candidates):
+                self.responses["/user/installations/12/repositories"] = {
+                    "total_count": len(candidates),
+                    "repositories": candidates,
+                }
+                with self.assertRaises(GitHubRepositoryAccessError):
+                    await self.access.require_write_permission(
+                        repository, app_slug="synthetic-app", kind="issue"
+                    )
 
     async def test_verified_empty_is_distinct_from_provider_failure(self):
         """An inaccessible installation is never reported as a successful empty list."""

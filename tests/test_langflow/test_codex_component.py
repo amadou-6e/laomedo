@@ -1026,7 +1026,7 @@ class CodexComponentTests(unittest.IsolatedAsyncioTestCase):
             (root / "tests/test_agents/test_examples/data/codex.json").read_text()
         )
         skill = next(
-            n for n in flow["data"]["nodes"] if n["data"]["type"] == "LaomedoSkill"
+            n for n in flow["data"]["nodes"] if n["data"]["type"] == "LaomedoLocalSkill"
         )
         second = deepcopy(skill)
         second["id"] = second["data"]["id"] = "LaomedoSkill-second"

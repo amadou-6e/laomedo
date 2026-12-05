@@ -1,0 +1,132 @@
+# Offline preservation journal
+
+This owner records offline maintenance intent and ordered progress. It also owns
+the read-only startup refusal used by both maintained launch modes. It does not
+copy, replace, delete or restore a database, open a vault, execute a graph, or
+approve an operation. There is no maintenance HTTP route or CLI in this block.
+
+## Objects and outcomes (design before implementation)
+
+- `models.py`: `MaintenanceIntent` carries only protocol version and operation
+  UUID. `MaintenancePhase` names each ordered checkpoint, including separate WAL
+  and shared-memory archival before each main-file publication. `MaintenanceRecord`
+  extends intent with one phase; `advance` accepts only its immediate successor.
+  Records contain no paths, credentials, profile names, hashes or row contents.
+- `settings.py`: fixed marker/directory/journal names and record byte ceiling.
+  These are protocol values, not environment configuration or execution budgets.
+- `errors.py`: `MaintenanceError` has a stable safe code and no native diagnostic
+  payload. Failure may leave intent or a flushed temporary record; startup remains
+  blocked. It never implies rollback or permission to resume service.
+- `utils.py`: `assert_startable` checks lexical ancestors and uses `lstat` for the
+  marker. Any entry, unreadable state or indirection refuses before effects;
+  absence permits startup. It never interprets, creates or clears a marker.
+  File admission, bounded record reads, a nonblocking OS ownership lock and a
+  flushed same-directory replacement support the journal, without native ORM.
+- `journal.py`: `MaintenanceJournal(root, permission_policy)` retains explicit
+  inputs without effects. `begin(operation_id)` exclusively writes/flushed intent
+  before creating any preparation directory, then uses the existing strict
+  private-directory owner for `maintenance/<UUID>` and writes the initial journal.
+  An existing marker is never overwritten. `read` validates exact marker/operation
+  binding and bounded typed journal under the OS lock. `advance(expected, phase)`
+  checks the exact prior record under that lock and durably replaces only its
+  immediate successor. Stale, skipped, malformed and terminal transitions refuse.
+
+Startup never removes intent, even if a journal claims completion. This block
+deliberately has no marker-clear operation: later explicit reconciliation must
+verify both exact installed stores before such an operation can be implemented.
+Journals attest progress reported by a trusted caller; they do not prove that the
+underlying copy/verification occurred and are never authentication authority.
+
+Windows publication of the small journal uses the existing pywin32 dependency's
+same-volume write-through rename after flushing the temporary file. POSIX uses
+atomic replace plus directory fsync. This is not a two-database transaction or a
+power-loss proof. An unconfirmed write is not replayed automatically. Intent is
+retained on every failure, and abandoned temporary files are not auto-deleted.
+The root must already exist and be admitted; this journal is not a root installer.
+The private directory helper rejects rather than repairs existing broad ACLs.
+Hostile same-user filesystem substitution and complete offline exclusion are
+separate apply prerequisites; path checks and this cooperative lock do not claim
+to solve those races. No database publisher may rely on this block alone.
+
+Imports remain independent of native Langflow, ORM and credential services so
+the launchers can refuse pending maintenance before native import/migration,
+asset validation, directory creation, worker readiness or process launch.
+
+Concern-owned tests use fresh temporary state, real file/ACL/lock operations and
+controlled write failures. They establish journal/gate behavior only, not personal
+migration, real-account acceptance, service exclusion or power-loss durability.
+
+## Installation inspection core (injected catalog)
+
+Read-only admission of one SQLite installation against a trusted, injected
+catalog. It serves the later concrete preservation report. It is not apply code
+and changes no journal, marker or startup behavior. There is **no** production
+catalog, catalog builder or loader, caller, CLI or personal run in this block. A
+reviewed pinned-native bootstrap artifact (catalog) and an explicit secret/config
+classification are prerequisites before any admitted result is relied on.
+
+### Objects (`models.py`)
+
+- `CatalogObject(type, name, table_name, sql)`: one exact expected
+  `sqlite_schema` row. Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. SQL has no
+  surrounding whitespace; internal whitespace and line endings are significant.
+  `sqlite_*` names are refused except two exact internal forms: an
+  `sqlite_autoindex_<table>_<n>` index of that table with SQL `None`, and the
+  `sqlite_sequence` table. Every `sqlite_stat*` or other reserved name is refused
+  even when listed.
+- `CatalogForeignKey(child_table, child_columns, parent_table, parent_columns)`:
+  one ordered, possibly composite constraint tuple.
+- `InstallationCatalog`: the pinned migration head, all objects, all FK tuples,
+  and explicit `operational_tables`, `identity_tables`, `classified_tables` and
+  `autoincrement_tables`. Validation, before any SQL, refuses duplicate or
+  dangling names, overlapping memberships, classification outside the two
+  stores, internal tables in a membership, a missing version table or project
+  table, and `sqlite_sequence` presence that disagrees with declared
+  AUTOINCREMENT tables. There is no default classification: an empty
+  `classified_tables` refuses every populated store table.
+  Views and their triggers may name recognized views as parents; indexes must
+  belong to tables. Views never join store memberships or per-table counts.
+- `InspectionRefusal`: fixed safe codes, one per ordered check.
+- `TableCount(name, rows)` and `InspectionReport(version, status, refusal,
+  native_revision, tables)`: `rows` is a strict non-bool int in `0..2^63-1`.
+  `admitted` carries the pinned head and every catalog table's count, including
+  internal ones; `refused` carries one code and nothing else. Reports never
+  contain IDs, names of people, values, SQL, paths, hashes or messages.
+
+`settings.py` holds the pinned native source revision and migration head, the
+version table/column, the project-authentication table/column, the internal
+table names and the count ceiling. These are fixed protocol values. The native
+source revision records provenance only; it is not checked by this logic core.
+
+### Operation (`inspection.py`)
+
+`InstallationInspection(catalog).inspect(connection) -> InspectionReport`.
+The connection is already opened and admitted by a caller (read-only, sidecars
+classified before connect). The inspector opens no files or connections, changes
+no PRAGMA setting or mode, issues no DDL or DML, uses no native ORM and never
+calls `OperationalSchema.prepare`. It quotes only validated catalog identifiers
+and never builds SQL from candidate text. First refusal wins:
+
+1. inventory: every `sqlite_schema` row equals a catalog object (SQL compared
+   after surrounding `strip()` only); then each table's actual FK tuples equal
+   the catalog's (`extra_objects` / `unrecognized_schema`);
+2. `PRAGMA integrity_check` exactly `ok` (`corrupt`);
+3. version table holds exactly the pinned head (`unrecognized_version`);
+4. `PRAGMA foreign_key_check` empty (`foreign_key_violation`);
+5. rows of a non-operational child whose complete composite key is non-NULL,
+   referencing an operational parent (`incoming_operational_reference`);
+6. project authentication: only SQL `NULL`, or valid TEXT JSON minifying to
+   `null` or `{}`, is empty; non-text (BLOB/JSONB), malformed, scalar, list or
+   non-empty values refuse (`project_authentication_present`). A nested `CASE`
+   reaches JSON functions only after `typeof` and `json_valid`;
+7. per-table `count(*)`; a populated store table outside `classified_tables`
+   refuses (`secret_configuration_unclassified`), including operational flow
+   data;
+8. a populated table outside both stores refuses (`unsupported_populated_table`);
+   the version table and `sqlite_sequence` are internal and excluded;
+9. otherwise `admitted` with all counts.
+
+A SQLite driver failure or an unexpected result shape raises the existing
+`MaintenanceError` without chaining or diagnostics. Read-only SQLite can still
+touch sidecars and take locks; this core proves no exclusion, custody, native
+bootstrap fidelity or personal-data acceptance.

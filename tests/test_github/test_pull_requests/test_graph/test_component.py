@@ -12,6 +12,8 @@ import sys
 from unittest.mock import patch
 from lfx.schema import Data
 from lfx.schema import Message
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 ROOT = repository_root()
 from test_github.test_pull_requests.utils import create_case
@@ -63,35 +65,94 @@ class NativeGitHubPRTests(unittest.TestCase):
         self.assertEqual(self.mock.call_count, 1)
         self.assertEqual(len(self.case.provider.writes), 1)
 
-    def test_selected_account_reads_without_host_credential_fallback(self):
-        from unittest.mock import AsyncMock
+    def test_explicit_host_selection_reads_through_configured_service(self):
+        self.component.set(github_connection="host")
+        result = asyncio.run(self.component.context_output()).data
+        self.assertEqual(result["pr"]["number"], 1)
+        self.mock.assert_called_once()
 
+    def test_explicit_host_selection_refreshes_through_configured_service(self):
+        config = {item.name: item.to_dict() for item in self.component.inputs}
+        config["github_connection"]["value"] = "host"
+        config = asyncio.run(
+            self.component.update_build_config(config, self.case.url, "repository_url")
+        )
+        self.assertEqual(len(config["pr_choice"]["options"]), 3)
+        self.mock.assert_called_once()
+
+    def test_selected_account_requires_isolated_worker_without_host_fallback(self):
         self.component.set(
             github_connection="selected-account",
             pr_choice="#1",
             repository_url=self.case.url + ".git",
         )
-        payload = {"pr": {"number": 1}, "operation": {"status": "not_requested"}}
-        with patch(
-            "laomedo.integrations.langflow.authentication.graph_bindings.PrivateGraphBindings.read_pr",
-            new=AsyncMock(return_value=payload),
-        ) as read:
-            result = asyncio.run(self.component.context_output()).data
-        self.assertEqual(result["pr"]["number"], 1)
-        read.assert_awaited_once()
-        self.assertEqual(read.await_args.args[2:], ("owner/repo", 1))
+        result = asyncio.run(self.component.context_output()).data
+        self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(
+            result["operation"]["error_category"],
+            "github_node_authorization_unavailable",
+        )
         self.mock.assert_not_called()
 
-    def test_selected_account_failure_never_uses_host_credential(self):
-        from unittest.mock import AsyncMock
-
-        self.component.set(github_connection="selected-account", pr_choice="#1")
-        with patch(
-            "laomedo.integrations.langflow.authentication.graph_bindings.PrivateGraphBindings.read_pr",
-            new=AsyncMock(side_effect=ValueError("revoked")),
+    def test_private_provider_pipe_reads_without_host_service_fallback(self):
+        self.component.set(github_connection="private")
+        self.component._vertex = SimpleNamespace(
+            id="private",
+            incoming_edges=[],
+            outgoing_edges=[],
+            full_data={},
+            graph=None,
+        )
+        result = self.case.gateway.execute(self.case.url, [], "open", 1)
+        channel = Mock()
+        channel.job = SimpleNamespace(private_github=("private",))
+        channel.inspect.return_value = result
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
         ):
-            result = asyncio.run(self.component.context_output()).data
-        self.assertEqual(result["operation"]["status"], "failed")
+            output = asyncio.run(self.component.context_output()).data
+        self.assertEqual(output["pr"]["number"], 1)
+        channel.inspect.assert_called_once_with("private", [], "open", 1)
+        self.mock.assert_not_called()
+
+    def test_private_worker_can_modify_with_its_stripped_account_selector(self):
+        self.component.set(
+            github_connection="",
+            pr_context=Message(
+                text='{"action":"modify","request_id":"intent","changes":{"title":"Scoped"}}'
+            ),
+        )
+        self.component._vertex = SimpleNamespace(
+            id="private",
+            incoming_edges=[],
+            outgoing_edges=[],
+            full_data={"data": {"node": {"template": {}}}},
+            graph=None,
+        )
+        channel = Mock()
+        channel.job = SimpleNamespace(private_github=("private",))
+        channel.operate.return_value = {
+            "schema_version": "laomedo.github-pr.v1",
+            "pr": None,
+            "operation": {"status": "unknown", "error_category": "pr_write_unknown"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            output = asyncio.run(self.component.context_output()).data
+        self.assertEqual(output["operation"]["status"], "unknown")
+        channel.operate.assert_called_once_with(
+            "private",
+            [],
+            "open",
+            1,
+            {
+                "action": "modify",
+                "request_id": "intent",
+                "changes": {"title": "Scoped"},
+            },
+            expected=None,
+        )
         self.mock.assert_not_called()
 
     def test_reference_conflict_never_dispatches(self):

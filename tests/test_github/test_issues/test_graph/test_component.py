@@ -12,6 +12,8 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
+from unittest.mock import Mock
+from types import SimpleNamespace
 from lfx.schema import Data
 from laomedo.github.issues.gateway import GitHubIssueGateway
 from laomedo.host.mediation.store import MediationStore
@@ -85,6 +87,70 @@ class NativeGitHubIssueTests(unittest.TestCase):
         self.component._pre_run_setup()
         self.assertEqual(self.component.issue_output().data["body"], "Latest body")
         self.assertEqual(self.mock.call_count, 2)
+
+    def test_selected_account_never_falls_back_outside_its_worker(self):
+        self.component.set(github_connection="private")
+        result = self.component.result_output().data
+        self.assertEqual(result["operation"]["status"], "failed")
+        self.assertEqual(
+            result["operation"]["error_category"],
+            "github_node_authorization_unavailable",
+        )
+        self.mock.assert_not_called()
+
+    def test_private_provider_pipe_reads_without_host_service_fallback(self):
+        self.component.set(github_connection="private", issue_choice="#1")
+        self.component._vertex = SimpleNamespace(id="private", full_data={}, graph=None)
+        channel = Mock()
+        channel.inspect.return_value = {
+            "issue": {"number": 1},
+            "operation": {"status": "not_requested"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            result = self.component.result_output().data
+        self.assertEqual(result["issue"]["number"], 1)
+        channel.inspect.assert_called_once_with("private", [], "open", 1)
+        self.mock.assert_not_called()
+
+    def test_private_worker_modify_uses_its_bound_pipe_without_host_fallback(self):
+        operation = {
+            "action": "modify",
+            "request_id": "intent",
+            "changes": {"title": "Scoped"},
+        }
+        self.component.set(
+            github_connection="", issue_choice="#1", operation=Data(data=operation)
+        )
+        self.component._vertex = SimpleNamespace(id="private", full_data={}, graph=None)
+        channel = Mock()
+        channel.operate.return_value = {
+            "issue": None,
+            "operation": {"status": "unknown", "error_category": "issue_write_unknown"},
+        }
+        with patch.object(
+            self.module.ProviderWorkerChannel, "for_graph", return_value=channel
+        ):
+            result = self.component.result_output().data
+        self.assertEqual(result["operation"]["status"], "unknown")
+        channel.operate.assert_called_once_with("private", [], "open", 1, operation)
+        self.mock.assert_not_called()
+
+    def test_saved_account_refresh_preserves_browser_choices_without_host_discovery(
+        self,
+    ):
+        config = {item.name: item.to_dict() for item in self.component.inputs}
+        config["github_connection"]["value"] = "private"
+        config["issue_choice"].update(value="#1", options=["#1 Private issue"])
+        config["discovery_status"]["value"] = "1 matching issue."
+        result = asyncio.run(
+            self.component.update_build_config(config, "#1", "issue_choice")
+        )
+        self.assertEqual(result["issue_choice"]["value"], "#1")
+        self.assertEqual(result["issue_choice"]["options"], ["#1 Private issue"])
+        self.assertEqual(result["discovery_status"]["value"], "1 matching issue.")
+        self.mock.assert_not_called()
 
     def test_close_from_incoming_data_has_one_effect(self):
         self.component.set(

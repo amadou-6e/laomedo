@@ -12,6 +12,7 @@ from lfx.schema import Data
 from lfx.schema import Message
 from laomedo.github.interface.pull_requests.client import pr_request
 from laomedo.github.contract import repository_from_url
+from laomedo.github.contract import HOST_CONNECTION
 from laomedo.github.pull_requests.contract import ERROR_CODES
 from laomedo.github.pull_requests.contract import PRE_DISPATCH_ERRORS
 from laomedo.integrations.langflow.feedback.pr import feedback_edge
@@ -21,6 +22,13 @@ from laomedo.integrations.langflow.feedback.pr import exclude_feedback_agent
 from laomedo.github.pull_requests.context import context_value
 from laomedo.github.pull_requests.context import task_text
 from laomedo.github.pull_requests.models import PRContextOperation
+from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.contract import REPOSITORY_URL_FIELD
+from laomedo.github.pull_requests.contract import PR_CHOICE_FIELD, PR_CONTEXT_FIELD
+from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
+from laomedo.integrations.langflow.execution.providers.channel import (
+    ProviderWorkerChannel,
+)
 
 
 class LaomedoGitHubPR(Component):
@@ -38,7 +46,7 @@ class LaomedoGitHubPR(Component):
             info="An explicitly selected GitHub account.",
         ),
         StrInput(
-            name="repository_url",
+            name=REPOSITORY_URL_FIELD,
             display_name="Repository",
             value="",
             real_time_refresh=True,
@@ -64,7 +72,7 @@ class LaomedoGitHubPR(Component):
             info="Only PRs matching ALL selected labels appear.",
         ),
         DropdownInput(
-            name="pr_choice",
+            name=PR_CHOICE_FIELD,
             display_name="PR",
             value="",
             options=[],
@@ -73,7 +81,7 @@ class LaomedoGitHubPR(Component):
             real_time_refresh=True,
         ),
         DataInput(
-            name="pr_context",
+            name=PR_CONTEXT_FIELD,
             display_name="PR",
             input_types=["Data", "Message"],
             info="Optional PR context: identity and a requested operation. Earlier operation outcomes never replay. With no input, read the picker selection.",
@@ -120,7 +128,8 @@ class LaomedoGitHubPR(Component):
             elif field_name in {"labels", "state"}:
                 build_config["pr_choice"].update(value="", options=[])
         repository = build_config["repository_url"].get("value", "")
-        if build_config.get("github_connection", {}).get("value"):
+        account = build_config.get("github_connection", {}).get("value")
+        if account and account != HOST_CONNECTION:
             # Account-backed choices are loaded by the authenticated browser.
             # A template refresh must not replace those choices with host data.
             return build_config
@@ -187,15 +196,30 @@ class LaomedoGitHubPR(Component):
             )
             if raw_operation:
                 raise ValueError("pr_agent_loop_invalid")
-            reservation = await asyncio.to_thread(
-                pr_request,
-                "prepare-feedback",
-                repository_url="https://github.com/" + original["repository"],
-                labels=labels,
-                state=state,
-                pr_number=original["number"],
-                expected=initial["content_digest"],
+            channel = ProviderWorkerChannel.for_graph(getattr(self, "graph", None))
+            isolated = channel is not None and self._vertex.id in (
+                *channel.job.private_github,
+                *channel.job.host_github,
             )
+            if isolated:
+                await asyncio.to_thread(
+                    channel.reserve_feedback,
+                    self._vertex.id,
+                    labels,
+                    state,
+                    original["number"],
+                    initial["content_digest"],
+                )
+            else:
+                reservation = await asyncio.to_thread(
+                    pr_request,
+                    "prepare-feedback",
+                    repository_url="https://github.com/" + original["repository"],
+                    labels=labels,
+                    state=state,
+                    pr_number=original["number"],
+                    expected=initial["content_digest"],
+                )
             seed = Message(
                 text=(
                     "Follow your pinned skill to propose one PR operation. Return only JSON: "
@@ -208,12 +232,17 @@ class LaomedoGitHubPR(Component):
             )
             operation = await agent_operation(self, seed)
             dispatched = True
-            result = await asyncio.to_thread(
-                pr_request,
-                "apply-feedback",
-                ticket=reservation["ticket"],
-                operation=operation,
-            )
+            if isolated:
+                result = await asyncio.to_thread(
+                    channel.apply_feedback, self._vertex.id, operation
+                )
+            else:
+                result = await asyncio.to_thread(
+                    pr_request,
+                    "apply-feedback",
+                    ticket=reservation["ticket"],
+                    operation=operation,
+                )
         except asyncio.CancelledError:
             self._pr_execution_cache = {
                 **initial,
@@ -257,6 +286,14 @@ class LaomedoGitHubPR(Component):
         incoming = getattr(self, "pr_context", None)
         context = None
         try:
+            provider_channel = ProviderWorkerChannel.for_graph(
+                getattr(self, "graph", None)
+            )
+            vertex_id = getattr(getattr(self, "_vertex", None), "id", None)
+            private = (
+                provider_channel is not None
+                and vertex_id in provider_channel.job.private_github
+            )
             account = getattr(self, "github_connection", "")
             if not account and getattr(self, "_vertex", None) is not None:
                 account = (
@@ -268,9 +305,13 @@ class LaomedoGitHubPR(Component):
                 operation = None
             elif incoming is not None and incoming != "":
                 context = context_value(
-                    incoming.text if isinstance(incoming, Message) else incoming
+                    incoming.text if isinstance(incoming, Message) else incoming,
+                    private=private,
                 )
-                if isinstance(context.operation, PRContextOperation):
+                if isinstance(
+                    context.operation,
+                    GitHubNodeOperation if private else PRContextOperation,
+                ):
                     operation = context.operation.model_dump(exclude_unset=True)
             repository = repository_from_url(self.repository_url)
             if account and repository.endswith(".git"):
@@ -287,16 +328,31 @@ class LaomedoGitHubPR(Component):
                 number = reference.number
             if number is None:
                 raise ValueError("selected_pr_required")
-            if account:
-                if operation or feedback_edge(self) is not None:
-                    raise ValueError("repository_connection_unavailable")
-                from laomedo.integrations.langflow.authentication.graph_bindings import (
-                    PrivateGraphBindings,
-                )
+            if provider_channel is not None:
+                if (
+                    feedback_edge(self) is not None
+                    and not private
+                    and vertex_id not in provider_channel.job.host_github
+                ):
+                    raise GitHubNodeAuthorizationError()
+                if operation:
+                    result = provider_channel.operate(
+                        self._vertex.id,
+                        self.labels,
+                        self.state,
+                        number,
+                        operation,
+                        expected=(
+                            context.content_digest if context is not None else None
+                        ),
+                    )
+                else:
+                    result = provider_channel.inspect(
+                        self._vertex.id, self.labels, self.state, number
+                    )
 
-                result = await PrivateGraphBindings.read_pr(
-                    self, account, repository, number
-                )
+            elif account and account != HOST_CONNECTION:
+                raise GitHubNodeAuthorizationError()
             else:
                 result = pr_request(
                     "execute",

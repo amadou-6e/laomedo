@@ -141,6 +141,10 @@ class SettingsContractTests(unittest.TestCase):
                 {name.lower() for name in vars(module) if name.isupper()}
                 & set(cls.model_fields)
             )
+            if module.__name__ == "laomedo.integrations.langflow.launch.settings":
+                # Its image is an explicit CLI argument, never an environment
+                # field. The owning launcher tests enforce init-only sources.
+                continue
             for field in cls.model_fields:
                 self.assertFalse(
                     any(

@@ -103,13 +103,14 @@ def apply_pr_controls(checkout):
     )
     graph_utils.write_text(source, encoding="utf-8")
     edit_rows = frontend / "modals/editNodeModal/hooks/use-row-data.ts"
-    source = f'import {{ isPRControlHidden }} from "{helper}";\n' + edit_rows.read_text(
-        encoding="utf-8"
+    source = (
+        f'import {{ isGitHubControlHidden }} from "{helper}";\n'
+        + edit_rows.read_text(encoding="utf-8")
     )
     source = replace_once(
         source,
         "!isSkillControlHidden({ type: nodeType, node: nodeClass }, key) &&",
-        "!isSkillControlHidden({ type: nodeType, node: nodeClass }, key) &&\n          !isPRControlHidden({ type: nodeType, node: nodeClass }, key) &&",
+        "!isSkillControlHidden({ type: nodeType, node: nodeClass }, key) &&\n          !isGitHubControlHidden({ type: nodeType, node: nodeClass }, key) &&",
     )
     edit_rows.write_text(source, encoding="utf-8")
     inspection = (
@@ -117,13 +118,13 @@ def apply_pr_controls(checkout):
         / "pages/FlowPage/components/InspectionPanel/components/InspectionPanelFields.tsx"
     )
     source = (
-        f'import {{ isPRControlHidden }} from "{helper}";\n'
+        f'import {{ isGitHubControlHidden }} from "{helper}";\n'
         + inspection.read_text(encoding="utf-8")
     )
     source = replace_once(
         source,
         "if (isSkillControlHidden(data, templateField)) return false;",
-        "if (isSkillControlHidden(data, templateField) || isPRControlHidden(data, templateField)) return false;",
+        "if (isSkillControlHidden(data, templateField) || isGitHubControlHidden(data, templateField)) return false;",
     )
     inspection.write_text(source, encoding="utf-8")
 

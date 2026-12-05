@@ -55,6 +55,7 @@ class ClaudeAgent(BaseAgent):
     """Own Claude admission, native turn orchestration and durable run finalization."""
 
     _supports_run_timeout = True
+    _supports_verified_review = True
 
     credential_type = ClaudeCredentialProvider
     catalog_type = ClaudeModelCatalog
@@ -77,6 +78,7 @@ class ClaudeAgent(BaseAgent):
         git_workspace=False,
         artifact_sources=None,
         auth_connection=None,
+        mcp_settings=None,
     ):
         """Bind admitted configuration and owned state; provider startup errors propagate before use."""
         if type(turn_timeout) is not int or not 1 <= turn_timeout <= 86400:
@@ -101,6 +103,7 @@ class ClaudeAgent(BaseAgent):
             mediator_state=mediator_state,
             git_workspace=git_workspace,
             artifact_sources=artifact_sources,
+            mcp_settings=mcp_settings,
         )
         self.profile = self.container.profile
         self.image, self.image_id = image, self.container.image_id
@@ -221,6 +224,8 @@ class ClaudeAgent(BaseAgent):
         ):
             raise RunnerError("claude_turn_timeout_invalid")
         record = self.status(run_id)
+        if record.get("verified_review") is not None:
+            raise RunnerError("verified_review_resume_not_supported")
         root = self._run_dir(run_id)
         if (
             record.get("provider") != self.provider
@@ -505,8 +510,12 @@ class ClaudeAgent(BaseAgent):
                 record["skills"],
                 external_tools=self.mcp_names(record),
             ),
-            native_tools=(["Skill"] if record["skills"] else [])
-            + ["mcp__laomedo__exec_command"],
+            native_tools=(
+                []
+                if record.get("verified_review") is not None
+                else (["Skill"] if record["skills"] else [])
+                + ["mcp__laomedo__exec_command"]
+            ),
             turn_timeout=timeout,
             resolved_model=choice["resolved_model"],
             permission_grant={
@@ -575,7 +584,10 @@ class ClaudeAgent(BaseAgent):
         )
         service, telemetry, session = None, None, None
         native_completed = False
-        output_only = record.get("output_correction_count", 0) > 0
+        output_only = (
+            record.get("output_correction_count", 0) > 0
+            or record.get("verified_review") is not None
+        )
         try:
             plugin = root / "native-skill-plugin"
             (plugin / ".claude-plugin").mkdir(parents=True, exist_ok=True)

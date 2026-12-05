@@ -111,15 +111,19 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
         mcp_access = None
         try:
             parts = self.path.strip("/").split("/")
+            if self.headers.get_all("X-Laomedo-Verified-Review") and parts != [
+                "v1",
+                "runs",
+                "async",
+            ]:
+                raise RunnerError("invalid_request")
             body = self._body()
             is_cancel_endpoint = (
                 len(parts) == 4 and parts[:2] == ["v1", "runs"] and parts[3] == "cancel"
             )
             if parts == ["v1", "runs", "async"]:
                 response_gate = threading.Event()
-                result = self.server.runner.start_async(
-                    body, response_gate=response_gate
-                )
+                result = self._start_async(body, response_gate)
                 self._reply(202, result)
                 return
             if (
@@ -224,12 +228,23 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
             if response_gate is not None:
                 response_gate.set()
 
+    def _start_async(self, body, response_gate):
+        """Reserve normal requests; host-owned handlers may add admission fences."""
+        if self.headers.get_all("X-Laomedo-Verified-Review"):
+            raise RunnerError("invalid_request")
+        return self.server.runner.start_async(body, response_gate=response_gate)
+
     def _reply(self, code: int, value: dict, *, failure=None):
         """Serialize the response using the existing JSON status and content length."""
         if code >= 400:
             category = (
                 RunnerDiagnostics.safe_code(
-                    value.get("error_category"), RunnerDiagnostics.known_codes
+                    (
+                        getattr(failure, "code", None)
+                        if failure is not None
+                        else value.get("error_category")
+                    ),
+                    RunnerDiagnostics.known_codes,
                 )
                 or "runner_unclassified_failure"
             )
@@ -286,7 +301,11 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
                 else logger.warning
             )
             emit("Runner failure: %s", json.dumps(diagnostics, sort_keys=True))
-            value = {**value, "runner_diagnostics": diagnostics}
+            value = {
+                **value,
+                "error_category": category,
+                "runner_diagnostics": diagnostics,
+            }
         data = json.dumps(value).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

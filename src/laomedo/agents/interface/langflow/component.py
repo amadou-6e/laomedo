@@ -201,6 +201,19 @@ _ROUTABLE_ERRORS = {
     "request_timeout:turn/start",
     "resume_auth_identity_mismatch",
     "resume_binding_mismatch",
+    "verified_review_resume_not_supported",
+    "verified_review_unavailable",
+    "workspace_changes_empty",
+    "workspace_changes_run_incomplete",
+    "provider_run_not_settled",
+    "workspace_changes_too_large",
+    "workspace_changes_binary",
+    "workspace_changes_protected",
+    "workspace_changes_directories_unsupported",
+    "workspace_changes_mode_unsupported",
+    "workspace_changes_imports_unsupported",
+    "workspace_snapshot_mismatch",
+    "workspace_access_failed",
     "run_and_grant_store_must_differ",
     "runner_api_token_file_empty",
     "runner_api_token_file_unavailable",
@@ -412,6 +425,22 @@ class AgentComponent(Component):
         ),
     ]
 
+    @classmethod
+    def install_worker_transport(cls, opener):
+        """Install the private-pipe adapter only in an isolated native job process."""
+        from laomedo.integrations.langflow.execution.providers.channel import (
+            ProviderWorkerHttp,
+        )
+
+        if (
+            os.name != "posix"
+            or os.getuid() != 65532
+            or type(opener) is not ProviderWorkerHttp
+        ):
+            raise ValueError("isolated_graph_worker_required")
+        global _HTTP
+        _HTTP = opener
+
     async def update_build_config(self, build_config, field_value, field_name=None):
         from laomedo.integrations.langflow.provider_connections.bindings import (
             ProviderGraphBindings,
@@ -559,6 +588,13 @@ class AgentComponent(Component):
         self._contract_submission = deepcopy(value)
         self.status = "Laomedo outcome: " + value["executor_status"]
         return Data(data=value)
+
+    def _isolated_channel(self):
+        from laomedo.integrations.langflow.execution.providers.channel import (
+            ProviderWorkerChannel,
+        )
+
+        return ProviderWorkerChannel.for_graph(getattr(self, "graph", None))
 
     def _update_template(self, frontend_node):
         from laomedo.integrations.langflow.provider_connections.bindings import (
@@ -839,7 +875,10 @@ class AgentComponent(Component):
             ProviderGraphBindings,
         )
 
-        if ProviderGraphBindings.service is not None:
+        channel = self._isolated_channel()
+        if channel is not None:
+            self.runner_url = channel.endpoint(self._vertex.id)
+        elif ProviderGraphBindings.service is not None:
             prior = getattr(self.run_reference, "data", self.run_reference)
             if prior in (None, "", []) and getattr(self, "run_reference_json", None):
                 try:
@@ -1004,7 +1043,10 @@ class AgentComponent(Component):
             ProviderGraphBindings,
         )
 
-        if ProviderGraphBindings.service is not None:
+        if (
+            self._isolated_channel() is not None
+            or ProviderGraphBindings.service is not None
+        ):
             return ""
         self._validate_adapter()
         # Provider configuration must not redirect unrelated lifecycle
@@ -1087,6 +1129,8 @@ class AgentComponent(Component):
         return os.environ.get(self.runner_token_env, self.runner_token_default)
 
     def _token(self):
+        if self._isolated_channel() is not None:
+            return "isolated-graph-pipe"
         try:
             token = Path(self._token_file_path()).read_text(encoding="utf-8").strip()
         except OSError:
@@ -1214,6 +1258,10 @@ class AgentComponent(Component):
         except (RuntimeError, ValueError) as exc:
             self.status = f"Laomedo Stop: {exc}; remote outcome unknown"
 
+    def _request_headers(self, endpoint, method):
+        """Return trusted adapter-specific headers for the runner request."""
+        return {}
+
     def _http(self, endpoint, payload, method):
         self._validate_adapter()
         token = self._token()
@@ -1223,6 +1271,7 @@ class AgentComponent(Component):
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + token,
+                **self._request_headers(endpoint, method),
             },
             method=method,
         )
@@ -1457,7 +1506,9 @@ class AgentComponent(Component):
                         for key, value in payload.items()
                         if key != "request_id"
                     }
-                self._stop_request_hash = (
+                self._stop_request_hash = getattr(
+                    self, "_verified_expected_request_hash", None
+                ) or (
                     "sha256:"
                     + hashlib.sha256(
                         json.dumps(

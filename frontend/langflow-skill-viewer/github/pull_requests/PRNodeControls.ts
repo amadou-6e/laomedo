@@ -1,4 +1,5 @@
 /** GitHub PR presentation, including saved templates. Never rewrites saved values. */
+import { savedGitHubAccount } from "@/modals/github/selection";
 const ORDER = ["repository_url", "state", "labels", "pr_choice", "pr_context"];
 export const PR_DISCOVERY_ERROR = "GitHub discovery failed. Check connection and refresh.";
 export const PR_DISCOVERY_ERROR_CODE = "pr_discovery_failed";
@@ -24,8 +25,14 @@ export function isPRNode(data: any): boolean {
   return (kind.match(/^ext:[^:]+:([^@]+)@.+$/)?.[1] ?? kind) === "LaomedoGitHubPR";
 }
 
-export function isPRControlHidden(data: any, name: string): boolean {
-  return isPRNode(data) && ["discovery_status", "state", "labels", "github_connection"].includes(name);
+export function isIssueNode(data: any): boolean {
+  const kind = data?.node?.name || data?.node?.type || data?.type || "";
+  return (kind.match(/^ext:[^:]+:([^@]+)@.+$/)?.[1] ?? kind) === "LaomedoGitHubIssue";
+}
+
+export function isGitHubControlHidden(data: any, name: string): boolean {
+  return (isIssueNode(data) && name === "github_connection") ||
+    (isPRNode(data) && ["discovery_status", "state", "labels", "github_connection"].includes(name));
 }
 
 export function prFieldRank(data: any, name: string): number {
@@ -46,7 +53,7 @@ export function prFieldTemplate(data: any, name: string, field: any): any {
 
 /** Never render arbitrary saved/provider text as connection feedback. */
 export function prFeedback(data: any): { message: string; error: boolean } | undefined {
-  if (!isPRNode(data) || data.node?.template?.github_connection?.value || !String(data.node?.template?.repository_url?.value || "").trim()) return;
+  if (!isPRNode(data) || savedGitHubAccount(data.node?.template?.github_connection?.value) || !String(data.node?.template?.repository_url?.value || "").trim()) return;
   const value = data.node?.template?.discovery_status?.value;
   if (value === PR_DISCOVERY_ERROR) return { message: value, error: true };
   if (["Discovering GitHub PRs...", "No matching PRs."].includes(value)) return { message: value, error: false };

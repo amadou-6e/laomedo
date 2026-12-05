@@ -199,7 +199,15 @@ def install_routes(app, root: Path, authenticate):
         )
 
 
-def create_app(profile_runtime=None, private_connections=False):
+def create_app(private_connections=False):
+    # The native Langflow app can execute graph-supplied Python in this process.
+    # It must not share a process or OS security boundary with the GitHub vault.
+    if private_connections:
+        from laomedo.integrations.langflow.authentication.errors import (
+            PrivateSessionError,
+        )
+
+        raise PrivateSessionError()
     from laomedo.integrations.langflow.local_profiles.routes import profile_mode
     from langflow.main import create_app as upstream_app
     from langflow.main import setup_static_files
@@ -220,38 +228,6 @@ def create_app(profile_runtime=None, private_connections=False):
     AssistantRuntime.install(app)
     app.add_api_route("/api/v1/laomedo/profile-mode", profile_mode, methods=["GET"])
     install_routes(app, root, get_current_active_user)
-    if profile_runtime is not None:
-        profile_runtime.configure(app)
-    if private_connections:
-        if profile_runtime is None:
-            from laomedo.integrations.langflow.authentication.errors import (
-                PrivateSessionError,
-            )
-
-            raise PrivateSessionError()
-        from laomedo.integrations.langflow.authentication.runtime import (
-            PrivateBrowserRuntime,
-        )
-        from laomedo.integrations.langflow.authentication.settings import (
-            PrivateBrowserSettings,
-        )
-
-        PrivateBrowserRuntime(
-            PrivateBrowserSettings(
-                origin=f"http://127.0.0.1:{profile_runtime.admission.marker.port}",
-                runtime_root=profile_runtime.admission.root / "private-github",
-                public_roots=(root,),
-            )
-        ).configure(app)
-    if profile_runtime is not None:
-        from laomedo.integrations.langflow.local_profiles.cookies import (
-            ProfileCookieBoundary,
-        )
-
-        # Last-added middleware is outermost, including private browser admission.
-        app.add_middleware(
-            ProfileCookieBoundary, port=profile_runtime.admission.marker.port
-        )
     # Register the API before the installed runtime's catch-all SPA routes.
     setup_static_files(app, frontend)
     return app

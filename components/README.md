@@ -1,5 +1,13 @@
 # Laomedo Codex Agent for Langflow
 
+The GitHub Issue and PR components declare a hidden `github_connection` field
+for the saved-account controls. In the isolated provider worker their read
+methods use `ProviderWorkerChannel.inspect`; public Issue reads retain the
+separate anonymous route. A saved account refuses execution outside its worker,
+including when the legacy host service is available. This intermediate graph
+bridge grants no modify/close authority; combined run approval and mediated
+writes remain unfinished under #286.
+
 Locally installed custom component for pinned Langflow 1.12.3. This wraps the
 existing local Docker Codex runner; it does not replace Langflow's built-in Agent
 or implement its tool interface. The `LaomedoRunner` embedded in
@@ -219,3 +227,19 @@ is insufficient. The shared base is outside this category and is not a new node.
 For old embedded Claude/OpenCode code that inherits Codex, run the explicit
 [module migration](../docs/architecture/package-layout.md#one-time-migration)
 on a copy before loading. Historical executed exports remain unchanged.
+
+## Saved-account worker bridge (#286, incomplete)
+
+`LaomedoGitHubIssue._execution` and `LaomedoGitHubPR._execution` use the private
+one-job `GraphWorkerChannel` when running in an isolated worker. Existing
+reference/picker consistency checks remain; the broker independently derives the
+account/repository and enforces any admitted picker target. The channel carries
+read data only and never falls back to a configured host service when refused.
+Write/feedback dispatch is disabled in this unfinished worker path until broker
+mediation and once-per-run approval are integrated. Ordinary configured-host
+execution outside a worker retains its existing client path.
+
+Saved-account editor refresh preserves browser-loaded choices and does not query
+the configured host service. Both Issue and PR accept the current compact `#123`
+picker identity as well as `#123 Title`; the broker checks the selected target
+independently.

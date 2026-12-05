@@ -1,8 +1,10 @@
 """Canonical normalized PR values; effects remain gateway-owned."""
 
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from laomedo.github.issues.models import GitHubIssue
+from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.models import HostGitHubOperation
 
 
 class PullRequestHead(BaseModel):
@@ -82,7 +84,7 @@ class PullRequestFeedbackContext(BaseModel):
         description="Observed issuance marker in the mediator clock domain."
     )
     expires_monotonic: int | float = Field(
-        description="Existing five-minute deadline in the same clock domain."
+        description="Ticket deadline in the same clock domain; host-bound reservations also cap it by the actual job."
     )
 
     def to_payload(self) -> dict:
@@ -116,27 +118,8 @@ class PRContextOutcome(BaseModel):
     )
 
 
-class PRContextOperation(BaseModel):
+class PRContextOperation(HostGitHubOperation):
     """An explicit normal-input request; host grants remain mandatory."""
-
-    model_config = ConfigDict(
-        strict=True, frozen=True, extra="forbid", hide_input_in_errors=True
-    )
-    action: Literal["modify", "close"] = Field(
-        description="Requested narrow PR mutation."
-    )
-    request_id: str = Field(
-        min_length=1,
-        description="Stable idempotency identity supplied by the trusted caller.",
-    )
-    grant_ref: str = Field(
-        min_length=1,
-        description="Opaque existing host grant reference, never a provider token.",
-    )
-    changes: dict[str, JsonValue] | None = Field(
-        default=None,
-        description="Existing supplied title/body/labels patch; gateway validates permitted fields.",
-    )
 
 
 class PRContext(BaseModel):
@@ -165,3 +148,22 @@ class PRContext(BaseModel):
         default=None,
         description="Earlier snapshot digest; execution always revalidates current state.",
     )
+
+
+class PrivatePRContext(PRContext):
+    """Credential-free isolated-worker intent; host grants cannot enter this path."""
+
+    operation: GitHubNodeOperation | PRContextOutcome | None = Field(
+        default=None,
+        description="Credential-free requested mutation, or prior outcome that must never replay.",
+    )
+
+    @model_validator(mode="after")
+    def no_host_grant(self):
+        """Reject host-operation subclasses rather than silently discard their grant."""
+        if (
+            isinstance(self.operation, GitHubNodeOperation)
+            and type(self.operation) is not GitHubNodeOperation
+        ):
+            raise ValueError("pr_context_invalid")
+        return self

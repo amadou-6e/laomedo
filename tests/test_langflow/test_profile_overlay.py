@@ -36,6 +36,8 @@ class ProfileOverlayTests(unittest.TestCase):
             "customization/components/custom-settings-password-form-gate.tsx": "  return <>{children}</>;\n",
             "pages/SettingsPage/pages/GeneralPage/index.tsx": "          <ProfilePictureFormComponent\n            userData={userData}\n          />\n",
             "pages/MainPage/pages/empty-page.tsx": "  const handleUserTrack = (key: string) => () => {\n",
+            "controllers/API/api.tsx": 'import * as fetchIntercept from "fetch-intercept";\n      request: (url, config) => {\n        if (!isExternalURL(url)) {\n          if (customShouldSkipAuthRefresh(error)) {\n          checkDuplicateRequestAndStoreRequest(config);\n        const currentOrigin = window.location.origin;\n',
+            "controllers/API/services/request-processor.ts": "  if (!axios.isAxiosError(error) || axios.isCancel(error)) return false;\n",
         }
         for relative, text in self.inputs.items():
             path = self.frontend / relative
@@ -55,6 +57,11 @@ class ProfileOverlayTests(unittest.TestCase):
             ),
             ("pages/MainPage/pages/empty-page.tsx", "profile_tracking_anchor_missing"),
             ("pages/SettingsPage/index.tsx", "connection_settings_anchor_missing"),
+            ("controllers/API/api.tsx", "profile_private_graph_anchor_missing"),
+            (
+                "controllers/API/services/request-processor.ts",
+                "profile_private_graph_retry_anchor_missing",
+            ),
         ):
             with self.subTest(anchor=relative):
                 path = self.frontend / relative

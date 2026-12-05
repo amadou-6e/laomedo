@@ -11,6 +11,7 @@ import type { ConnectionIndex } from "@/components/laomedoGitHubConnections/type
 import NodeErrorNotice from "@/components/laomedoErrors/NodeErrorNotice";
 import { privateSkillRequest, subscribePrivateInvalidation } from "./api";
 import type { PrivateDiscovery, PrivateOrigin } from "./models";
+import { savedGitHubAccount } from "@/modals/github/selection";
 
 /** Select a previously saved source or a repository available to the chosen connection. */
 export function SkillSourceSuggestions({ data, onUseVariable, fieldName = "source" }: { data: any; onUseVariable?: () => void; fieldName?: string }) {
@@ -24,7 +25,7 @@ export function SkillSourceSuggestions({ data, onUseVariable, fieldName = "sourc
   const queryClient = useQueryClient();
   const profileId = useAuthStore((state) => state.userData?.id);
   const currentFlow = useFlowStore((state) => state.currentFlow);
-  const connectionId = String(data.node?.template?.github_connection?.value || "");
+  const connectionId = savedGitHubAccount(data.node?.template?.github_connection?.value);
   const nodeType = data.node?.name || data.node?.type || data.type;
   const source = String(data.node?.template?.[fieldName]?.value || "");
   const { handleOnNewValue } = useHandleOnNewValue({ node: data.node, nodeId: data.id, name: fieldName });
@@ -45,7 +46,7 @@ export function SkillSourceSuggestions({ data, onUseVariable, fieldName = "sourc
             for (const flow of flows) if (flow.user_id === profileId) for (const node of flow.data?.nodes || []) {
               const value = node.data?.node?.template;
               const type = node.data?.node?.name || node.data?.node?.type || node.data?.type;
-              if (type === nodeType && typeof value?.[fieldName]?.value === "string" && value[fieldName].value.trim()) saved.push({ connection: String(value?.github_connection?.value || ""), source: value[fieldName].value });
+              if (type === nodeType && typeof value?.[fieldName]?.value === "string" && value[fieldName].value.trim()) saved.push({ connection: savedGitHubAccount(value?.github_connection?.value), source: value[fieldName].value });
             }
             return saved;
           } }),

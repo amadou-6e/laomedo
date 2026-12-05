@@ -55,7 +55,7 @@ def build():
         },
     }
     source = deepcopy(next(n for n in nodes if n["data"]["type"] == "ChatInput"))
-    skill = deepcopy(next(n for n in nodes if n["data"]["type"] == "LaomedoSkill"))
+    skill = deepcopy(next(n for n in nodes if n["data"]["type"] == "LaomedoLocalSkill"))
     output = deepcopy(next(n for n in nodes if n["id"] == "ChatOutput-laomedo"))
     output["position"] = {"x": 1500, "y": 100}
     flow = {
@@ -107,7 +107,9 @@ def build_controller(**values):
     )
     skill = deepcopy(
         next(
-            n for n in original["data"]["nodes"] if n["data"]["type"] == "LaomedoSkill"
+            n
+            for n in original["data"]["nodes"]
+            if n["data"]["type"] == "LaomedoLocalSkill"
         )
     )
     output = deepcopy(

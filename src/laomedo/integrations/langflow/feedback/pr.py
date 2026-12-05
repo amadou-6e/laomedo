@@ -7,6 +7,7 @@ from lfx.schema import Data
 from lfx.schema import Message
 from types import MethodType
 import json
+from laomedo.integrations.langflow.feedback.models import PRFeedbackTopology
 
 
 def _build_pr_params(vertex):
@@ -84,15 +85,13 @@ def context_input_name(component):
 
 def skill_input_vertices(controller, agent):
     """Only independent read-only Skill outputs may accompany feedback Task."""
-    if controller.custom_component.name == "LaomedoGitHubPR" and any(
-        edge.target_id != controller.id
-        or edge.target_handle.field_name
-        != context_input_name(controller.custom_component)
-        for edge in agent.outgoing_edges
-    ):
-        # The isolated body publishes its selected proposal only to its PR
-        # controller. Refuse other consumers rather than silently omitting them.
-        raise ValueError("pr_agent_loop_invalid")
+    if controller.custom_component.name == "LaomedoGitHubPR":
+        binding = PRFeedbackTopology.from_native(controller.graph).binding(
+            controller.id
+        )
+        if binding is None or binding.agent_vertex != agent.id:
+            raise ValueError("pr_agent_loop_invalid")
+        return set(binding.skill_vertices)
     selected = set()
     tasks = 0
     for edge in agent.incoming_edges:
@@ -129,11 +128,26 @@ def feedback_edge(component):
     vertex = getattr(component, "_vertex", None)
     if vertex is None:
         return None
+    if component.name == "LaomedoGitHubPR":
+        if not any(
+            edge.target_handle.field_name == "pr_context"
+            for edge in vertex.incoming_edges
+        ):
+            return None
+        binding = PRFeedbackTopology.from_native(vertex.graph).binding(vertex.id)
+        if binding is None:
+            return None
+        return next(
+            edge
+            for edge in vertex.incoming_edges
+            if edge.source_id == binding.agent_vertex
+            and edge.source_handle.name == binding.agent_output
+            and edge.target_handle.field_name == "pr_context"
+        )
     legacy = [
         edge
         for edge in vertex.incoming_edges
-        if component.name != "LaomedoGitHubPR"
-        and edge.target_handle.field_name == "task"
+        if edge.target_handle.field_name == "task"
     ]
     operations = [
         edge

@@ -1,6 +1,35 @@
 """Shared authenticated intent values; gateways own effects and admission."""
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from typing import Literal
+
+
+class GitHubNodeOperation(BaseModel):
+    """A requested Issue/PR change; permission and durable effects stay on the host."""
+
+    model_config = ConfigDict(
+        strict=True, frozen=True, extra="forbid", hide_input_in_errors=True
+    )
+    action: Literal["modify", "close"] = Field(
+        description="Requested close or modification; never merge or creation."
+    )
+    request_id: str = Field(
+        min_length=1,
+        description="Stable caller intent identity; never an authorization or provider credential.",
+    )
+    changes: dict[str, JsonValue] | None = Field(
+        default=None,
+        description="Requested title/body/labels patch; existing gateways validate its bounds.",
+    )
+
+
+class HostGitHubOperation(GitHubNodeOperation):
+    """Existing normal-input host request; the gateway alone resolves authority."""
+
+    grant_ref: str = Field(
+        min_length=1,
+        description="Existing opaque operator grant reference; never a provider token or a newly issued permission.",
+    )
 
 
 class GitHubGrantBinding(BaseModel):

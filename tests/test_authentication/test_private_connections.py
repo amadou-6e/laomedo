@@ -16,11 +16,15 @@ from laomedo.integrations.langflow.authentication.connections import (
     app_registration_callback,
     connection_action,
     connection_callback,
+    connection_capability,
     connection_index,
 )
 from laomedo.integrations.langflow.authentication.errors import PrivateRequestRefused
 from laomedo.github.connections.settings import CONNECTION_BODY_BYTES
-from laomedo.github.connections.errors import GitHubConnectionAttemptExpired
+from laomedo.github.connections.errors import (
+    GitHubConnectionAttemptExpired,
+    GitHubVerificationPending,
+)
 
 
 class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -43,12 +47,19 @@ class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
                 private_github_connections=self.service,
             )
         )
-        admission = patch(
-            "laomedo.integrations.langflow.authentication.connections.PrivateGitHubAdmission"
-        )
-        self.admission = admission.start()
+        # Route admission lives in private_requests; OAuth callbacks admit in
+        # connections. Both must see the same stubbed scope.
+        self.admission = Mock()
         self.admission.return_value.scope.return_value = self.scope
-        self.addCleanup(admission.stop)
+        for module in ("connections", "private_requests"):
+            admission = patch(
+                "laomedo.integrations.langflow.authentication."
+                + module
+                + ".PrivateGitHubAdmission",
+                self.admission,
+            )
+            admission.start()
+            self.addCleanup(admission.stop)
 
     def request(
         self, body=b"{}", *, method="POST", query=b"", content_type=b"application/json"
@@ -75,6 +86,32 @@ class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
             self.receive,
         )
 
+    async def test_capability_exposes_only_explicit_service_configuration(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "LAOMEDO_GITHUB_ISSUE_URL": "https://operator.invalid/issue",
+                "LAOMEDO_GITHUB_PR_URL": "  ",
+            },
+        ):
+            response = await connection_capability(self.request(method="GET"))
+        self.assertEqual(
+            json.loads(response.body),
+            {"enabled": True, "host_connections": {"issue": True, "pr": False}},
+        )
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn(b"operator.invalid", response.body)
+        del self.app.state.private_github_connections
+        with patch.dict(
+            "os.environ",
+            {"LAOMEDO_GITHUB_ISSUE_URL": "", "LAOMEDO_GITHUB_PR_URL": ""},
+        ):
+            response = await connection_capability(self.request(method="GET"))
+        self.assertEqual(
+            json.loads(response.body),
+            {"enabled": False, "host_connections": {"issue": False, "pr": False}},
+        )
+
     async def test_inventory_uses_csrf_admission_and_exact_pending_identity(self):
         request_id = uuid4()
         self.service.inspect_inventory = AsyncMock(return_value={"phase": "consent"})
@@ -86,6 +123,24 @@ class PrivateConnectionHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.service.inspect_inventory.assert_awaited_once_with(self.scope, request_id)
         self.policy.mutation.assert_called_once()
+
+    async def test_pending_verification_returns_safe_retryable_failure(self):
+        connection_id = uuid4()
+        self.service.verify = AsyncMock(side_effect=GitHubVerificationPending())
+        response = await connection_action(
+            "verify",
+            self.request(
+                json.dumps(
+                    {"connection_id": str(connection_id), "generation": 3}
+                ).encode()
+            ),
+            object(),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            json.loads(response.body), {"code": GitHubVerificationPending.code}
+        )
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     async def test_verify_uses_owner_and_exact_generation(self):
         connection_id = uuid4()

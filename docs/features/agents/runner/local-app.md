@@ -90,3 +90,59 @@ Stop the foreground app with Ctrl+C. The managed runner retains its existing
 independent lifetime; closing the app does not kill it or active work. This
 increment does not provide an automated installation-wide stop command. Preserve
 runtime data and shut down only known owned services after work is reconciled.
+
+## Saved accounts and isolated graph execution
+
+Use the explicit private mode for saved GitHub/provider connections. It runs the
+catalog broker in a fresh filtered process; graph Python stays in network-free
+workers. The ordinary runner-config app cannot host private credentials or embed
+a profile runtime. A failed private startup never falls back to that app.
+
+Install the matching Laomedo package and compiled frontend in the selected Python
+environment. Private mode currently requires Windows and Python 3.11 or newer.
+Set `$workerImage` to the verified immutable `sha256:` ID of the matching installed
+graph worker. Keep the existing independent lease service running; startup only
+checks readiness and does not create that service or pull/build an image.
+
+```powershell
+laomedo-app --private-connections --worker-image $workerImage --worker-lease-state C:/LocalRuntime/laomedo/lease --frontend C:/LocalRuntime/laomedo/upstream-langflow/src/frontend/build --components C:/Work/laomedo/components --state C:/LocalRuntime/laomedo/profiles --port 17867
+```
+
+Do not pass `--runner-config` in this mode. `--provider-source` may select a clean
+source export admitted for Agents. `--activity-db` retains an explicit separate
+activity store; otherwise it is `--state/activity.db`. Tokens are never command
+arguments or copied into the launch record. Only the existing configured local
+Issue/PR URLs and token-file paths survive environment filtering; their service
+grants remain independent of saved-account approvals. Dotenv, ambient provider
+keys, proxy settings and native auth overrides are excluded.
+
+Use an explicitly selected empty root for a new installation, or its recognized
+existing profile root with the same marker/origin and nonempty signing key. Keep
+the port stable. Unknown populated state, a missing/empty existing key, unsafe
+path overlap or an occupied port refuses startup. No identity, key or history is
+reset. Recognized state also requires its existing nonempty operations database;
+a missing/empty file or absent operational schema refuses rather than creating
+an empty replacement. A
+database that still mixes identity with flow/history rows requires a
+separate reviewed preservation/cutover procedure; pointing at an empty replacement
+does not preserve that history. Normal startup does not migrate it.
+
+If the first start stops after creating only `local-profiles.json`, before a
+signing key exists, retry refuses that incomplete root. Keep it intact and confirm
+the original application process has stopped. If it contains only that marker
+and no identity, credential or history state, explicitly choose a new empty
+`--state` directory for a fresh installation. Do not delete the marker or use
+this procedure for a previously working installation or a root containing other
+state; those require reviewed maintenance. Startup does not distinguish an
+interrupted first launch from a missing key well enough to repair either safely.
+A root with a signing key but no verified operations store also requires reviewed
+maintenance; do not remove its key or create a replacement store.
+
+Ctrl+C reaches the foreground parent and broker. The parent waits for its exact
+child rather than signaling twice or killing a process tree. If shutdown cannot
+be confirmed, it reports that the child is still stopping; it does not claim all
+workers are cleaned up. The independent lease service must continue supervising
+owned work. Startup and image readiness submit no graph or model task.
+An unconfirmed shutdown can leave the broker running. Keep the independent lease
+service running and confirm the exact application process has stopped before
+restarting; a parent command's exit alone does not establish worker cleanup.

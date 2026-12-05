@@ -1,5 +1,20 @@
 # Local profile entry
 
+`privateGraph.ts` obtains a fresh private-session CSRF proof for same-origin
+Flow POST/PATCH and workflow POST requests. The pinned Axios and fetch adapters
+call it before dispatch; GETs, other services and ordinary backends retain their
+existing behavior. A profile change, missing lease or uncertain capability
+refuses dispatch without replaying a mutation. Proofs remain request-local;
+neither native cookies nor provider credentials are read by this helper.
+The same guard covers workflow preparation. For actual workflow POSTs, both
+native transports then call the GitHub-owned run approval adapter with the exact
+body and request-local admission. Preparation cannot recursively prepare itself.
+No confirmation header is accepted from a caller or retained in settled Axios
+configurations; rejecting a dialog never reaches the native Run dispatch.
+`isGraphAdmissionRead` exempts only the two same-origin metadata GETs from the
+native duplicate-request guard, so simultaneous save and run actions each obtain
+fresh admission. It neither suppresses nor deduplicates graph mutations.
+
 `ProfileEntryGate` selects the profile UI only when the backend explicitly enables
 it. The existing login/signup remain available unchanged in ordinary previews.
 `ProfileEntry` owns picker, creation, PIN entry and uncertain-result states from

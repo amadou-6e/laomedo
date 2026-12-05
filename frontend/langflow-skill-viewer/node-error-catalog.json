@@ -1,4 +1,26 @@
 {
+  "activity_capture_boundary_ambiguous": {"title": "Activity could not be recorded", "description": "The app found conflicting activity recording settings.", "recovery": "Check the run's actual status before trying again. Ask the operator to correct the activity configuration."},
+  "activity_native_capture_required": {"title": "Activity could not be recorded", "description": "The app could not set up activity recording for this run.", "recovery": "Check the run's actual status before trying again. Ask the operator to check the activity configuration."},
+  "graph_input_too_large": {"title": "Flow is too large", "description": "Too much data was sent in this flow.", "recovery": "Reduce large pasted text or node settings before trying again."},
+  "isolated_graph_unsupported": {"title": "Check this flow", "description": "This flow contains settings that cannot run safely with saved accounts.", "recovery": "Use supported nodes and check their connections before running again."},
+  "isolated_graph_worker_required": {"title": "This flow needs isolated execution", "description": "The current app cannot safely run this connected Agent workflow.", "recovery": "Use the app's isolated graph runtime. Ask the operator to configure it before running this flow."},
+  "profile_cookie_boundary_unavailable": {"title": "The app could not start safely", "description": "Your local sign-in could not be set up. Saved profiles have not been changed.", "recovery": "Restart the app. If the problem continues, ask the operator to check the startup log."},
+  "provider_run_not_settled": {"title": "The source run is still active", "description": "Its workspace is not ready for review yet.", "recovery": "Wait for the run to finish, then try again."},
+  "verified_review_isolation_unavailable": {"title": "Review is not available yet", "description": "The secure review service is not available in this installation.", "recovery": "Wait until secure review is available before connecting workspace changes."},
+  "verified_review_resume_not_supported": {"title": "This review cannot be continued", "description": "The review is tied to a specific set of workspace changes.", "recovery": "Start a new review to review changes or ask another question."},
+  "verified_review_unavailable": {"title": "The changes could not be reviewed", "description": "The source run or review connection is unavailable or has changed.", "recovery": "Check the source run and selected account, then try again."},
+  "workspace_access_failed": {"title": "The Agent workspace could not be accessed", "description": "The runner could not read or copy the complete workspace, so it could not verify the files.", "recovery": "Check workspace permissions and available disk space. Check the run status before starting new work."},
+  "workspace_changes_binary": {"title": "Some changes cannot be reviewed", "description": "The changes include binary files.", "recovery": "Review a run containing text changes only."},
+  "workspace_changes_directories_unsupported": {"title": "Some changes cannot be reviewed", "description": "The changes include directory additions or removals.", "recovery": "Review changes within existing directories."},
+  "workspace_changes_empty": {"title": "There are no changes to review", "description": "The connected run did not make any workspace edits.", "recovery": "Connect a completed run that made changes."},
+  "workspace_changes_imports_unsupported": {"title": "This run cannot be reviewed", "description": "The run includes imported artifacts.", "recovery": "Review a run that did not import artifacts."},
+  "workspace_changes_mode_unsupported": {"title": "Some changes cannot be reviewed", "description": "The changes include file permission changes.", "recovery": "Review a run without file permission changes."},
+  "workspace_changes_protected": {"title": "Some changes cannot be reviewed", "description": "The changes include protected paths.", "recovery": "Remove protected files from the changes and try again."},
+  "workspace_changes_run_incomplete": {"title": "The source run is not ready", "description": "The connected run has not finished with a verified workspace.", "recovery": "Wait for the run to complete, then try again."},
+  "workspace_changes_too_large": {"title": "The changes are too large to review", "description": "The workspace or its changes exceed the supported review size.", "recovery": "Review a smaller set of changes."},
+  "workspace_snapshot_mismatch": {"title": "The workspace could not be verified", "description": "The saved workspace no longer matches the completed run.", "recovery": "Start a new run and review its changes."},
+  "local_skill_source_required": {"title": "Choose a local folder", "description": "This Skill node uses files from a local folder.", "recovery": "Choose a local folder, or use a GitHub Skill node for a repository."},
+  "repository_skill_source_required": {"title": "Choose a repository", "description": "This Skill node needs a supported repository URL.", "recovery": "Enter a GitHub or public GitLab HTTPS repository URL, or use a Local Skill node for a folder."},
   "provider_account_mismatch": {"title": "Different account selected", "description": "You signed in to a different account. Your saved connection has not changed.", "recovery": "Add this account as a new connection to use it in Laomedo."},
   "provider_session_required": {"title": "Sign in to continue", "description": "Your local session has ended. Your saved provider connections are kept.", "recovery": "Sign in to your local profile again."},
   "provider_connection_limit": {"title": "Connection limit reached", "description": "This profile has reached its saved connection limit.", "recovery": "Remove a connection you no longer use before adding another."},
@@ -2339,6 +2361,11 @@
     "description": "The app could not verify the current account and repository read access online. This does not establish whether the repository exists or is private.",
     "recovery": "Check the selected connection and its repository access in the connection manager. Reconnect or update repository consent if needed; private files stay locked until verification succeeds."
   },
+  "github_app_permissions_required": {
+    "title": "Allow changes on GitHub",
+    "description": "This connection can read the repository but its GitHub App cannot make this change yet.",
+    "recovery": "Ask the account or organization owner to approve the App's updated permissions on GitHub, then try again."
+  },
   "github_reauthorization_required": {
     "title": "Reconnect this GitHub account",
     "description": "The selected connection's credential is missing, expired or could not be renewed safely.",
@@ -2368,6 +2395,21 @@
     "title": "Check the connection request",
     "description": "A connection control received an unsupported value or request shape. Credential input is not included in this message.",
     "recovery": "Review the selected action and its fields in the connection manager. Do not retry an uncertain authorization exchange automatically."
+  },
+  "github_node_operation_not_approved": {
+    "title": "Review proposed changes",
+    "description": "The requested change is outside what you allowed for this run.",
+    "recovery": "Check the node's account, repository and Issue or PR. Approve a new run if you want to allow the change."
+  },
+  "github_node_authorization_unavailable": {
+    "title": "Review GitHub access",
+    "description": "Access for this node is no longer available. No other account was selected.",
+    "recovery": "Check the node's GitHub connection and repository, then try again. Reconnect the account in Settings if needed."
+  },
+  "github_graph_runtime_unavailable": {
+    "title": "The graph could not run",
+    "description": "The local graph runtime is unavailable or stopped responding.",
+    "recovery": "Check the local runtime and the run status before trying again."
   },
   "profile_name_required": {
     "title": "Enter a profile name",
