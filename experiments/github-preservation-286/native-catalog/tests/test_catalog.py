@@ -33,6 +33,7 @@ from laomedo.integrations.langflow.operational_storage.settings import (
 from catalog.bootstrap import (
     FileSetCollector,
     NativeCatalogBootstrap,
+    ProcessQuiescence,
     SchemaExporter,
     StdoutGuard,
 )
@@ -782,12 +783,23 @@ class TestDocker(unittest.TestCase):
             lambda d: d.update(Mounts=[{"Type": "volume"}]),
             lambda d: d["HostConfig"].update(CapAdd=["SYS_ADMIN"]),
             lambda d: d.update(Image="sha256:" + "2" * 64),
+            lambda d: d["HostConfig"].update(Init=True),
+            lambda d: d["HostConfig"].update(Init=1),
         ):
             docker = FakeDocker(harden=change)
             with self.assertRaises(CatalogFailure) as caught:
                 self.coordinator(docker).seal()
             self.assertEqual(caught.exception.code, "hardening_mismatch")
             self.assertEqual(docker.verbs(), ["create", "container", "rm"])
+
+    def test_init_absent_none_or_false_accepted(self):
+        envelope = Fixtures.envelope(Fixtures.candidate())
+        for init in (None, False):
+            docker = FakeDocker(
+                [envelope, envelope],
+                harden=lambda d, value=init: d["HostConfig"].update(Init=value),
+            )
+            self.assertTrue(self.coordinator(docker).seal().complete)
 
     def test_create_failure_no_cleanup_no_retry(self):
         docker = FakeDocker(create_code=1)
@@ -1218,7 +1230,9 @@ class TestSchemaExporter(unittest.TestCase):
             self.connection.execute(f'CREATE TABLE "{table}" ({columns})')
         self.connection.execute("INSERT INTO flow VALUES(1)")
         fields = SchemaExporter().read(self.connection)
-        candidate = Fixtures.candidate().model_copy(update=fields)
+        candidate = CatalogCandidate.model_validate(
+            {**Fixtures.candidate().model_dump(), **fields}
+        )
         sealed = SealedCatalog(
             version=1,
             complete=True,
@@ -1272,64 +1286,352 @@ class TestColdFiles(unittest.TestCase):
 
 
 class TestNativeChildReceipt(unittest.TestCase):
-    """Fake every pipe/file/process operation; run no native or platform code."""
+    """Fake every pipe/file/process/poll/guard call; no native, /proc or real FD use.
 
-    def child_receipt(self, data, code=0, timeout=False):
+    Descriptors: pipe (11, 12), receipt duplicate 20, capture 21, RECEIPT_FD 3.
+    """
+
+    RECEIPT = 20
+    OK = b'{"status":"ok","code":null}'
+
+    def setUp(self):
+        self.events = []
+
+    def child_receipt(
+        self,
+        reads,
+        code=0,
+        timeout=False,
+        kill_wait_expires=False,
+        guard_error=None,
+        namespace_error=None,
+        polls=None,
+        clock=None,
+    ):
+        """Run `run_child` with fakes; record ordering in `self.events`."""
         child = mock.Mock()
-        child.wait.side_effect = (
-            [subprocess.TimeoutExpired("child", 1), 0] if timeout else None
+        if timeout:
+            child.wait.side_effect = [
+                subprocess.TimeoutExpired("child", 1),
+                subprocess.TimeoutExpired("child", 1) if kill_wait_expires else 0,
+            ]
+        else:
+            child.wait.side_effect = lambda timeout: self.events.append("wait") or code
+        quiescence = mock.Mock()
+        quiescence.require_namespace.side_effect = namespace_error
+        quiescence.return_value.require.side_effect = guard_error or (
+            lambda: self.events.append("guard")
         )
-        child.wait.return_value = code
-        fcntl = SimpleNamespace(F_DUPFD_CLOEXEC=1, fcntl=mock.Mock(return_value=20))
+        queue = list(reads)
+
+        def read(descriptor, size):
+            self.events.append(("read", descriptor, size))
+            value = queue.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+        poller = mock.Mock()
+        poller.poll.side_effect = polls or (lambda ms: [(self.RECEIPT, 1)])
+        select_module = SimpleNamespace(poll=mock.Mock(return_value=poller), POLLIN=1)
+        fcntl = SimpleNamespace(
+            F_DUPFD_CLOEXEC=1, fcntl=mock.Mock(return_value=self.RECEIPT)
+        )
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.dict(sys.modules, {"fcntl": fcntl}))
-            for name, value in (("pipe", (11, 12)), ("open", 21)):
-                stack.enter_context(mock.patch.object(os, name, return_value=value))
-            for name in ("close", "dup2", "set_inheritable"):
-                stack.enter_context(mock.patch.object(os, name))
-            stack.enter_context(mock.patch.object(os, "O_NOFOLLOW", 0, create=True))
-            read = stack.enter_context(
-                mock.patch.object(os, "read", side_effect=[data, b""])
+            pipe = stack.enter_context(
+                mock.patch.object(os, "pipe", return_value=(11, 12))
             )
+            stack.enter_context(mock.patch.object(os, "open", return_value=21))
+            for name in ("dup2", "set_inheritable"):
+                stack.enter_context(mock.patch.object(os, name))
+            blocking = stack.enter_context(
+                mock.patch.object(os, "set_blocking", create=True)
+            )
+            self.close = stack.enter_context(mock.patch.object(os, "close"))
+            stack.enter_context(mock.patch.object(os, "O_NOFOLLOW", 0, create=True))
+            self.read = stack.enter_context(
+                mock.patch.object(os, "read", side_effect=read)
+            )
+            stack.enter_context(
+                mock.patch("catalog.bootstrap.ProcessQuiescence", quiescence)
+            )
+            stack.enter_context(mock.patch("catalog.bootstrap.select", select_module))
+            if clock is not None:
+                stack.enter_context(
+                    mock.patch("catalog.bootstrap.time.monotonic", side_effect=clock)
+                )
             spawn = stack.enter_context(
                 mock.patch("catalog.bootstrap.subprocess.Popen", return_value=child)
             )
             try:
                 NativeCatalogBootstrap(StdoutGuard()).run_child()
             finally:
-                self.assertTrue(spawn.call_args.kwargs["close_fds"])
-                self.assertEqual(spawn.call_args.kwargs["pass_fds"], (3,))
-                if timeout:
-                    child.kill.assert_called_once_with()
-                    read.assert_not_called()
+                if namespace_error is not None:
+                    pipe.assert_not_called()
+                    spawn.assert_not_called()
+                else:
+                    self.assertTrue(spawn.call_args.kwargs["close_fds"])
+                    self.assertEqual(spawn.call_args.kwargs["pass_fds"], (3,))
+                    closed = [call.args[0] for call in self.close.call_args_list]
+                    for descriptor in (self.RECEIPT, 12, 21, 3):
+                        self.assertIn(descriptor, closed)
+                    if "guard" in self.events:
+                        blocking.assert_called_once_with(self.RECEIPT, False)
 
-    def test_success_requires_valid_receipt_and_zero_exit(self):
-        self.child_receipt(b'{"status":"ok","code":null}')
+    def reads(self):
+        return [event for event in self.events if isinstance(event, tuple)]
+
+    def assert_code(self, expected_code, *arguments, **keywords):
         with self.assertRaises(CatalogFailure) as caught:
-            self.child_receipt(b'{"status":"ok","code":null}', code=1)
-        self.assertEqual(caught.exception.code, "child_exit_invalid")
+            self.child_receipt(*arguments, **keywords)
+        self.assertEqual(caught.exception.code, expected_code)
+
+    def test_success_guard_before_partial_reads_until_eof(self):
+        self.child_receipt([self.OK[:5], self.OK[5:], b""])
+        self.assertEqual(self.events[:2], ["wait", "guard"])
+        self.assertEqual([event[1] for event in self.reads()], [self.RECEIPT] * 3)
+        self.assertEqual(self.reads()[1][2], 4097 - 5)
+
+    def test_nonzero_exit_with_ok_receipt_refused(self):
+        self.assert_code("child_exit_invalid", [self.OK, b""], code=1)
 
     def test_failed_receipt_never_counts_as_success(self):
         for code in (0, 1, 137):
-            with self.subTest(code=code), self.assertRaises(CatalogFailure) as caught:
-                self.child_receipt(
-                    b'{"status":"failed","code":"initialize_failed"}', code
+            with self.subTest(code=code):
+                self.assert_code(
+                    "initialize_failed",
+                    [b'{"status":"failed","code":"initialize_failed"}', b""],
+                    code,
                 )
-            self.assertEqual(caught.exception.code, "initialize_failed")
 
-    def test_empty_oversized_and_malformed_receipts_refused(self):
-        for data in (b"", b"x" * 10000, b"{}"):
+    def test_empty_and_malformed_receipts_refused(self):
+        for data in (b"", b"{}"):
+            with self.subTest(data=data):
+                self.assert_code("receipt_invalid", [data, b""])
+
+    def test_oversized_receipt_refused_even_with_nonzero_exit(self):
+        for code in (0, 1):
+            with self.subTest(code=code):
+                self.assert_code("receipt_too_large", [b"x" * 4097], code)
+
+    def test_guard_refusals_never_read_receipt(self):
+        for error in (
+            "proc_namespace_mismatch",
+            "proc_visibility_unproven",
+            "proc_listing_too_large",
+            "descendant_present",
+        ):
+            with self.subTest(error=error):
+                self.events = []
+                self.assert_code(
+                    error,
+                    [self.OK, b""],
+                    guard_error=CatalogFailure(CatalogPhase.COLD_STATE, error),
+                )
+                self.read.assert_not_called()
+
+    def test_namespace_refused_before_spawn(self):
+        self.assert_code(
+            "proc_namespace_mismatch",
+            [self.OK],
+            namespace_error=CatalogFailure(
+                CatalogPhase.COLD_STATE, "proc_namespace_mismatch"
+            ),
+        )
+        self.read.assert_not_called()
+
+    def test_no_readiness_times_out_without_read(self):
+        self.assert_code("receipt_timeout", [self.OK], polls=lambda ms: [])
+        self.read.assert_not_called()
+
+    def test_no_progress_stops_at_deadline(self):
+        self.assert_code(
+            "receipt_timeout",
+            [BlockingIOError(), BlockingIOError(), BlockingIOError()],
+            clock=iter([0.0, 1.0, 4.0, 8.0, 12.0]),
+        )
+        self.assertEqual(len(self.reads()), 3)
+
+    def test_read_error_refused(self):
+        self.assert_code("receipt_read_failed", [OSError()])
+
+    def test_child_timeout_kills_with_bounded_wait_and_never_reads(self):
+        for expires in (False, True):
+            with self.subTest(expires=expires):
+                self.events = []
+                self.assert_code(
+                    "child_timeout", [], timeout=True, kill_wait_expires=expires
+                )
+                self.read.assert_not_called()
+                self.assertNotIn("guard", self.events)
+
+
+class TestProcessQuiescence(unittest.TestCase):
+    """Guard parsing and ordering with fakes; no real /proc access."""
+
+    PROC = b"40 35 0:5 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n"
+    ROOT = b"35 0 0:30 / / ro,relatime master:1 - overlay overlay rw,lowerdir=a\n"
+    KCORE = b"60 40 0:6 /null /proc/kcore rw,nosuid - tmpfs tmpfs rw,mode=755\n"
+
+    def visibility(self, data):
+        with mock.patch.object(ProcessQuiescence, "read_mountinfo", return_value=data):
+            ProcessQuiescence().require_visibility()
+
+    def assert_unproven(self, data):
+        with self.assertRaises(CatalogFailure) as caught:
+            self.visibility(data)
+        self.assertEqual(caught.exception.code, "proc_visibility_unproven")
+
+    def test_namespace_requires_pid_1_before_self_link(self):
+        with (
+            mock.patch.object(os, "getpid", return_value=7),
+            mock.patch.object(os, "readlink") as readlink,
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                ProcessQuiescence.require_namespace()
+        self.assertEqual(caught.exception.code, "proc_namespace_mismatch")
+        readlink.assert_not_called()
+        for link in ("7", OSError()):
             with (
-                self.subTest(size=len(data)),
+                self.subTest(link=link),
+                mock.patch.object(os, "getpid", return_value=1),
+                mock.patch.object(os, "readlink", side_effect=[link]),
                 self.assertRaises(CatalogFailure) as caught,
             ):
-                self.child_receipt(data)
-            self.assertEqual(caught.exception.code, "receipt_invalid")
+                ProcessQuiescence.require_namespace()
+            self.assertEqual(caught.exception.code, "proc_namespace_mismatch")
 
-    def test_child_timeout_kills_before_receipt_read(self):
+    def test_unfiltered_proc_accepted(self):
+        for proc in (
+            self.PROC,
+            self.PROC.replace(b"proc rw\n", b"proc rw,hidepid=0\n"),
+            self.PROC.replace(b"proc rw\n", b"proc rw,hidepid=off\n"),
+            self.PROC.replace(b"relatime -", b"relatime shared:3 -"),
+        ):
+            with self.subTest(proc=proc):
+                self.visibility(self.ROOT + proc + self.KCORE)
+
+    def test_complete_guard_accepts_only_parent_in_unfiltered_namespace(self):
+        with (
+            mock.patch.object(os, "getpid", return_value=1),
+            mock.patch.object(os, "readlink", return_value="1"),
+            mock.patch.object(
+                ProcessQuiescence, "read_mountinfo", return_value=self.PROC
+            ),
+            mock.patch.object(
+                os,
+                "scandir",
+                return_value=contextlib.nullcontext([SimpleNamespace(name="1")]),
+            ),
+        ):
+            ProcessQuiescence().require()
+
+    def test_filtered_or_unknown_superblock_options_refused(self):
+        for option in (
+            b"hidepid=2",
+            b"hidepid=4",
+            b"hidepid=invisible",
+            b"hidepid=ptraceable",
+            b"hidepid=1",
+            b"subset=pid",
+            b"gid=5",
+            b"unknown",
+        ):
+            proc = self.PROC.replace(b"proc rw\n", b"proc rw," + option + b"\n")
+            with self.subTest(option=option):
+                self.assert_unproven(self.ROOT + proc)
+
+    def test_wrong_missing_or_duplicate_proc_mount_refused(self):
+        for data in (
+            self.ROOT + self.KCORE,
+            self.ROOT + self.PROC + self.PROC,
+            self.ROOT + self.PROC.replace(b"- proc proc", b"- tmpfs tmpfs"),
+            self.ROOT + self.PROC.replace(b"0:5 / /proc", b"0:5 /1 /proc"),
+            self.ROOT + self.PROC.replace(b"relatime -", b"relatime,nosymfollow -"),
+            self.ROOT + self.PROC.replace(b"relatime -", b"relatime weird:1 -"),
+            self.ROOT + b"40 35 0:5 / /proc rw proc proc rw\n",
+            self.ROOT + self.PROC.replace(b"proc proc rw", b"proc proc rw extra"),
+            self.ROOT + b"\n" + self.PROC,
+            b"40 35 0:5 / /pr\xffoc rw - proc proc rw\n",
+        ):
+            with self.subTest(data=data):
+                self.assert_unproven(data)
+
+    def mountinfo(self, chunks=None, error=None):
+        with (
+            mock.patch.object(os, "open", side_effect=error, return_value=9),
+            mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+            mock.patch.object(os, "read", side_effect=chunks or [b""]),
+            mock.patch.object(os, "close") as close,
+        ):
+            try:
+                return ProcessQuiescence.read_mountinfo()
+            finally:
+                if error is None:
+                    close.assert_called_once_with(9)
+
+    def test_mountinfo_bounded_complete_and_readable(self):
+        self.assertEqual(
+            self.mountinfo([self.ROOT, self.PROC, b""]), self.ROOT + self.PROC
+        )
+        for keywords in (
+            {"chunks": [b"x" * (64 * 1024) + b"\n"]},
+            {"chunks": [self.PROC[:-1], b""]},
+            {"chunks": [b""]},
+            {"error": OSError()},
+        ):
+            with (
+                self.subTest(keywords=keywords),
+                self.assertRaises(CatalogFailure) as caught,
+            ):
+                self.mountinfo(**keywords)
+            self.assertEqual(caught.exception.code, "proc_visibility_unproven")
+
+    def alone(self, names=None, error=None):
+        entries = [SimpleNamespace(name=name) for name in names or []]
+        with mock.patch.object(
+            os,
+            "scandir",
+            side_effect=error,
+            return_value=contextlib.nullcontext(entries),
+        ):
+            ProcessQuiescence.require_alone()
+
+    def test_only_pid_1_admitted(self):
+        self.alone(["1", "self", "thread-self", "sys", "mounts"])
+        for names, code in (
+            (["1", "42"], "descendant_present"),
+            (["self"], "descendant_present"),
+            (["1"] + ["x"] * 4096, "proc_listing_too_large"),
+        ):
+            with self.subTest(code=code), self.assertRaises(CatalogFailure) as caught:
+                self.alone(names)
+            self.assertEqual(caught.exception.code, code)
         with self.assertRaises(CatalogFailure) as caught:
-            self.child_receipt(b"", timeout=True)
-        self.assertEqual(caught.exception.code, "child_timeout")
+            self.alone(error=OSError())
+        self.assertEqual(caught.exception.code, "proc_visibility_unproven")
+
+    def test_require_order_stops_before_listing(self):
+        guard = ProcessQuiescence()
+        refusal = CatalogFailure(CatalogPhase.COLD_STATE, "proc_visibility_unproven")
+        for failing in ("require_namespace", "require_visibility"):
+            namespace = refusal if failing == "require_namespace" else None
+            with (
+                self.subTest(failing=failing),
+                mock.patch.object(
+                    ProcessQuiescence, "require_namespace", side_effect=namespace
+                ),
+                mock.patch.object(
+                    ProcessQuiescence, "require_visibility", side_effect=refusal
+                ) as visibility,
+                mock.patch.object(ProcessQuiescence, "require_alone") as alone,
+                self.assertRaises(CatalogFailure),
+            ):
+                guard.require()
+            alone.assert_not_called()
+            if failing == "require_namespace":
+                visibility.assert_not_called()
 
 
 if __name__ == "__main__":

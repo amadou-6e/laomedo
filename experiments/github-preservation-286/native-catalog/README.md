@@ -4,7 +4,8 @@
 full source and test reviews at `847268a9`. NC-1, NC-7 and TG-1 are resolved.
 This is source approval only: native execution remains gated by the cold-handle
 proof (NC-4), independent build/base/runtime provenance and the hashed build inputs
-listed below. The coordinator ran 70 unit tests using fakes and owned in-memory
+listed below. The new NC-4 source is fully unreviewed — reviewer pending.
+The coordinator ran 86 unit tests using fakes and owned in-memory
 SQLite after the corrections: all pass, with no skips. These include exporter,
 child receipt and cold-file coverage for TG-1. Pinned Black format/check passes for all 10 owned Python
 files. No Docker, native import, SQLite bootstrap or build has run. Design
@@ -85,6 +86,24 @@ no classification (seeded tables stay a Q4 gate).
    markers, and **exits**. Child exit (not best-effort teardown) is the
    cold-handle mechanism inside one fresh container; it proves nothing about
    host writers or personal preservation.
+   **NC-4 quiescence guard (authored, unreviewed, not run in a real container):** before
+   spawning, the parent requires `getpid() == 1` and `readlink("/proc/self")
+   == "1"`. After the child's bounded wait, and **before any receipt read**,
+   `ProcessQuiescence` checks, in order:
+   1. the same namespace proof;
+   2. exactly one `/proc` line in `/proc/self/mountinfo`, read with a byte
+      bound and complete lines only: whole-filesystem root, type `proc`,
+      mount flags and optional fields from fixed allowlists, superblock
+      options only `rw`/`ro`/`hidepid=0`/`hidepid=off` (absent `hidepid` is
+      fine; any other value, `subset=`, `gid=` or unknown option refuses);
+   3. one bounded `scandir("/proc")` whose numeric names are exactly `{"1"}`.
+
+   It reads no process content or descriptors and exports no IDs or paths;
+   failures are fixed `cold_state` codes. Zombies refuse; nothing is killed
+   or reaped. The receipt is then read non-blocking with a fixed `poll`
+   deadline and byte bound. The host refuses `HostConfig.Init` true.
+   Premise, not proof: no other actor (for example `docker exec`) injects a
+   process into the owned container. No host-wide exclusion is claimed.
 3. **Cold state (CD-4):** after child exit and before any stdlib open, record
    `-wal`/`-shm`/`-journal` presence/size and header bytes 18/19. A non-empty
    or unreadable WAL or any journal refuses; nothing is deleted. Sidecars are
@@ -154,6 +173,9 @@ no classification (seeded tables stay a Q4 gate).
 
 - No build or native execution is permitted before independent source review
   and the coordinator's own inspection of these corrections.
+- The NC-4 guard source is authored but unreviewed; its unit tests use fakes. Its
+  procfs, mountinfo and PID-namespace premises come from documentation, not
+  from a run.
 - The streamed host bound is exercised only with fake processes/streams; real
   docker CLI pipe behaviour, kill semantics and `--attach` exit propagation
   are unverified.
@@ -183,7 +205,10 @@ and must run with it on the path. Hand-written in-memory schemas exercise compos
 foreign keys, AUTOINCREMENT, row counts, version refusals and exporter-to-core
 classification refusal. Child receipts, exit codes, timeouts, headers and sidecars
 use fake processes and filesystem calls. The coordinator ran 70 tests after the
-review corrections: all passed, none skipped. These are unit checks, not real
+review corrections: all passed, none skipped. The subsequent NC-4 source block
+passes 86 unit tests, including namespace/mount parsing, receipt ordering and
+deadlines with fake OS/process calls. It has not run in a real container.
+These are unit checks, not real
 container hardening, native bootstrap or private acceptance. The delegated author
 ran no checks; the coordinator implemented and checked the confirmed review
 corrections. B1/Q4 remain

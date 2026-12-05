@@ -78,6 +78,21 @@ CHILD_TIMEOUT_SECONDS = 600
 CONTAINER_TIMEOUT_SECONDS = 900
 DOCKER_COMMAND_TIMEOUT_SECONDS = 60
 MAX_RECEIPT_BYTES = 4096
+CHILD_KILL_WAIT_SECONDS = 10
+RECEIPT_READ_SECONDS = 10
+
+# NC-4 process quiescence (own PID namespace, unfiltered procfs).
+PROC_ROOT = "/proc"
+PROC_SELF = "/proc/self"
+PROC_MOUNTINFO = "/proc/self/mountinfo"
+MAX_MOUNTINFO_BYTES = 64 * 1024
+MAX_PROC_ENTRIES = 4096
+# Per-mount flags (mountinfo field 6) and superblock options (last field).
+PROC_MOUNT_FLAGS = frozenset(
+    {"rw", "ro", "nosuid", "nodev", "noexec", "relatime", "noatime", "strictatime"}
+)
+PROC_SUPER_OPTIONS = frozenset({"rw", "ro", "hidepid=0", "hidepid=off"})
+PROC_OPTIONAL_FIELD = r"^(?:(?:shared|master|propagate_from):[0-9]+|unbindable)$"
 MAX_CAPTURE_SCAN_BYTES = 64 * 1024 * 1024
 MAX_ENVELOPE_BYTES = 64 * 1024 * 1024
 MAX_STDIN_BYTES = 64 * 1024 * 1024

@@ -319,6 +319,8 @@ class OwnedContainer:
                 and not host.get("VolumesFrom")
                 and not host.get("Devices")
                 and host.get("PidMode", "") == ""
+                # NC-4: the harness parent must be PID 1, so no injected init.
+                and (host.get("Init") is None or host.get("Init") is False)
                 and host.get("UsernsMode", "") == ""
                 and host.get("IpcMode") in ("private", "shareable")
             )

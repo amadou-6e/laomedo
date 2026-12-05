@@ -1,239 +1,162 @@
 # BUILD: independent BuildManifest preparation and the NC-4 cold proof (design)
 
-Status: unreviewed design only. No package acquisition, build or native run
-has occurred for this proposal; metadata inventory is not execution evidence. The harness source was approved at `a850943f`
-(source only). Native execution stays gated (Â§7). B1/Q4 are unanswered, and the
-scope is fresh Linux only.
+Status: design. Not yet re-reviewed after the BD-1 to BD-3 corrections. No
+package acquisition, build, install or native run has occurred for it. The
+harness source was approved at `a850943f` (source only). The NC-4 guard (§6)
+is now authored in source but unreviewed and never executed. Native execution
+stays gated (§7). B1/Q4 are unanswered; the scope is fresh Linux only.
 
 ## 1. Goal and rule
 
 `BuildManifest.verify` requires every installed file to match exactly: each
-distribution's RECORD set, the `unowned` site-packages files and the `harness`.
-This design produces that expected side from independently verified inputs. It
-must exist **before** any runtime candidate does, so no candidate or inspected
-image can feed it. Labels, version strings and image tags are not file
-bindings. Two identical builds prove determinism only, not integrity; integrity
-comes only from the verified input hashes and the attribution in Â§3.
+distribution's RECORD set, the `unowned` site-packages files and the
+`harness`. The expected side must come from independently verified inputs and
+must exist **before** any runtime candidate does. Labels, version strings and
+image tags are not file bindings. Two identical builds prove determinism only;
+integrity comes only from verified input hashes and the attribution in §3.
 
 ## 2. Inputs and their verification
 
 | Input | Status | Trust root |
 |---|---|---|
 | Native source `fec71dca` (2322 files) | present | Git blob IDs + SHA-256 (`source-manifest.json`) |
-| Lock export (`requirements-native.txt`, sha `6bb57eb9â€¦`; `uv.lock` `05a1b076â€¦`) | present | frozen offline export receipt; per-line `--hash` values |
+| Lock export (`requirements-native.txt` sha `6bb57eb9…`; `uv.lock` `05a1b076…`) | present | frozen offline export receipt; per-line `--hash` values |
+| Lock metadata inventory | present (coordinator, packaging 24.2, CPython 3.12.12 / Linux x86_64 marker environment) | 350 logical requirements, 331 active, 19 inactive. No locked wheel for `cuid` 0.4 or `ibm-cos-sdk`, `ibm-cos-sdk-core`, `ibm-cos-sdk-s3transfer` 2.14.3 (sdist only). Wheel counts elsewhere are **not** target compatibility |
 | Third-party wheels for the target | missing | each wheel equals one `--hash` of its pinned lock line |
-| Native build backend: hatchling 1.27.0 + closure | missing, unhashed | gate G2: independently reviewed hashes |
-| Core build backend `setuptools>=68` (from `core-pyproject.toml`) | missing, unpinned | gate G2: an exact reviewed version with hash |
-| Core source `fc216dd7` | needs a clean export | Git blobs. Must include `setup.py`, `src/laomedo/**` (with the package-data globs), **`docker/images.json` and every file registered in it**, because `DockerBuildPy` copies them into `laomedo/container_images/resources/`. A missing registered file refuses the build. |
-| Base `python:3.12.12-slim-bookworm@sha256:2986c55fâ€¦` | digest pinned, no layer data | gate G3: OCI manifest + layer blobs fetched by digest in a separate approved step; each verified by content digest |
+| Native build backend: hatchling 1.27.0 + closure | missing, unhashed | gate G2 |
+| Core build backend `setuptools>=68` | missing, unpinned | gate G2: an exact version with hash |
+| Core source `fc216dd7` | **present**: `.local/q3-core-source-fc216`, 634 files, 3,561,180 bytes, raw Git blob + SHA-256 verified, every `docker/images.json`-registered input present | source bytes only. No wheel has been built; `DockerBuildPy` still runs only in a future isolated build |
+| Base `python:3.12.12-slim-bookworm@sha256:2986c55f…` | digest pinned, no layer data | gate G3 |
 | Harness `catalog/**` | tracked | Git blob bytes at the reviewed exp commit |
-| Existing image `sha256:8e01905fâ€¦` | no provenance | not used |
+| Existing image `sha256:8e01905f…` | no provenance | not used |
 
 ## 3. Mechanism: a separately controlled clean builder
 
-Predicting every pip byte (scripts, RECORD format) in host code is not
-required. Instead, a **builder** container runs the pinned pip from the base
-image to install the verified wheelhouse into an output root. The host then
-**attributes** every output file. The resulting inventory becomes the expected
-side, fixed before the runtime image is built.
+A **builder** container runs the base image's pinned pip to install the
+verified wheelhouse into an isolated output root. The host then **attributes**
+every output file. The inventory is fixed before the runtime image exists.
 
-1. **Selection is pip's, not ours.** No bespoke marker, tag or Requires-Dist
-   parsing. The builder runs the base image's pinned pip:
-   `pip install --dry-run --report /out/report.json --no-index --find-links /in/wheels --require-hashes --no-deps -r /in/requirements.txt`.
-   Then it does the real `pip install --root /out/root --no-index --no-compile --require-hashes --find-links /in/wheels -r /in/requirements.txt`.
-   - Dependency consistency must use an explicitly reviewed isolated environment targeting the output root, not the builder environment by accident. The exact pip invocation/environment is unresolved; missing proof refuses.
-   - The selection report is a reviewed artifact (Â§6 G4). Selection semantics stay with pip.
-2. **The output tree** under `/out/root/usr/local` has the same relative paths
-   as a runtime install. The host receives it as a bounded tar stream (Â§4).
+1. **One shared pip argument vector (BD-1).** Selection and installation use
+   the same vector `A`:
+   `--no-index --find-links /in/wheels --require-hashes --no-deps -r /in/requirements.txt --ignore-installed --root /out/root --no-compile`.
+
+   - Selection is `pip install --dry-run --report /out/report.json A`. Installation is `pip install A`. Those are the **only** differences.
+   - `--no-deps` is deliberate: the requirements file (lock export plus workspace and core wheels by name and hash) is the full closure, and selection stays pip's. No bespoke marker, tag or Requires-Dist parsing exists.
+   - `--ignore-installed` stops distributions already in the builder (base `pip`, `setuptools`, `wheel`) from causing a "satisfied, skip" that would differ between the report and the tree.
+   - **Consistency:** `pip check` runs in a second interpreter invocation whose `sys.path` sees only `/out/root/usr/local/lib/python3.12/site-packages` (`python -I` with an explicit path). It is part of gate G4. Its exact argv is not yet reviewed or executed. A missing or failed check refuses.
+   - Whether pip honours every flag combination exactly as stated is a G4 review item, not an assumption.
+2. **Output tree.** `/out/root/usr/local/...` has the same relative paths as a
+   runtime install. It is transferred as a bounded tar stream (§4).
 3. **Host attribution is pure: zip and tar data only, no execution.** Each
    output file must be exactly one of:
-   - **W: wheel member.** Bytes equal the selected wheel member. Validate its RECORD hash where required by the wheel format; RECORD itself can have no self-hash, and signature-file rules need explicit treatment. Never silently omit a member. The exact standards-compliant boundary is a source-review gate.
-   - **G: generated by pinned pip**, from a fixed closed list:
-     - `*.dist-info/RECORD`, `INSTALLER`, `REQUESTED`
-     - `bin/<name>` for a `console_scripts`/`gui_scripts` name in that wheel's `entry_points.txt`
+   - **W: wheel member (BD-2).** The installed path is the member's scheme destination, taken from pinned pip's own scheme for the immutable target: prefix `/usr/local`, CPython 3.12, not a user install, not a venv. The scheme paths come from the base image's pip/`sysconfig` scheme (`purelib`, `platlib`, `headers`, `scripts`, `data`) recorded in the G4 report, never guessed in host code:
+     - root members of a `Root-Is-Purelib: true` wheel go to `purelib`, otherwise to `platlib`
+     - `<name>.data/purelib/**` goes to `purelib`, `<name>.data/platlib/**` to `platlib`
+     - `<name>.data/headers/**` goes to `headers`, `<name>.data/data/**` to `data` (the prefix)
+     - `<name>.data/scripts/**` goes to `scripts`, which is class G when rewritten
+     - any other `.data` subdirectory refuses
+
+     Bytes must equal the member, and the member must match its own wheel RECORD row. Rows without a hash are allowed only for `RECORD` itself and for the signature files `RECORD.jws` and `RECORD.p7s`. Signatures are optional and never trusted as identity; when present they are attributed as W members like any other file. A missing or extra member refuses.
+   - **G: generated by pinned pip**, from a fixed closed list. G bytes are trusted to the pinned base pip, which is explicit and needs reviewer acceptance (G5):
+     - the installed `*.dist-info/RECORD`, `INSTALLER`, `REQUESTED`
+     - `scripts/<name>` for a `console_scripts`/`gui_scripts` name in that wheel's `entry_points.txt`
      - a `.data/scripts` member whose only difference is the first line, rewritten from `#!python`
 
-     G bytes are trusted to the pinned base pip. That trust is explicit and needs reviewer acceptance (G5). `direct_url.json` and any `.pyc` refuse.
-   - **B: base file.** Equal to a regular file in the verified base layer data at that path, after whiteouts are applied. Base site-packages files are **not** assumed RECORD-owned or correctly hashed: their own RECORD hash may be empty, and signatures are optional. The expected bytes come from layer data, and `unowned` is whatever base and builder actually leave outside every RECORD. With no layer data, the run refuses (gate G3); `unowned` is never declared empty.
+     `direct_url.json` and any `.pyc` refuse.
+   - **B: base file.** Equal to the verified base layer data at that path. The data comes from a qualified OCI reader, not from this harness (§5). Base site-packages files are not assumed RECORD-owned or correctly hashed. With no injected base data, the run refuses; `unowned` is never declared empty.
    - **H: harness.** Git blob bytes.
 
-   An unattributed, extra or missing file refuses. The builder's inventory is
-   never trusted on its own: W and B are checked against independent bytes,
-   and only G relies on the pinned pip.
+   An unattributed, extra or missing file refuses.
 4. **Runtime image (later).** A new reviewed recipe builds FROM the same base
-   digest and installs the same wheelhouse with the same pip argv. Each `RUN`
-   uses `--network=none`, with no secrets, a context of exactly the verified
-   files, and `--no-compile`. The catalog harness then compares the candidate
-   with the manifest. If the runtime install differs from the builder, it
-   refuses; that is a finding, not something to fix.
+   digest and installs the same wheelhouse with the same vector `A`, minus
+   `--root`. Each `RUN` uses `--network=none`, with no secrets and a context
+   of exactly the verified files. If the runtime install differs from the
+   builder, it refuses.
 
-## 4. Builder and workspace-wheel containers (bounded)
+## 4. Builder and workspace-wheel containers (bounded; future)
 
-The steps are distinct from the catalog runtime, which has no mounts:
-- **Wheel builds:** build sdk, lfx and langflow-base (backend hatchling) and the core (setuptools with `DockerBuildPy`) with `pip wheel --no-deps --no-build-isolation --no-index --find-links /in/backend`.
-- **Install builder:** runs as in Â§3.
+**Wheel builds:** sdk, lfx and langflow-base use hatchling; the core uses setuptools with `DockerBuildPy`, which needs the `docker/` inputs now present in the core export. All run `pip wheel --no-deps --no-build-isolation --no-index --find-links /in/backend`. The four sdist-only packages need an explicitly reviewed build closure, or a reviewed smaller native closure (G2/G4). They are never dropped silently.
 
-Builder hardening:
-- A fixed reviewed builder image: the base digest plus only the hashed backend wheels.
-- `--network none`, `--read-only` root, non-root uid, `--cap-drop ALL`, `no-new-privileges`, `--pull never`, no Docker socket, no host state or environment.
-- **Read-only** bind mounts only of the verified source export or wheelhouse.
-- One bounded tmpfs `/out`.
-- `SOURCE_DATE_EPOCH` fixed.
-- Inspected before start, as in `OwnedContainer`, but with the exact expected read-only mounts instead of none.
-- An owned lifecycle with `rm --force` by ID.
+Hardening:
+- a fixed reviewed builder image
+- `--network none`, read-only root, non-root uid, `--cap-drop ALL`, `no-new-privileges`, `--pull never`
+- no Docker socket and no host state
+- **read-only** bind mounts of only the verified inputs
+- one bounded tmpfs `/out`
+- fixed `SOURCE_DATE_EPOCH`
+- inspected before start against the exact expected mounts
+- `rm --force` by owned ID
 
-Transfer: the builder writes only a tar of `/out` to stdout, read through the
-existing streamed `DockerCommand` bound. The host extracts the tar entries in
-memory and refuses:
-- non-regular entries, links, absolute names, `..`, duplicates
-- names outside the expected pattern (`*.whl` at the top level for wheel builds; `root/usr/local/**` and `report.json` for the install builder)
-- more than N entries or more than B bytes
+The transfer is a tar of `/out` on stdout, read through the bounded `DockerCommand`. Entries that are non-regular or links, absolute, contain `..`, are duplicates, fall outside the expected names, or exceed the N/B bounds all refuse. The host never executes packages.
 
-The host never executes packages. Two independent wheel builds must be
-byte-equal. That shows determinism only; trust in their contents rests on the
-source export and the hashed backends.
+## 5. Smallest next source block (BD-3; proposal, nothing written)
 
-## 5. Smallest next source block (proposal; nothing written)
+Allowed only after this revision is reviewed. No Docker builder, no
+orchestration and no `ManifestPreparer` until gates G2 to G6 exist.
+- **`catalog/models.py`:** `WheelInput(filename, sha256, origin)`, `FileAttribution(path, sha256, source, origin)` and `ManifestReceipt(inputs, wheels, attributions, manifest_sha256)`. `FileDigest`, `FileSet` and `BuildManifest` are reused unchanged.
+- **`catalog/settings.py`:** tar bounds, the closed G list, allowed transfer-name patterns, and the `.data` scheme keys.
+- **`catalog/manifest.py`** (class-only):
+  - `WheelArchive`: zip reading and RECORD verification.
+  - `BuildTransfer`: bounded tar parsing that refuses links.
+  - `InventoryAttribution`: takes the scheme paths and an **injected** base map; missing either refuses.
 
-**`catalog/models.py`** (records only; reuse `FileDigest`, `FileSet` and `BuildManifest` unchanged):
-- `WheelInput(filename, sha256, origin: lock|built)`
-- `FileAttribution(path, sha256, source: wheel|generated|base|harness, origin: str)`, where origin is a wheel filename, a layer digest or `harness`
-- `ManifestReceipt(inputs, wheels, attributions, manifest_sha256)`
-
-**`catalog/settings.py`**:
-- builder argv tuples
-- tar bounds (N, B)
-- the closed generated-file list
-- allowed transfer-name patterns
-
-**`catalog/manifest.py`** (class-only):
-- `WheelArchive`: read the zip, verify its RECORD, expose members and entry points.
-- `BuildTransfer`: bounded tar parsing, with name and type refusals.
-- `BaseLayers`: apply verified layer tars with whiteouts; give a path â†’ bytes hash.
-- `InventoryAttribution`: classify the builder tree as W/G/B/H, returning `FileSet`s and attributions, and refuse whatever is left over.
-- `ManifestPreparer`: orchestrate with fixed failure codes and write the manifest plus receipt with `open(..., "x")`.
-
-Docker calls reuse `DockerCli`. A small builder-specific hardening check is needed for the read-only mounts.
+There is no OCI or base-layer code. The base binding comes from a qualified reader under G3 and G8.
 
 Unit tests use in-memory zips and tars only:
-- a member mismatch
-- a RECORD hash mismatch
-- an unexplained file
-- a `direct_url.json`
-- a `.pyc`
-- a tar link or `..`
-- an oversized tar
-- missing base data refusing
-- a console script attributed only when named in `entry_points`
+- member or RECORD mismatches
+- each `.data` scheme destination
+- an unknown `.data` key
+- RECORD and signature rows
+- an unexplained file, `direct_url.json` and `.pyc`
+- a tar link, `..` or oversize
+- a missing base map
+- console-script attribution
 
-**Refusal codes**:
+Refusal codes:
+- `wheel_hash_mismatch`, `wheel_record_mismatch`
+- `wheel_scheme_unknown`
+- `transfer_entry_unsafe`, `transfer_too_large`
+- `file_unattributed`, `generated_unexpected`, `pyc_unexpected`, `direct_url_unexpected`
+- `base_data_missing`
 
-| Area | Codes |
-|---|---|
-| Inputs | `source_export_mismatch`, `lock_export_mismatch` |
-| Wheels | `wheel_hash_mismatch`, `wheel_record_mismatch` |
-| Build tools | `backend_unpinned` |
-| Transfer | `transfer_entry_unsafe`, `transfer_too_large` |
-| Attribution | `file_unattributed`, `generated_unexpected`, `pyc_unexpected`, `direct_url_unexpected` |
-| Base | `base_data_missing`, `base_digest_mismatch` |
-| Builds and core source | `workspace_build_nondeterministic`, `registered_docker_input_missing` |
+## 6. NC-4 cold proof (authored in `catalog/bootstrap.py`, unreviewed)
 
-**Acceptance (design target only):** every expected file is attributed; the
-manifest sha is fixed before the runtime image exists; and `BuildManifest`
-validates.
+`ProcessQuiescence` runs inside the owned container only. The host first
+requires the default private `PidMode` and `HostConfig.Init` absent, `None` or
+`False`.
 
-**Base and runtime binding (NC-1 follow-up).** The collector does not hash the
-stdlib, interpreter, `lib-dynload/_sqlite3*` or `libsqlite3`. A later reviewed
-collector change adds a `base` set over fixed paths, with the expected values
-from Â§3 B. Until then the README's honest NC-1 wording stands.
+The parent checks, in order:
+1. **Before spawning, and again after the child's bounded wait:**
+   `getpid() == 1` and `readlink("/proc/self") == "1"`.
+2. **Mount proof:** exactly one `/proc` line in a byte-bounded, complete-line `/proc/self/mountinfo`, with:
+   - mount root `/` and type `proc`
+   - mount flags and optional fields from fixed allowlists
+   - superblock options only `rw`/`ro`/`hidepid=0`/`hidepid=off` (absent `hidepid` is accepted; any other value, `subset=`, `gid=` or unknown option refuses)
+3. **Listing:** one entry-bounded `scandir("/proc")` whose numeric names are exactly `{"1"}`.
 
-## 6. NC-4 cold proof: smaller read-only mechanism
+Only then is the receipt read: non-blocking, with a fixed `poll` deadline and
+byte bound. Refusal codes:
+- guard: `proc_namespace_mismatch`, `proc_visibility_unproven`, `proc_listing_too_large`, `descendant_present`
+- receipt: `receipt_timeout`, `receipt_read_failed`, `receipt_too_large`
 
-**Claim to establish:** when the export starts, no other process exists in the
-container's PID namespace. Then nothing else can hold database handles or fd 3,
-and nothing can fork.
-
-Preconditions (each a fixed refusal):
-1. The coordinator inspect requires the default private `PidMode` (already checked) **and** `HostConfig.Init` absent or false (to add, from NC-5).
-2. In the parent, require PID 1 and readlink("/proc/self") == "1" BEFORE enumeration; a procfs attached to an ancestor namespace must refuse first. Also require a bounded, unambiguous mount-info record for the exact /proc mount: filesystem proc, no filtering (hidepid absent, 0 or off), and no unknown visibility option. Missing, truncated, ambiguous or unreadable proof refuses. The namespace check alone does not establish visibility.
-
-Sequence in `run_child`:
-1. The parent closes its copy of the receipt write end right after `Popen` (it already does).
-2. `child.wait(timeout)` returns.
-3. **Before reading the receipt pipe:** list `/proc` once, with a bound on entries. The numeric entries must be exactly `{"1"}`.
-4. Optionally, check that no `/proc/1/fd` target lies under `/run/fc/db`. The parent never opens the database before the export.
-5. Only after these checks may the receipt be read. Use a finite nonblocking/readiness deadline as defense against descriptor-lifecycle mistakes; never infer that timeout can be omitted from this argument.
-
-Any other PID refuses with `descendant_present`. Nothing is killed: the host removes the owned container.
-
-**Why one observation suffices.** Orphans are reparented to PID 1, the parent,
-so every descendant remains visible as a numeric `/proc` entry, including
-zombies. With complete unfiltered visibility and only PID 1 present, the only
-remaining process able to create another is the parent. This assumes the owned
-container controller does not concurrently inject another process. It imports no native code and does not fork until the export
-finishes. Parent threads appear under `/proc/1/task`, not as top-level entries.
-
-**Races and limits:**
-- A descendant that is exiting but not yet reaped shows as a zombie and causes a **safe false refusal**. An optional bounded `waitpid(-1, WNOHANG)` reap before the observation is a review choice.
-- Not proven: host-wide exclusion, and processes outside the namespace. The kernel enforces the namespace; this relies on the Docker inspect fields, not on host enumeration.
-
-**Compared with process-group kill/reap:** `killpg` misses descendants that
-`setsid` or change their group, and it is asynchronous: handles close only when
-the process is reaped, which requires waiting. The observation approach detects
-every process in the namespace without signals. It refuses rather than repairs.
+Nothing is killed, reaped or read from other processes; zombies refuse
+safely. Premises: Docker, kernel proc and `pid_namespaces(7)` documentation,
+plus no concurrent external actor such as `docker exec`. None of this has been
+executed, and no host-wide exclusion is claimed. A process-group kill is not
+used: it misses `setsid` descendants and does not wait for their handles to
+close.
 
 ## 7. Gates before any build or native run
 
 | Gate | Requirement |
 |---|---|
-| G1 | Independent review of this design, including the trust in pinned pip for class G and selection (G5). |
-| G2 | Reviewed hashes for the hatchling 1.27.0 closure and an exact setuptools version, and the exact backend dependency closure. |
-| G3 | Base OCI manifest and layer data acquired by digest in a separately approved step, and verified. |
-| G4 | The builder argv, the requirements file used (lock export plus workspace and core wheels by name and hash) and the target selection report, reviewed. |
-| G5 | Reviewer acceptance of class G trust and the closed G list. |
-| G6 | A clean core export that includes the `docker/` registered inputs. |
-| G7 | NC-4 implemented (Init check, PID-1 and `/proc` observation) and reviewed. |
-| G8 | Independent base/rootfs/runtime closure implemented and reviewed, including symlinks and interpreter/shared-library resolution; a collector base set or reviewed equivalent must bind bytes. No label-only waiver. |
-| Also | Packet-2/source rechecks for each new block. |
+| G1 | Independent review of this revised design and of the NC-4 source |
+| G2 | Hashes for the hatchling 1.27.0 and setuptools backend closures, and the sdist-only build closure or a reduced reviewed closure |
+| G3 | Base OCI manifest and layers acquired by digest in a separately approved step, verified, and read by a qualified reader |
+| G4 | The reviewed vector `A`, the requirements file, the scheme/selection report and the isolated `pip check` argv |
+| G5 | Reviewer acceptance of class G trust |
+| G6 | Core export present, as recorded above. Wheel build still gated by G2/G4 |
+| G7 | NC-4 source reviewed, and later evidenced in a real owned container |
+| G8 | Base, rootfs and runtime closure bound by bytes (no label waiver) |
 
 Still open: B1 and Q4.
-
-**Concrete reads still needed:**
-- Target-compatible artifact selection and build closure; the metadata inventory below is not wheel compatibility or installation proof.
-- hatchling's `pyproject.toml` from the fetched wheel
-- `docker/images.json` at `fc216dd7`
-- the base image's pip version, from layer data
-- native `initialize_database` (`utils.py` 1-76), for any thread or subprocess use, as supporting NC-4 evidence
-
-## 8. Coordinator evidence and unresolved design checks
-
-The coordinator parsed every logical lock-export record using existing
-packaging 24.2 with an explicit CPython 3.12.12/Linux x86_64 marker environment:
-350 logical requirements, 331 active, 19 inactive. The pinned lock lists no
-wheel at all for cuid 0.4, ibm-cos-sdk 2.14.3, ibm-cos-sdk-core 2.14.3 and
-ibm-cos-sdk-s3transfer 2.14.3. All four have an sdist entry. No artifact was
-acquired. Nonzero wheel counts for other packages are NOT target compatibility.
-
-Therefore third-party source builds cannot be silently forbidden while claiming
-the full native closure is buildable. Either separately inspect and bind those
-exact sdist/build inputs in the isolated build plan, or obtain a reviewed smaller
-native dependency closure. Do not silently drop dependencies. This is an open
-design gate, not authority to execute package build scripts.
-
-Base layer handling also needs explicit symlink/hardlink/whiteout semantics
-and the actual interpreter/libpython/libsqlite closure. Rejecting transfer links
-is appropriate for the generated output archive; it is not a complete OCI rootfs
-algorithm. Typical base images contain links. Do not implement an ad hoc partial
-OCI extractor and call the base bound; reuse a qualified existing reader where
-possible. The exact next source block may be smaller than all of section 5.
-
-Primary evidence for the NC-4 proposal:
-- [Docker PID namespace defaults](https://docs.docker.com/reference/cli/docker/container/run/#pid-settings---pid)
-- [Kernel proc visibility/filtering](https://www.kernel.org/doc/html/v6.12/filesystems/proc.html)
-- [Linux man-pages: procfs namespace and self-link semantics](https://kernel.googlesource.com/pub/scm/docs/man-pages/man-pages/+/52b7bab3a44fb5d2d464fa8acd6beee3b62269aa/man/man7/pid_namespaces.7)
-
-These are source-based premises, not an executed namespace proof. No host
-process enumeration, namespace switch, mount, signal or exclusion probe has
-run. Future observations are confined to the verified fresh owned container.
-Fixed refusal codes only are exported. Independent review must assess mount
-visibility, enumeration/read bounds, timing, threads and descriptor lifetime.

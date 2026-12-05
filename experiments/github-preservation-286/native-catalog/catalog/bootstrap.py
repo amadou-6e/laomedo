@@ -14,10 +14,12 @@ import os
 import platform
 import posixpath
 import re
+import select
 import sqlite3
 import stat
 import subprocess
 import sys
+import time
 
 from pydantic import ValidationError
 
@@ -42,6 +44,7 @@ from catalog.settings import (
     BOOT_CODE,
     CAPTURE_DIRECTORY,
     CHILD_ENVIRONMENT,
+    CHILD_KILL_WAIT_SECONDS,
     CHILD_TIMEOUT_SECONDS,
     CONTAINER_UID,
     DATABASE_PATH,
@@ -50,9 +53,18 @@ from catalog.settings import (
     HARNESS_ROOT,
     MAX_ENVELOPE_BYTES,
     MAX_FILES,
+    MAX_MOUNTINFO_BYTES,
+    MAX_PROC_ENTRIES,
     MAX_RECEIPT_BYTES,
     NATIVE_MIGRATION_HEAD,
+    PROC_MOUNT_FLAGS,
+    PROC_MOUNTINFO,
+    PROC_OPTIONAL_FIELD,
+    PROC_ROOT,
+    PROC_SELF,
+    PROC_SUPER_OPTIONS,
     RECEIPT_FD,
+    RECEIPT_READ_SECONDS,
     ROOT,
     SIDECAR_SUFFIXES,
     WORK_DIRECTORY,
@@ -368,6 +380,128 @@ class SchemaExporter:
         return '"' + identifier.replace('"', '""') + '"'
 
 
+class ProcessQuiescence:
+    """Prove no process but this parent exists in the container's PID namespace.
+
+    Read-only and refusal-only: nothing is killed, reaped, signalled or
+    mounted, and no process content or descriptor is read. Holds only inside
+    the owned container: a private Docker PID namespace with no init (verified
+    by the host before start), this parent as PID 1, and no external actor
+    (such as `docker exec`) injecting a process. Zombie descendants refuse.
+    """
+
+    OPTIONAL_FIELD = re.compile(PROC_OPTIONAL_FIELD)
+
+    def require(self) -> None:
+        """Namespace proof, then unfiltered procfs proof, then the single listing."""
+        self.require_namespace()
+        self.require_visibility()
+        self.require_alone()
+
+    @staticmethod
+    def require_namespace() -> None:
+        """PID 1 here, and `/proc` resolves `self` in this namespace, before listing."""
+        if os.getpid() != 1:
+            raise CatalogFailure(CatalogPhase.COLD_STATE, "proc_namespace_mismatch")
+        try:
+            link = os.readlink(PROC_SELF)
+        except OSError:
+            raise CatalogFailure(
+                CatalogPhase.COLD_STATE, "proc_namespace_mismatch"
+            ) from None
+        if link != "1":
+            raise CatalogFailure(CatalogPhase.COLD_STATE, "proc_namespace_mismatch")
+
+    def require_visibility(self) -> None:
+        """Exactly one whole, unfiltered `proc` filesystem mounted at `/proc`."""
+        matches = [
+            fields
+            for fields in self.mount_lines(self.read_mountinfo())
+            if fields[0][4] == PROC_ROOT
+        ]
+        if len(matches) != 1 or not self.unfiltered(*matches[0]):
+            raise CatalogFailure(CatalogPhase.COLD_STATE, "proc_visibility_unproven")
+
+    @staticmethod
+    def read_mountinfo() -> bytes:
+        """Bounded read of this namespace's mountinfo; overflow or error refuses."""
+        data = b""
+        try:
+            descriptor = os.open(PROC_MOUNTINFO, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                while len(data) <= MAX_MOUNTINFO_BYTES:
+                    chunk = os.read(descriptor, MAX_MOUNTINFO_BYTES + 1 - len(data))
+                    if not chunk:
+                        break
+                    data += chunk
+            finally:
+                os.close(descriptor)
+        except OSError:
+            raise CatalogFailure(
+                CatalogPhase.COLD_STATE, "proc_visibility_unproven"
+            ) from None
+        if not data or len(data) > MAX_MOUNTINFO_BYTES or not data.endswith(b"\n"):
+            raise CatalogFailure(CatalogPhase.COLD_STATE, "proc_visibility_unproven")
+        return data
+
+    @staticmethod
+    def mount_lines(data: bytes) -> list[tuple[list[str], list[str]]]:
+        """Split each complete line at the ` - ` separator; malformed lines refuse.
+
+        Returns (mount fields, filesystem fields) pairs: mount fields are ID,
+        parent, device, root, mount point, mount flags and optional fields;
+        filesystem fields are type, source and superblock options.
+        """
+        refusal = CatalogFailure(CatalogPhase.COLD_STATE, "proc_visibility_unproven")
+        try:
+            text = data.decode("ascii")
+        except UnicodeDecodeError:
+            raise refusal from None
+        lines = []
+        for line in text[:-1].split("\n"):
+            fields = line.split(" ")
+            if "-" not in fields[6:]:
+                raise refusal
+            separator = fields.index("-", 6)
+            mount, filesystem = fields[:separator], fields[separator + 1 :]
+            if len(mount) < 6 or len(filesystem) != 3:
+                raise refusal
+            lines.append((mount, filesystem))
+        return lines
+
+    def unfiltered(self, mount: list[str], filesystem: list[str]) -> bool:
+        """Whole procfs, allowlisted flags/fields, and no filtering superblock option."""
+        return (
+            mount[3] == "/"
+            and filesystem[0] == "proc"
+            and set(mount[5].split(",")) <= PROC_MOUNT_FLAGS
+            and all(self.OPTIONAL_FIELD.fullmatch(field) for field in mount[6:])
+            and set(filesystem[2].split(",")) <= PROC_SUPER_OPTIONS
+        )
+
+    @staticmethod
+    def require_alone() -> None:
+        """One bounded listing; numeric names must be exactly this PID 1."""
+        numeric = set()
+        count = 0
+        try:
+            with os.scandir(PROC_ROOT) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > MAX_PROC_ENTRIES:
+                        raise CatalogFailure(
+                            CatalogPhase.COLD_STATE, "proc_listing_too_large"
+                        )
+                    if entry.name.isdigit():
+                        numeric.add(entry.name)
+        except OSError:
+            raise CatalogFailure(
+                CatalogPhase.COLD_STATE, "proc_visibility_unproven"
+            ) from None
+        if numeric != {"1"}:
+            raise CatalogFailure(CatalogPhase.COLD_STATE, "descendant_present")
+
+
 class NativeCatalogBootstrap:
     """One fresh native bootstrap, cold check, export and file binding.
 
@@ -467,8 +601,15 @@ class NativeCatalogBootstrap:
             ) from None
 
     def run_child(self) -> None:
-        """Spawn the native child with the exact environment; wait for its exit."""
+        """Spawn the native child, wait, prove quiescence, then read the receipt.
+
+        The namespace check runs before spawning so no native work happens in
+        a container where the later proof cannot hold. It applies to this
+        parent only; the child is never PID 1 and keeps its own preconditions.
+        """
         import fcntl
+
+        ProcessQuiescence.require_namespace()
 
         # The saved stdout sits at >= 10 and fd 3 is free after the guard, so
         # placing the write end at RECEIPT_FD cannot clobber it.
@@ -510,14 +651,14 @@ class NativeCatalogBootstrap:
                 returncode = child.wait(timeout=CHILD_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 child.kill()
-                child.wait()
+                try:
+                    child.wait(timeout=CHILD_KILL_WAIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
                 raise CatalogFailure(CatalogPhase.NATIVE, "child_timeout") from None
-            data = b""
-            while len(data) <= MAX_RECEIPT_BYTES:
-                chunk = os.read(receipt, MAX_RECEIPT_BYTES + 1 - len(data))
-                if not chunk:
-                    break
-                data += chunk
+            # No receipt byte is read unless no other process could hold fd 3.
+            ProcessQuiescence().require()
+            data = self.read_receipt(receipt)
         finally:
             os.close(receipt)
         try:
@@ -526,8 +667,39 @@ class NativeCatalogBootstrap:
             raise CatalogFailure(CatalogPhase.NATIVE, "receipt_invalid") from None
         if result.status == "failed":
             raise CatalogFailure(CatalogPhase.NATIVE, result.code)
-        if returncode != 0 or len(data) > MAX_RECEIPT_BYTES:
+        if returncode != 0:
             raise CatalogFailure(CatalogPhase.NATIVE, "child_exit_invalid")
+
+    @staticmethod
+    def read_receipt(receipt: int) -> bytes:
+        """Non-blocking read until EOF within a fixed deadline and byte bound."""
+        try:
+            os.set_blocking(receipt, False)
+            poller = select.poll()
+            poller.register(receipt, select.POLLIN)
+        except OSError:
+            raise CatalogFailure(CatalogPhase.NATIVE, "receipt_read_failed") from None
+        deadline = time.monotonic() + RECEIPT_READ_SECONDS
+        data = b""
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CatalogFailure(CatalogPhase.NATIVE, "receipt_timeout")
+            try:
+                if not poller.poll(remaining * 1000):
+                    raise CatalogFailure(CatalogPhase.NATIVE, "receipt_timeout")
+                chunk = os.read(receipt, MAX_RECEIPT_BYTES + 1 - len(data))
+            except BlockingIOError:
+                continue
+            except OSError:
+                raise CatalogFailure(
+                    CatalogPhase.NATIVE, "receipt_read_failed"
+                ) from None
+            if not chunk:
+                return data
+            data += chunk
+            if len(data) > MAX_RECEIPT_BYTES:
+                raise CatalogFailure(CatalogPhase.NATIVE, "receipt_too_large")
 
     def header(self) -> tuple[int, int]:
         """Header write/read version bytes of the main file; known names only."""
