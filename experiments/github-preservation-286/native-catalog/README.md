@@ -264,6 +264,44 @@ Boundaries and limits:
   outside the `FileDigest` character set.
 - Still open: whether pip actually installs RECORD signature members (G4).
 
+## Base view reader (unit checked, fully unreviewed)
+
+Status: the BASE.md design was approved by recheck `d836b374`
+(`995b28`→`495ada6`). That approval covers the design and authoring of this
+block only, **not this code**. The coordinator inspected the full new source/test delta and ran 123 unit tests on synthetic in-memory archives and existing fake boundaries: all passed, with zero skips, in 0.265s. Pinned Black 26.10.1 format and no-cache check pass on 13 owned Python files. Independent source review remains pending. No
+real archive, image or resource request (R0/R1/R2) exists. B1 and Q4 are
+settled, but native field classification is not complete, and no personal
+apply is allowed.
+
+| Object | Call shape | Outcome |
+|---|---|---|
+| `models.RuntimeEntry` | strict frozen record: `path`, `kind` (`regular`/`symlink`/`hardlink`), `sha256`, `link_target` | one root-relative runtime entry. The model owns the kind/field closure: regular has a sha and no target; symlink has a target string and no sha; hardlink has a canonical target and the target's resolved sha. `FileDigest` is unchanged |
+| `manifest.BaseView` | `BaseView(data: bytes)`, exposing `.entries` (a sorted unique tuple of `RuntimeEntry`) | bounded in-memory parse of one plain USTAR root-filesystem archive, or `CatalogFailure(binding, code)` |
+
+**`BaseView` rules:**
+- **Archive shape:**
+  - Plain USTAR only. PAX headers (global or per member) and a consumed GNU/PAX header (detected through the public offsets, as in MDI-1) refuse.
+  - The same complete zero end-of-archive rule as `BuildTransfer`. It is shared through `BuildTransfer.complete_end`, so `BuildTransfer` keeps its behaviour and codes.
+- **Names:**
+  - Root-relative and canonical: no leading `/`, no empty, `.` or `..` segment, no backslash or NUL, and only the `FileDigest` character set. Directory trailing slashes are removed by `tarfile`; a name that is still empty refuses.
+  - Duplicates, whiteouts (`.wh.` basename), and any non-directory entry that is an ancestor of another entry, at any depth, all refuse.
+- **Entry types:**
+  - Directories are recorded, not emitted.
+  - Regular files are stream-hashed in bounded chunks; no bytes are retained.
+  - Symlinks are recorded with their target string as data. Absolute or relative targets are allowed, are never followed or normalized, and must not be empty or contain NUL.
+  - Hardlinks are recorded with a canonical target. The target must be a **regular** file in the same complete archive, and its hash is copied. Chains, cycles, missing targets and non-regular targets refuse (the conservative regular-target-only rule).
+  - Devices, FIFOs, sparse and continuation entries refuse.
+- **Engine-managed paths:** `.dockerenv`, `etc/hosts`, `etc/hostname` and `etc/resolv.conf` refuse with `base_injected_path_unexplained`, because the reviewed allowlist starts empty. The reader cannot infer other engine injections from tar bytes. Whether an inventory is complete, and where it came from (M6, R1), remain external gates.
+- **Codes** (new, base-only):
+  - `base_read_too_large`: total, count or member bounds.
+  - `base_entry_unsafe`: shape, names, types and links.
+  - `base_injected_path_unexplained`.
+
+  `BuildTransfer` keeps `transfer_*`.
+- **Not done:** no extraction, path opens, Docker, `FileSet`/`InventoryAttribution` binding, collector extension or orchestration. The bounds in `settings.py` (a 1 GiB total, among others) are proposals, not proven by sizing.
+
+Tests: `tests/test_base_view.py`, synthetic in-memory stdlib tars only, included in the 123 passing unit checks. The coordinator also fixed parser/model exception rendering: refusals suppress diagnostic context in public tracebacks. Python may retain interpreter exception context internally; no raw exception is serialized by the fixed phase/code protocol. These are unit checks, not real image, Docker, native bootstrap or migration acceptance.
+
 ## Not implemented (explicit)
 
 - No build or native execution is permitted before independent source review

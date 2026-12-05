@@ -29,13 +29,24 @@ from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
 from catalog.errors import CatalogFailure, CatalogPhase
-from catalog.models import FileAttribution, FileDigest, FileSet, WheelInput
+from catalog.models import (
+    FileAttribution,
+    FileDigest,
+    FileSet,
+    RuntimeEntry,
+    WheelInput,
+)
 from catalog.settings import (
+    BASE_ENGINE_ALLOWLIST,
+    BASE_ENGINE_PATHS,
     ENTRY_POINT_GROUPS,
     ENTRY_POINT_NAME,
     GENERATED_OPTIONAL,
     GENERATED_REQUIRED,
     HASH_CHUNK_BYTES,
+    MAX_BASE_BYTES,
+    MAX_BASE_ENTRIES,
+    MAX_BASE_MEMBER_BYTES,
     MAX_COMPRESSION_RATIO,
     MAX_SCRIPT_BYTES,
     MAX_SHEBANG_BYTES,
@@ -55,6 +66,7 @@ from catalog.settings import (
     TRANSFER_REPORT_NAME,
     TRANSFER_WHEEL_NAME,
     WHEEL_VERSION_PATTERN,
+    WHITEOUT_PREFIX,
 )
 
 
@@ -113,7 +125,7 @@ class WheelArchive:
     @staticmethod
     def refuse(code: str):
         """Fixed binding failure; no diagnostics."""
-        raise CatalogFailure(CatalogPhase.BINDING, code)
+        raise CatalogFailure(CatalogPhase.BINDING, code) from None
 
     @staticmethod
     def safe(name: str) -> bool:
@@ -399,7 +411,7 @@ class BuildTransfer:
     @staticmethod
     def refuse(code: str):
         """Fixed binding failure; no diagnostics."""
-        raise CatalogFailure(CatalogPhase.BINDING, code)
+        raise CatalogFailure(CatalogPhase.BINDING, code) from None
 
     def require_end(self, data: bytes, offset: int) -> None:
         """Everything after the last parsed member is a complete zero trailer.
@@ -410,14 +422,19 @@ class BuildTransfer:
         two-block end marker, and contain only zeros. That refuses truncation,
         a missing marker, trailing or concatenated data and partial headers.
         """
+        if not self.complete_end(data, offset):
+            self.refuse("transfer_entry_unsafe")
+
+    @staticmethod
+    def complete_end(data: bytes, offset: int) -> bool:
+        """Block aligned, offset in range, and a zero-only tail of two+ blocks."""
         tail = data[offset:]
-        if (
+        return not (
             len(data) % tarfile.BLOCKSIZE
             or not 0 < offset <= len(data)
             or len(tail) < 2 * tarfile.BLOCKSIZE
             or tail.count(0) != len(tail)
-        ):
-            self.refuse("transfer_entry_unsafe")
+        )
 
     def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
         """Admit one directory or regular file by the builder protocol.
@@ -465,6 +482,126 @@ class BuildTransfer:
             self.report = content
         else:
             self.files[key] = content
+
+
+class BaseView:
+    """Bounded in-memory parse of one plain USTAR root-filesystem archive.
+
+    Emits a sorted, unique tuple of `RuntimeEntry`. Directories are recorded,
+    not emitted. Regular files are hashed in bounded streamed chunks, with no
+    bytes kept. Symlinks keep their target string as data, never followed.
+    A hardlink must name a regular file of the same archive (chains refuse).
+    Known engine-managed paths refuse unless on the reviewed allowlist, which
+    is empty. The reader cannot infer other engine injections from tar bytes.
+    Nothing is extracted or opened. File modes and owners are not recorded.
+    """
+
+    def __init__(self, data: bytes) -> None:
+        """Parse fully, resolve hardlinks, or refuse with a fixed code."""
+        if len(data) > MAX_BASE_BYTES:
+            self.refuse("base_read_too_large")
+        self.directories: set[str] = set()
+        self.regular: dict[str, str] = {}
+        self.symlinks: dict[str, str] = {}
+        self.hardlinks: dict[str, str] = {}
+        self.expanded = 0
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+                if archive.pax_headers:
+                    self.refuse("base_entry_unsafe")
+                for count, member in enumerate(archive, start=1):
+                    if count > MAX_BASE_ENTRIES:
+                        self.refuse("base_read_too_large")
+                    self.accept(archive, member)
+                if not BuildTransfer.complete_end(data, archive.offset):
+                    self.refuse("base_entry_unsafe")
+        except (tarfile.TarError, EOFError, OSError):
+            self.refuse("base_entry_unsafe")
+        self.entries = self.resolve()
+
+    @staticmethod
+    def refuse(code: str):
+        """Fixed binding failure; no path, content or exception context."""
+        raise CatalogFailure(CatalogPhase.BINDING, code) from None
+
+    def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
+        """Record one directory, regular file or link; everything else refuses."""
+        name = member.name
+        if (
+            member.pax_headers
+            or member.offset_data != member.offset + tarfile.BLOCKSIZE
+            or not WheelArchive.safe(name)
+            or not RuntimeEntry.canonical(name)
+            or posixpath.basename(name).startswith(WHITEOUT_PREFIX)
+            or name in self.directories
+            or name in self.regular
+            or name in self.symlinks
+            or name in self.hardlinks
+        ):
+            self.refuse("base_entry_unsafe")
+        if name in BASE_ENGINE_PATHS and name not in BASE_ENGINE_ALLOWLIST:
+            self.refuse("base_injected_path_unexplained")
+        if member.isdir():
+            self.directories.add(name)
+        elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+            self.regular[name] = self.digest(archive, member)
+        elif member.type == tarfile.SYMTYPE and member.size == 0:
+            self.symlinks[name] = member.linkname
+        elif member.type == tarfile.LNKTYPE and member.size == 0:
+            self.hardlinks[name] = member.linkname
+        else:
+            self.refuse("base_entry_unsafe")
+
+    def digest(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> str:
+        """Stream-hash one regular member within the member and total bounds."""
+        if member.size > MAX_BASE_MEMBER_BYTES:
+            self.refuse("base_read_too_large")
+        self.expanded += member.size
+        if self.expanded > MAX_BASE_BYTES:
+            self.refuse("base_read_too_large")
+        stream = archive.extractfile(member)
+        if stream is None:
+            self.refuse("base_entry_unsafe")
+        digest = hashlib.sha256()
+        size = 0
+        while chunk := stream.read(HASH_CHUNK_BYTES):
+            size += len(chunk)
+            if size > member.size:
+                self.refuse("base_entry_unsafe")
+            digest.update(chunk)
+        if size != member.size:
+            self.refuse("base_entry_unsafe")
+        return digest.hexdigest()
+
+    def resolve(self) -> tuple[RuntimeEntry, ...]:
+        """Closure checks, hardlink resolution and canonical records."""
+        leaves = set(self.regular) | set(self.symlinks) | set(self.hardlinks)
+        if not leaves or WheelArchive.shadowed(leaves | self.directories, leaves):
+            self.refuse("base_entry_unsafe")
+        try:
+            entries = [
+                RuntimeEntry(path=path, kind="regular", sha256=sha, link_target=None)
+                for path, sha in self.regular.items()
+            ]
+            entries += [
+                RuntimeEntry(path=path, kind="symlink", sha256=None, link_target=target)
+                for path, target in self.symlinks.items()
+            ]
+            for path, target in self.hardlinks.items():
+                if target not in self.regular:
+                    # Missing, directory, symlink or hardlink target (no chains).
+                    self.refuse("base_entry_unsafe")
+                entries.append(
+                    RuntimeEntry(
+                        path=path,
+                        kind="hardlink",
+                        sha256=self.regular[target],
+                        link_target=target,
+                    )
+                )
+        except ValidationError:
+            self.refuse("base_entry_unsafe")
+        return tuple(sorted(entries, key=lambda entry: entry.path))
 
 
 class InventoryAttribution:
@@ -517,7 +654,7 @@ class InventoryAttribution:
     @staticmethod
     def refuse(code: str):
         """Fixed binding failure; no diagnostics."""
-        raise CatalogFailure(CatalogPhase.BINDING, code)
+        raise CatalogFailure(CatalogPhase.BINDING, code) from None
 
     def attribute(
         self, wheels: tuple[WheelArchive, ...], inventory: dict[str, bytes]

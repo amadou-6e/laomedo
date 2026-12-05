@@ -1,7 +1,11 @@
 # Base view and builder inputs: next design (G2/G3/G4/G8), fresh Linux only
 
-Status: design proposal only. Initial review `2b7db787` returned REVISE for BB-1 to BB-3; those design corrections and BB-4/BB-5 clarifications are now authored, recheck pending. Nothing here was run, fetched, built or
-inspected. This is not acceptance, approval or authorization.
+Status: design approved by recheck `d836b374` (BB-1 to BB-5 resolved; BB-6/BB-7
+non-blocking). The pure-data `BaseView` reader and the `RuntimeEntry` record
+are now authored as source only. They pass 123 synthetic unit checks with zero skips and the pinned formatter on 13 owned files, but are fully unreviewed;
+the design approval does not cover the code. No R0, R1 or R2 request is
+granted. No resource request, image acquisition, build or native run occurred. This is not
+acceptance, approval or authorization.
 
 **Context:**
 - Manifest pure-data source is approved through `1d80cb85` (reviews `defc79ef`, `6b240009`).

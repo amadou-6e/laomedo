@@ -129,6 +129,17 @@ TRANSFER_INSTALL_ROOT = "root/usr/local/"
 TRANSFER_INSTALL_DIRECTORIES = frozenset({"root", "root/usr", "root/usr/local"})
 TRANSFER_REPORT_NAME = "report.json"
 
+# Base view reader: proposed refusal bounds, not proven by sizing.
+MAX_BASE_BYTES = 1024 * 1024 * 1024
+MAX_BASE_ENTRIES = 200_000
+MAX_BASE_MEMBER_BYTES = 512 * 1024 * 1024
+WHITEOUT_PREFIX = ".wh."
+# Known engine-managed paths; refused unless on the reviewed allowlist (empty).
+BASE_ENGINE_PATHS = frozenset(
+    {".dockerenv", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
+)
+BASE_ENGINE_ALLOWLIST: frozenset[str] = frozenset()
+
 # Page 1 b-tree header page-type byte (sqlite_schema root), which always sits at
 # file offset 100. Expected to hold a b-tree table type before the write; 0xFF is
 # no valid type, so reading the schema must fail in the driver, not as payload.

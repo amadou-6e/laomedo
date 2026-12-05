@@ -29,6 +29,7 @@ PathText = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 WheelFilename = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z0-9_.+!-]{1,250}\.whl$")
 ]
+LinkTarget = Annotated[str, StringConstraints(pattern=r"^[^\x00]{1,4096}$")]
 Origin = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.+!=-]{1,255}$")]
 SAFE_PATH_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-/@~=,"
@@ -317,6 +318,55 @@ class VariantOutcome(BaseModel):
         if self.variant not in VARIANTS:
             raise ValueError("catalog_variant_invalid")
         return self
+
+
+class RuntimeEntry(BaseModel):
+    """One root-relative entry of a base root filesystem, link-aware.
+
+    regular: `sha256` of its bytes, no target. symlink: `link_target` as data
+    (absolute or relative, never followed or normalized), no hash. hardlink:
+    canonical `link_target` naming a regular entry, plus that entry's hash.
+    """
+
+    model_config = STRICT
+
+    path: PathText = Field(description="Canonical root-relative POSIX path.")
+    kind: Literal["regular", "symlink", "hardlink"] = Field(
+        description="Entry kind; fixes which other fields are present."
+    )
+    sha256: Sha256 | None = Field(
+        description="Content hash for regular entries and resolved hardlinks."
+    )
+    link_target: LinkTarget | None = Field(
+        description="Symlink target string, or the hardlink's canonical target."
+    )
+
+    @model_validator(mode="after")
+    def check_kind(self) -> "RuntimeEntry":
+        """Canonical path, and the field closure fixed by `kind`."""
+        if self.kind == "regular":
+            valid = self.sha256 is not None and self.link_target is None
+        elif self.kind == "symlink":
+            valid = self.sha256 is None and self.link_target is not None
+        else:
+            valid = (
+                self.sha256 is not None
+                and self.link_target is not None
+                and self.canonical(self.link_target)
+                and self.link_target != self.path
+            )
+        if not valid or not self.canonical(self.path):
+            raise ValueError("catalog_runtime_entry_invalid")
+        return self
+
+    @staticmethod
+    def canonical(path: str) -> bool:
+        """Relative, no empty/`.`/`..` segment, `FileDigest` character set only."""
+        return (
+            not path.startswith("/")
+            and all(part not in ("", ".", "..") for part in path.split("/"))
+            and set(path) <= SAFE_PATH_CHARACTERS
+        )
 
 
 class WheelInput(BaseModel):
