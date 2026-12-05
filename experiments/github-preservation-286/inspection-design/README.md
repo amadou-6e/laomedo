@@ -39,7 +39,7 @@ reviewed G1 journal or startup gate.
 | File | Object | Responsibility |
 |---|---|---|
 | `maintenance/inspection.py` (new, class-only) | `InstallationInspection` | `inspect(connection, catalog) -> InspectionReport`: the ordered checks in §5. |
-| `maintenance/inspection.py` | `InstallationCatalog` | Trusted expected schema for the pinned native revision (§3). Loaded read-only from a reviewed artifact; never derived from the candidate database. |
+| `maintenance/models.py` | `CatalogObject`, `CatalogForeignKey`, `InstallationCatalog` | Strict trusted expected objects, ordered FK tuples, internal-object rules, native head and default-refuse secret classification. Injected into this core; an artifact loader remains separate. |
 | `maintenance/models.py` | `InspectionRefusal` (str Enum), `TableCount`, `InspectionReport` | Strict, frozen, `extra="forbid"`, `hide_input_in_errors`. Native-free, so launcher imports stay independent. |
 | `maintenance/errors.py` | **none new by default** | Driver or IO failure raises the existing `MaintenanceError` (`operational_maintenance_refused`). A refusal is a report outcome. A subclass is added only if a caller must distinguish an inspection failure, which is not known today. |
 | `maintenance/settings.py` | pinned native revision, count ceiling | Fixed protocol values. |
@@ -110,10 +110,8 @@ bootstrap artifact can establish that.
      SQL: `unrecognized_schema`.
 
    This runs first, so integrity and data reads never process unknown objects.
-2. **`native_version`:** `alembic_version` holds exactly one row equal to the
-   pinned head. Otherwise: `unrecognized_version`.
-3. **`integrity`:** `PRAGMA integrity_check` must be exactly `ok`. Otherwise:
-   `corrupt`.
+2. **`integrity`:** `PRAGMA integrity_check` must be exactly `ok`. Otherwise: `corrupt`.
+3. **`native_version`:** `alembic_version` holds exactly one row equal to the pinned head. Otherwise: `unrecognized_version`.
 4. **`foreign_keys`:** `PRAGMA foreign_key_check` must be empty. Otherwise:
    `foreign_key_violation`. This runs before reference counting, so dangling
    rows are refused first.
