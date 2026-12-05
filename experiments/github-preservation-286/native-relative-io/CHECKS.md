@@ -387,12 +387,10 @@ durability, global journal, preservation/adoption, live private acceptance or ap
 ## Empty-sidecar-v1 source checkpoint (2026-12-04)
 
 Protocol corrections independently approved at `0039b345` by `95ca2a2b`.
-Source was partially authored by the existing Claude implementation conversation;
-both registered subscriptions then returned session-limit errors. Coordinator
-completed inert-test consolidation, docs and local verification preparation.
-Source is **fully unreviewed — reviewer pending**. No native collection exists;
+Source authoring was interrupted; the coordinator completed inert-test consolidation, docs and local verification preparation.
+Source and tests through `c7e16a55` are independently approved by `9acdb3b9`
+and `bf624fcf`. No native collection exists;
 no private profile/database, credential, service or existing installation was used.
-Actual pure-test and formatter results will be recorded after they finish.
 
 Actual coordinator checks of this source checkpoint: Python 3.12.13 fake-only
 unittest discovery passes **140 tests**, 0.277 s, no skips. This includes the
@@ -402,6 +400,4 @@ files, then checks **27 files** unchanged; `git diff --check` passes. These are
 supporting checks only, no SQLite/Windows collection or integration acceptance.
 Coordinator inspected all new runner, model, settings, fake/support and inert-test
 changes; no native primitive or reviewed frozen-copy source was changed.
-Both registered Claude accounts are confirmed exhausted at 21:39 UTC, with
-five-hour resets about 00:20 UTC / 01:20 Berlin on 2026-12-05. Exact-source review
-will remain queued; no synthetic collection until it is approved.
+ET-4 removes operational subscription details from tracked documentation; those belong only in the ignored handoff. ET-5 refreshes review status and removes the superseded pending-check statement. ET-1..3 remain disclosed nonblocking coverage suggestions; no executable change.
