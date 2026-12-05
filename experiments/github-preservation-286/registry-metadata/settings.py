@@ -6,6 +6,7 @@ REFERENCE_LABEL = (
     "@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301"
 )
 ROOT_DIGEST = "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301"
+SHA256_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 AUTH_HOST = "auth.docker.io"
 REGISTRY_HOST = "registry-1.docker.io"
@@ -55,8 +56,6 @@ CONFIG_MEDIA_TYPES = frozenset(
         "application/vnd.docker.container.image.v1+json",
     }
 )
-# Blob responses commonly carry a generic type; the descriptor media type governs.
-CONFIG_CONTENT_TYPES = CONFIG_MEDIA_TYPES | {"application/octet-stream"}
 # Ordinary distributable layers only; recorded as descriptors, never processed.
 LAYER_MEDIA_TYPES = frozenset(
     {

@@ -51,6 +51,7 @@ from settings import (
     ROOT_DIGEST,
     ROOTFS_KEYS,
     SCHEMA_VERSION,
+    SHA256_DIGEST_PATTERN,
     SOCKET_TIMEOUT_SECONDS,
     TOKEN_BODY_MAX,
     TOKEN_CONTENT_TYPES,
@@ -63,7 +64,7 @@ from settings import (
 class StrictJson:
     """Strict decoding and value checks; every failure is a fixed DocumentRefused."""
 
-    _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+    _DIGEST = re.compile(SHA256_DIGEST_PATTERN)
     _MEDIA_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+/-]{0,254}")
 
     @classmethod

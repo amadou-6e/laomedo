@@ -10,9 +10,8 @@ from settings import (
     METADATA_BODY_MAX,
     REFERENCE_LABEL,
     REPOSITORY,
+    SHA256_DIGEST_PATTERN,
 )
-
-_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 
 class Descriptor(BaseModel):
@@ -21,7 +20,7 @@ class Descriptor(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     media_type: str = Field(min_length=1, max_length=255)
-    digest: str = Field(pattern=_DIGEST_PATTERN)
+    digest: str = Field(pattern=SHA256_DIGEST_PATTERN)
     size: int = Field(gt=0, le=LAYER_SIZE_MAX)
 
 
@@ -38,14 +37,14 @@ class RegistryReceipt(BaseModel):
 
     repository: Literal["library/python"] = REPOSITORY
     reference_label: Literal[REFERENCE_LABEL] = REFERENCE_LABEL
-    root_digest: str = Field(pattern=_DIGEST_PATTERN)
+    root_digest: str = Field(pattern=SHA256_DIGEST_PATTERN)
     root_media_type: str = Field(min_length=1, max_length=255)
     manifest: Descriptor
     config: Descriptor
     os: Literal["linux"]
     architecture: Literal["amd64"]
     layers: tuple[Descriptor, ...] = Field(min_length=1, max_length=LAYER_COUNT_MAX)
-    diff_ids: tuple[Annotated[str, Field(pattern=_DIGEST_PATTERN)], ...] = Field(
+    diff_ids: tuple[Annotated[str, Field(pattern=SHA256_DIGEST_PATTERN)], ...] = Field(
         min_length=1, max_length=LAYER_COUNT_MAX
     )
 

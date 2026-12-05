@@ -1,11 +1,21 @@
 # R0 public registry metadata chain (issue 286, experiment)
 
-Status: **source only, independent review pending.** The coordinator inspected
+Status: **source only.** Full source review `ff4a5e5f` approves implementation,
+security, design and tests through `68a60f29`; it read the entire seven-file diff.
+The subsequent single-owner digest-pattern cleanup awaits focused recheck.
+The coordinator inspected
 the source and ran 31 synthetic, fake-HTTP unit tests: all pass. Pinned Black
 26.10.1 formatting and check pass on the six Python files. These checks imported
 the helper and exercised injected fake connections; they made no network request.
 Approving this source does **not** grant an R0 request. A future R0 invocation
 needs its own concrete scope and an outer hard deadline.
+
+**RM-1 host evidence:** the Docker [official allowlist](https://docs.docker.com/desktop/enterprise/allow-list/)
+retrieved on 2026-12-05 lists `https://production.cloudfront.docker.com` for
+“Docker Pull/Push”, alongside `auth.docker.io` and `registry-1.docker.io`.
+This supports the existing host spelling; no host was added. It does not prove
+which CDN an actual request will use. A different redirect still refuses and
+requires a separate scope decision rather than automatic allowlist expansion.
 
 This implements `native-catalog/BASE.md` R0 (BB-1 option (b)) and nothing more.
 It is metadata only. It is not trust in rootfs bytes, an OCI archive parser,
