@@ -349,6 +349,37 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertEqual(prepared.job.host_github, ("issue",))
         self.assertEqual(prepared.host_nodes[0].number, 12)
 
+    def test_account_edges_refuse_instead_of_falling_back_to_host_or_public(self):
+        for kind, choice, public in (
+            ("LaomedoGitHubIssue", "issue_choice", True),
+            ("LaomedoGitHubIssue", "issue_choice", False),
+            ("LaomedoGitHubPR", "pr_choice", False),
+        ):
+            with self.subTest(kind=kind, public=public):
+                graph = deepcopy(self.graph)
+                target = self.node("target", kind, self.records[0])
+                target["data"]["node"]["template"] = {
+                    name: {"value": value}
+                    for name, value in {
+                        "code": self.source,
+                        "repository_url": "https://github.com/owner/repo",
+                        "github_connection": "",
+                        choice: "#12 Selected target",
+                        **({"public_service_only": public} if "Issue" in kind else {}),
+                    }.items()
+                }
+                graph["nodes"].append(target)
+                prepared = self.prepare(graph)
+                if public:
+                    self.assertEqual(prepared.issues[0].number, 12)
+                else:
+                    self.assertEqual(prepared.job.host_github, ("target",))
+                graph["edges"].append(
+                    self.edge("codex", "target", "answer", "github_connection")
+                )
+                with self.assertRaises(ProviderConnectionError):
+                    self.prepare(graph)
+
     def test_saved_read_may_feed_configured_host_target_without_backend_substitution(
         self,
     ):
