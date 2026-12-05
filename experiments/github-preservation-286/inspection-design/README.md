@@ -1,181 +1,249 @@
 # A1 design: read-only inspection and admission of an installation (#286)
 
-**Status:** design only. No code, tests or execution. Fully unreviewed, reviewer
-pending. Useful under v2 or v3: it chooses no publication mechanism, does not
-pre-empt owner question B1, and changes no contract or production code.
+**Status:** design only, corrected after coordinator issues on `cc3f58b0`. No
+code, tests or execution. Fully unreviewed, reviewer pending, no approval. Useful
+under v2 or v3; it does not answer B1 and changes no publication, journal or
+contract decision.
 
-**Sources read for this design:**
-- `AGENTS.md`
-- `.local/claude-preservation-output/minimum-completion-roadmap.md`
-- `.local/claude-preservation-input/CANONICAL-PRESERVATION-EXCERPT.md`
-- all six production copies listed in
-  `.local/claude-preservation-input/production-inspection-context/source-map.json`
-  (revision `84c1e623`): `storage-schema.py`, `storage-service.py`,
-  `storage-settings.py`, `maintenance-models.py` and `maintenance-README.md` in
-  full, plus the function list of `maintenance-utils.py`
+**Sources read:**
+- `AGENTS.md`, `minimum-completion-roadmap.md`, `CANONICAL-PRESERVATION-EXCERPT.md`
+- `production-inspection-context/` (copies of production `84c1e623`):
+  - read in full: `storage-schema.py`, `storage-service.py`,
+    `storage-settings.py`, `maintenance-models.py`, `maintenance-README.md`,
+    `maintenance-errors.py`
+  - function list only: `maintenance-utils.py`
+  - not read: `storage-errors.py`; its summary below comes from the coordinator
+- `native-inspection-context/` (pinned native `fec71dca`, exported by Git):
+  - read in full: `source-map.json`, `migration-heads.json`, models `__init__.py`
+  - targeted greps only: folder model (`auth_settings`), deployment-provider
+    model, SSO model, `alembic/env.py`
+  - not opened: variable, MCP-server and `DatabaseService` copies; Q4 relies on
+    the coordinator's summary for those
 
-**Not read:** the original production files, `maintenance/journal.py`,
-`maintenance/errors.py`, `maintenance/settings.py`, `operational_storage/errors.py`,
-and any Langflow native source. Statements about those are marked as questions.
+**Not read:** any original or installed file. The migration head is the
+coordinator's AST analysis of pinned source, not a stamp seen on a database.
 
 ## 1. Scope and gate
 
-A1 serves G3, the concrete report the owner needs before any personal apply. It
-is also the admission step of a future prepare phase. It is **not** apply code
-and needs no journal change; it does not modify the existing G1 journal and
-startup gate.
-- **Inspection does no IO of its own.** It receives an already-admitted
-  read-only connection to an owned synthetic installation or verified data-only
-  copy, plus the trusted canonical catalog.
-- It performs no path handling, file probes, custody or recovery, and makes no
-  exclusion claim.
+A1 serves G3, the concrete report before any personal apply, and the admission
+step of a future prepare phase. It is not apply code. It does not modify the
+reviewed G1 journal or startup gate.
+- Inspection opens **no files and no connections** and issues no DDL. It
+  performs read-only SQL **only through a connection the caller has already
+  admitted**, to an owned synthetic installation or a verified data-only copy.
+- Provenance, custody, exclusion and recovery are outside its scope.
 - There is no command, CLI or personal run in this block.
 
-## 2. Owners and nomenclature (production, under the existing maintenance package)
+## 2. Owners and nomenclature (production, existing maintenance package)
 
 | File | Object | Responsibility |
 |---|---|---|
-| `maintenance/inspection.py` (new, class-only) | `InstallationInspection` | `inspect(connection, catalog) -> InspectionReport`: the ordered checks in §4. It never writes, creates schema or opens files. |
-| `maintenance/inspection.py` | `InstallationCatalog` | `from_native()`: loads the pinned native metadata lazily, inside the inspection call only, never at launcher import. It exposes the canonical table/index DDL, the full FK graph, and the operational/identity membership from `operational_storage.settings`. |
-| `maintenance/models.py` | `InspectionRefusal` (str Enum), `TableCount`, `InspectionReport` | Strict, frozen, `extra="forbid"`, `hide_input_in_errors`. Native-free, like the existing journal models. |
-| `maintenance/errors.py` | `InspectionError(MaintenanceError)` | Fixed code for programming, IO or driver failure. A refusal is a report outcome, not an exception. |
-| `maintenance/settings.py` | refusal codes / count ceiling | Fixed protocol values only. |
+| `maintenance/inspection.py` (new, class-only) | `InstallationInspection` | `inspect(connection, catalog) -> InspectionReport`: the ordered checks in §5. |
+| `maintenance/inspection.py` | `InstallationCatalog` | Trusted expected schema for the pinned native revision (§3). Loaded read-only from a reviewed artifact; never derived from the candidate database. |
+| `maintenance/models.py` | `InspectionRefusal` (str Enum), `TableCount`, `InspectionReport` | Strict, frozen, `extra="forbid"`, `hide_input_in_errors`. Native-free, so launcher imports stay independent. |
+| `maintenance/errors.py` | **none new by default** | Driver or IO failure raises the existing `MaintenanceError` (`operational_maintenance_refused`). A refusal is a report outcome. A subclass is added only if a caller must distinguish an inspection failure, which is not known today. |
+| `maintenance/settings.py` | pinned native revision, count ceiling | Fixed protocol values. |
 
-**Reuse, no duplication:**
-- `OperationalSchema` stays the single owner of DDL rendering and of the
-  reviewed constraint-order tolerance.
-  - Proposed production change: promote `_matches_table` to a documented public
-    `OperationalSchema.matches_table(table, actual, dialect)`, unchanged in
-    behaviour.
-  - Inspection then calls it instead of copying it.
-  - `prepare` and `build` are **not** called: `prepare` may `create_all`, and
-    `build` drops cross-store FKs.
-- Existing `detect_existing` and `preflight` stay unchanged. They answer a
-  narrower startup question.
+`OperationalSchema` remains the single owner of **operations** DDL comparison.
+- Proposed small production change: make `_matches_table` a documented public
+  `matches_table`, with unchanged behaviour, for use on operations tables only.
+- It does not own the full identity/native DDL today. `prepare`/`create_all` and
+  `build` are never used on a candidate database.
+- `detect_existing` and `preflight` stay unchanged.
 
-## 3. Preconditions owned by the caller (not proved here)
+## 3. Trusted catalog: the remaining real gap
 
-- **Sidecar names checked first.** Before any SQLite connect, the IO caller
-  observes `flow.db-journal`, `-wal` and `-shm` by exact name and records each
-  as absent or present.
-  - An unknown or unreadable result refuses with `sidecar_present_or_unknown`.
+Model metadata is **not** proof of the migrated SQLite DDL. The pinned
+`DeploymentProviderAccount` source states that a CHECK constraint is defined by
+an Alembic migration, not by class metadata. Comparing `CreateTable(metadata)`
+with a real database could therefore refuse valid installations, or recognize
+the wrong DDL.
+
+Proposed catalog, which still needs its own design and review:
+- **Source:** one reviewed artifact listing every `sqlite_schema` row (type,
+  name, tbl_name, normalized SQL) and every FK constraint tuple. It is produced
+  separately, from a **fresh bootstrap of the pinned native version run through
+  its own migrations to head `386662af02e9`**, in a disposable environment.
+- **Retained:** the artifact plus its provenance (pinned revision, method).
+  Inspection only reads it; no migration ever runs during inspection.
+- **The special `alembic_version` table:** admitted explicitly with exactly one
+  row equal to the pinned head, even though model metadata does not list it.
+- **Still open (concrete):** who builds the artifact, under what reviewed
+  harness, how SQL text is normalized, and how operations-table entries are
+  checked against `OperationalSchema` so there are not two owners.
+
+**Native tables outside production membership.** The pinned models `__init__`
+exports tables in neither `OPERATIONAL_TABLES` nor `IDENTITY_TABLES`, for
+example: `a2a`, `deployment`, `file`, `flow_version`,
+`flow_version_deployment_attachment`, `ingestion_run`, `knowledge_base`,
+`memory_base*`, `message_ingestion_record`.
+Their table names come from the catalog, not from these class names. Such
+tables:
+- are recognized if their DDL matches the catalog
+- are never dropped or reclassified
+- remain in the full backup
+- if **populated**, refuse with `unsupported_populated_table` until a
+  separately selected handling scope exists
+
+Reading registry names does not prove the runtime catalog is complete. Only the
+bootstrap artifact can establish that.
+
+## 4. Preconditions owned by the caller (not proved here)
+
+- **Sidecar names before connect.** The caller observes `flow.db-journal`,
+  `-wal` and `-shm` by exact name before any SQLite connect.
+  - Unknown, unreadable or present: refuse with `sidecar_present_or_unknown`.
   - A permission error is never treated as absence.
-  - SQLite is never asked to open a database with an unclassified hot journal or
-    WAL.
-- **Connection mode.** `mode=ro`, with no `immutable` or `nolock`, no ATTACH and
-  no extensions. `PRAGMA temp_store=MEMORY` is applied first, as in the reviewed
-  frozen-copy helper. `foreign_keys` setting is irrelevant to read-only checks.
-- **Limit:** even a read-only SQLite connection can create, read or touch
-  sidecars, especially in WAL mode, and takes shared locks. Nothing here shows
-  that host writes are impossible. A personal run would need the G2 exclusion
-  first.
+  - SQLite never opens a database with an unclassified hot journal or WAL.
+- **Connection mode.** `mode=ro`; no `immutable`/`nolock`, ATTACH, extensions or
+  `load_extension`. `temp_store=MEMORY` first, as in frozen-copy.
+- **Limit:** a read-only SQLite connection can still create or touch sidecars
+  and takes locks. Nothing here shows that host writes are impossible; a
+  personal run needs the G2 exclusion first.
 
-## 4. Ordered checks (first refusal wins; stop, no partial admission)
+## 5. Ordered checks (first refusal wins; no partial admission)
 
-1. **`integrity`:** `PRAGMA integrity_check` must be exactly `ok`.
-   - Otherwise: `corrupt`.
-2. **`schema`:** read every `sqlite_schema` row, of type
-   `table/index/view/trigger`, including rows with `sql IS NULL`.
-   - **Expected:** all canonical native tables, each matching through
-     `matches_table`, plus the exact `CreateIndex` text for canonical indexes.
-   - **Any view or trigger, extra table, missing table or mismatching DDL:**
-     `unrecognized_schema`, or `extra_objects` for an extra name.
-   - **SQLite-internal names** (`sqlite_sequence`, `sqlite_stat1`, autoindexes):
-     admitted only when the canonical DDL implies them. Otherwise refused (Q3).
-3. **`native_version`:** the migration revision table must hold exactly the
-   pinned native head revision.
-   - Otherwise: `unrecognized_version`.
-   - The location of this table and head is an open question (Q1).
-4. **`foreign_keys`:** `PRAGMA foreign_key_check` must be empty.
-   - Otherwise: `foreign_key_violation`.
-5. **`incoming_references`:** from the **full** canonical FK graph, which must
-   come from all native tables, not the cloned operational subset: for every
-   column in a non-operational table that references an operational table,
-   count rows where the column is non-NULL.
-   - Any count above zero: `incoming_operational_reference`.
-   - Definitional edges are inventoried. Only **populated** edges refuse.
-6. **`project_authentication`:** refuse with `project_authentication_present` if
-   any `folder` row has populated `auth_settings`.
-   - Production `provision_owner` refuses a truthy `folder.auth_settings`, but
-     its canonical empty SQL serialization (`NULL`, `'null'`, `'{}'`?) is not in
-     the read sources (Q2).
-   - Until Q2 is answered, any non-NULL value refuses. That is conservative and
-     may over-refuse.
-7. **`secret_configuration`:** refuse unclassified secret-bearing configuration
-   (Q4). Inspection never selects value columns; it may count rows only.
-8. **`counts`:** a `COUNT(*)` per canonical allowlisted table name.
+1. **`objects`:** read every `sqlite_schema` row before touching any data.
+   - Any name or type absent from the catalog (view, trigger, virtual table,
+     extra table/index): `extra_objects`.
+   - A missing catalog object, or SQL differing from the catalog's normalized
+     SQL: `unrecognized_schema`.
 
-**Never:** populate, DDL, migrations, `VACUUM`, ATTACH, extensions, or value
-selection beyond step 6's emptiness predicate.
+   This runs first, so integrity and data reads never process unknown objects.
+2. **`native_version`:** `alembic_version` holds exactly one row equal to the
+   pinned head. Otherwise: `unrecognized_version`.
+3. **`integrity`:** `PRAGMA integrity_check` must be exactly `ok`. Otherwise:
+   `corrupt`.
+4. **`foreign_keys`:** `PRAGMA foreign_key_check` must be empty. Otherwise:
+   `foreign_key_violation`. This runs before reference counting, so dangling
+   rows are refused first.
+5. **`incoming_references`:** for every catalog FK constraint whose child table
+   is not operational and whose parent is operational, count child rows where
+   **every** column of the composite key is non-NULL. That is exactly when
+   SQLite enforces the constraint.
+   - Per-column counts are never treated as independent claims.
+   - Count above zero: `incoming_operational_reference`.
+6. **`project_authentication`:** a `folder` row is empty only if `auth_settings`
+   is SQL `NULL`, the valid JSON `null`, or a valid empty JSON object. Pinned
+   source declares `Column(JSON, nullable=True)`, default `None`, and the
+   SQLAlchemy JSON type stores Python `None` as JSON `null` by default.
+   - The predicate uses nested `CASE`, because SQLite does not promise
+     `AND`/`OR` evaluation order. JSON functions run only inside the
+     `json_valid` branch:
 
-**Classification:** inspection does not classify flow, variable or provider
-contents. Operational versus identity membership comes only from production
-`OPERATIONAL_TABLES` / `IDENTITY_TABLES`. Variables, providers and accounts are
-identity rows preserved unchanged by the backup. Their secret semantics are Q4,
-not assumed.
+     ```sql
+     CASE
+       WHEN auth_settings IS NULL THEN 1
+       WHEN typeof(auth_settings) <> 'text' THEN 0
+       WHEN json_valid(auth_settings) THEN
+         CASE WHEN json(auth_settings) IN ('null', '{}') THEN 1 ELSE 0 END
+       ELSE 0
+     END
+     ```
 
-## 5. Report (safe output)
+     `json()` minifies valid text, so whitespace variants of `null`/`{}`
+     compare equal. A column value stored as SQLite BLOB/JSONB, or a non-text
+     storage class, is an open edge for the acceptance test, not assumed empty.
+   - Any other row: `project_authentication_present`. That covers malformed
+     JSON, a list, a scalar or a non-empty object.
+   - Only a count is fetched, never the value. No truthiness or coercion.
+7. **`secret_configuration`** (Q4, still incomplete):
+   - Schema-known secret-bearing identity tables stay preserved: `variable`
+     (encrypted value), `apikey`, `deployment_provider_account` (encrypted
+     `api_key`), `sso_config` (encrypted client secret), `mcp_server` (config
+     JSON).
+   - Inspection counts rows only. It never reads values or the vault, and
+     decrypts nothing.
+   - Counting does **not** classify them. Each populated table or column needs
+     an explicit decision (preserved-in-identity vs refuse) from a canonical
+     source. Until then, populated **unclassified** secret-bearing tables
+     refuse: `secret_configuration_unclassified`.
+8. **`unsupported_populated_table`:** see §3.
+9. **`counts`:** `COUNT(*)` per catalog table name.
+
+**Never:** populate, DDL, migrations, `create_all`, `VACUUM`, ATTACH,
+extensions, or value selection beyond the step-6 emptiness predicate. The
+populated project-auth and incoming-reference requirements are never waived.
+
+## 6. Report
 
 `InspectionReport`:
 - `version: Literal[1]`
 - `status: admitted | refused`
 - `refusal: InspectionRefusal | None`
-- `native_revision`: the recognized revision label only when it equals the
-  pinned head, else None
-- `tables: tuple[TableCount, ...]`, ordered by name; each `name` is restricted to
-  the catalog allowlist and `rows` is an int in `0..2^63-1`
-- `migration_ready` / apply authority: absent
+- `native_revision`: the pinned head label, only when recognized
+- `tables: tuple[TableCount, ...]`, ordered; each `name` is restricted to the
+  catalog and `rows` is an int in `0..2^63-1`
+- no apply or migration-readiness field
 
 **Never included:** profile or user IDs, names, hashes, messages, keys,
-credential references, file paths, SQL text or row values. Refusals name only the
-fixed code and, where safe, one allowlisted table name. An admitted report means
-"recognized at inspection time", not custody, exclusion or permission.
+credential references, paths, SQL text or row values. "Admitted" means
+recognized at inspection time only.
 
-## 6. Acceptance tests (production concern tests; synthetic temp files only)
+## 7. Tests
 
-Fixtures are built in the test from the canonical catalog (`create_all` into a
-fresh temp file), plus literal non-secret rows. Expected outcomes are literal
-codes and counts, not computed by the inspector.
+**(a) Logic tests (pure, fast):** a fake connection and a literal miniature
+catalog, with literal expected codes:
+- rule order: objects before integrity, dangling FK before incoming references
+- the composite-key rule (partially NULL keys excluded)
+- report privacy and strictness (no bool counts, no unknown names)
+- the `auth_settings` matrix:
 
-| Fixture | Expected |
-|---|---|
-| clean current schema, literal rows | `admitted`, literal per-table counts |
-| extra column on one table | `unrecognized_schema` |
-| extra view / trigger / table | `extra_objects` |
-| page-corrupted copy | `corrupt` |
-| dangling FK row (inserted with FK enforcement off) | `foreign_key_violation` |
-| populated incoming reference to `flow` | `incoming_operational_reference` (only if the canonical graph has such an edge; otherwise state that) |
-| populated `folder.auth_settings` with a private sentinel | `project_authentication_present` |
-| unrecognized or old revision | `unrecognized_version` |
-| configuration fixture (after Q4) | `secret_configuration` |
+  | Value | Expected |
+  |---|---|
+  | SQL `NULL` | empty |
+  | `'null'` | empty |
+  | `'{}'` | empty |
+  | `'{"x":1}'` | refused |
+  | malformed `'{'` | refused, without a `json_type` error |
+  | `'[]'` | refused |
+  | `'1'` | refused |
 
-**Each test also asserts:**
-- the file bytes are unchanged (a test-only digest), and no file is created
-  besides SQLite's own transient sidecars, which are disclosed
-- no private sentinel string appears in the report, `repr` or the error text
-- report fields are strict: no bool for counts, no unknown table names
+**(b) Acceptance tests (required before relying on A1):** a fresh installation
+bootstrapped by the **pinned native version and its migrations** into a temp
+file. `create_all(metadata)` is explicitly insufficient. Variants are derived
+from copies of it:
+- extra view/trigger/table
+- altered DDL
+- wrong or missing `alembic_version`
+- a corrupted page
+- a dangling FK
+- a populated incoming composite reference (only if the catalog has such an
+  edge; otherwise this is stated as absent)
+- populated `auth_settings`
+- a populated unsupported table
+- a populated unclassified secret table
 
-Production tests never import `exp`. Any native/Windows harness or evidence
-stays on `exp`.
+Each test asserts unchanged file bytes (test-only digest), disclosed SQLite
+sidecar effects, and no private sentinel in the report, `repr` or the error.
+Production tests never import `exp`.
 
-## 7. Blocking unknowns (design incomplete until answered from canonical source)
+## 8. Resolved and remaining questions
 
-- **Q1** Native version: which native module and table hold the migration
-  revision (expected: Alembic `alembic_version` and the packaged head)? How does
-  production pin the native version today?
-- **Q2** `folder.auth_settings`: its column type, and the canonical
-  serialization of "empty" (Langflow `Folder` model).
-- **Q3** Full native table set: does importing the native models used by
-  `OperationalSchema.build` register **every** native table in
-  `SQLModel.metadata`? If not, which module imports all models? Without that,
-  the full FK graph and extra-table refusal are unsound.
-- **Q4** Secret-bearing configuration: which identity tables or columns hold
-  secrets or credential references, and which are canonically classified
-  (`variable`, `mcp_server`, `deployment_provider_account`, `sso_config`,
-  `apikey`)? Which existing production or spec file defines the classification?
-- **Q5** Does `operational_storage/errors.py` or `maintenance/errors.py` already
-  provide a suitable base and code catalogue? Not read here.
+- **Q1, resolved as reported analysis:** `alembic_version`; single pinned head
+  `386662af02e9` (119 files, no orphans or duplicates). It still needs a
+  database-level check against the bootstrap artifact.
+- **Q2, resolved:** JSON column, nullable, `None` stored as JSON `null`;
+  predicate in §5 step 6.
+- **Q3, open:** the full catalog needs the migrated bootstrap artifact (§3).
+  Registry names are not proof.
+- **Q4, open:** a minimal classification of each secret-bearing identity table
+  (preserve vs refuse) from a canonical source. Its exact owner is unknown; the
+  coordinator should name the spec or production file that classifies them.
+- **Q5, resolved:** reuse `MaintenanceError`; no new exception by default.
+- **New:** the catalog artifact's builder, normalization and review (§3).
 
 Global status is unchanged: exclusion, old launcher, mappings, P3–P8, existing
-sidecars, durable journal evidence, B1 and adoption all remain open. A1 admits
+sidecars, durable journal evidence, B1 and adoption remain open. A1 admits
 nothing for apply.
+
+Coordinator admission limits: catalog normalization may only remove surrounding
+SQL whitespace and normalize CRLF to LF. Do not collapse whitespace inside SQL
+or literals, strip quoting, drop constraints or rewrite expressions. Any further
+constraint-order tolerance requires the existing owner's exact proven fragment
+comparison and explicit artifact checks, never a generic SQL normalizer. The
+catalog builder is not implemented or approved by this design. A reviewed
+fresh-native bootstrap artifact and explicit secret/config classification remain
+prerequisites before relying on an admitted inspection; no missing catalog may
+be filled from the candidate database. BLOB/JSONB authentication settings are a
+required negative fixture, as are composite-FK tuples with a NULL component.
