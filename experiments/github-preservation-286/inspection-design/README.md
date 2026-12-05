@@ -237,7 +237,7 @@ sidecars, durable journal evidence, B1 and adoption remain open. A1 admits
 nothing for apply.
 
 Coordinator admission limits: catalog normalization may only remove surrounding
-SQL whitespace and normalize CRLF to LF. Do not collapse whitespace inside SQL
+SQL whitespace ONLY. Do not normalize CRLF inside SQL: a quoted default or CHECK literal may contain significant line endings. Do not collapse whitespace inside SQL
 or literals, strip quoting, drop constraints or rewrite expressions. Any further
 constraint-order tolerance requires the existing owner's exact proven fragment
 comparison and explicit artifact checks, never a generic SQL normalizer. The
@@ -246,3 +246,37 @@ fresh-native bootstrap artifact and explicit secret/config classification remain
 prerequisites before relying on an admitted inspection; no missing catalog may
 be filled from the candidate database. BLOB/JSONB authentication settings are a
 required negative fixture, as are composite-FK tuples with a NULL component.
+
+## Core authoring correction after review 11e5b774 (A1-1..5)
+
+- A1-1: there is no generic `sqlite_*` exemption. Catalog objects include exact
+  `(type, name, tbl_name, sql)` tuples. Each `sqlite_autoindex_*` must match its
+  exact catalog name and parent and have SQL NULL. No guessed numbering or
+  missing/extra autoindex is accepted.
+- `sqlite_sequence` is admitted only when the catalog explicitly names at least
+  one canonical AUTOINCREMENT table and includes its exact sequence-table DDL.
+  It is then required, including before the first insert. SQLite creates the
+  TABLE on AUTOINCREMENT-table creation; a sequence ROW is created on first
+  write. See [SQLite AUTOINCREMENT](https://www.sqlite.org/autoinc.html).
+  Its data is internal preserved state, not an unsupported application table;
+  inspection never rewrites it or selects its name/sequence values.
+- All `sqlite_stat*` and every other `sqlite_*` object are refused in this core,
+  even if a proposed catalog lists them. A catalog builder finding such objects
+  must stop rather than omit them. Supporting analyzed schemas is future scope.
+- A1-2: recognized means exactly the separately reviewed fresh pinned bootstrap
+  artifact. Other history paths require their own reviewed artifact; neither an
+  equal head stamp nor a generic SQL normalizer can admit them automatically.
+- A1-3/Q4: no preserve-or-refuse classification is inferred. Missing secret
+  classification defaults to refusal of populated records. Structured secret
+  configuration inside operational `flow.data` must also be classified before
+  the data can move to a worker-readable store; the table-only examples above
+  do not prove this. The production artifact/classification remains incomplete.
+- A1-4: catalog identifiers must match `[A-Za-z_][A-Za-z0-9_]*`; quote each
+  admitted identifier uniformly with double quotes. Never interpolate SQL
+  fragments from identifiers or the candidate. Strict non-bool counts are bounded.
+- A1-5: run integrity after schema inventory and before reading native-version
+  data; any driver failure still yields the existing safe MaintenanceError.
+- Only the injected-catalog logic core may be authored after focused design
+  approval: native-free strict models, inspector and fake/literal tests. No
+  artifact builder, production catalog, caller, CLI or personal run is included.
+  No helper-publicization or existing journal change is needed for this core.
