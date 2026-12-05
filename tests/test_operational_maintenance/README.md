@@ -11,6 +11,16 @@ wheel unittest discovery. Windows journal IO requires the runner extra's pywin32
 POSIX uses its standard-library permission/lock primitives. No tests run models,
 access a vault, stop services or modify a personal installation.
 
+`test_inspection.py` protects the injected-catalog inspection core. Literal fake
+connections pin check order, safe driver-failure handling and strict models;
+memory-only `sqlite3.connect(":memory:")` fixtures with `temp_store=MEMORY` and
+hand-written miniature schemas exercise the actual SQL (JSON emptiness, BLOB
+refusal, composite FK NULLs, dangling/incoming rows, unknown and internal
+objects, version and default-refusing classification). They use no disk
+database, extension, ATTACH, migration or native Langflow, and are not native
+bootstrap, exclusion or personal-data acceptance. JSON/BLOB assertions report
+`sqlite3.sqlite_version`.
+
 Run `python -m unittest discover -s tests/test_operational_maintenance -t tests -v`
 with the installed wheel and `tests` on the module path. For source development
 use `PYTHONPATH=src;tests` on Windows (`src:tests` on POSIX). Native catalog launch
