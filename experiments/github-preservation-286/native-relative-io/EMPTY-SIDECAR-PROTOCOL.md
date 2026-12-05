@@ -1,6 +1,6 @@
 # Empty-sidecar-v1 synthetic protocol: fresh zero-byte -wal/-shm beside a rollback main
 
-**Status:** protocol approved through `0039b345` (95ca2a2b; ES-1..6 fixed). Source and pure tests through `c7e16a55` are independently approved by `9acdb3b9` and `bf624fcf`; the single collection is retained in `empty-sidecar-observations-v1.json` with evidence review pending. Native collection may follow only after the
+**Status:** protocol approved through `0039b345` (95ca2a2b; ES-1..6 fixed). Source and pure tests through `c7e16a55` are independently approved by `9acdb3b9` and `bf624fcf`; the single collection is retained in `empty-sidecar-observations-v1.json` with narrow evidence interpretation approved through `ee473541` by `f9386107`. Native collection may follow only after the
 coordinator has inspected the source and an independent source review has
 approved it.
 

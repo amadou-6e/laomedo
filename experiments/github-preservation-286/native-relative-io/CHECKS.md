@@ -389,7 +389,7 @@ durability, global journal, preservation/adoption, live private acceptance or ap
 Protocol corrections independently approved at `0039b345` by `95ca2a2b`.
 Source authoring was interrupted; the coordinator completed inert-test consolidation, docs and local verification preparation.
 Source and tests through `c7e16a55` are independently approved by `9acdb3b9`
-and `bf624fcf`. No native collection exists;
+and `bf624fcf` (approval recorded later). At this source checkpoint, no native collection existed;
 no private profile/database, credential, service or existing installation was used.
 
 Actual coordinator checks of this source checkpoint: Python 3.12.13 fake-only
@@ -428,4 +428,4 @@ only and both raw/normalized observation hashes. All comparisons match.
 This is source reproducibility, not authentication or custody. No existing app
 state, real profile database, credentials, Agent run or GitHub operation was used.
 ET-4/ET-5 documentation corrections are included; no executable changed after
-review. Independent evidence and focused documentation recheck are pending.
+review. Independent evidence review `f9386107` approves the narrow interpretation through `ee473541`; ET-4/ET-5 are verified fixed. EV-1 status refreshed; EV-2 hashes were consistency-checked, not independently recomputed; EV-3 private-state exclusion follows approved code paths, not artifact-only proof.

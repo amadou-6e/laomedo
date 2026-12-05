@@ -292,7 +292,7 @@ remaining settings/tests review and normalization clarification pending. This do
 ## Empty-sidecar rollback experiment
 
 `EMPTY-SIDECAR-PROTOCOL.md` is independently approved through `0039b345`
-(review `95ca2a2b`, ES-1..6 closed). Source and tests through `c7e16a55` are independently approved by `9acdb3b9` and `bf624fcf`. The single collection is retained in `empty-sidecar-observations-v1.json`; narrow evidence review is pending.
+(review `95ca2a2b`, ES-1..6 closed). Source and tests through `c7e16a55` are independently approved by `9acdb3b9` and `bf624fcf`. The single collection is retained in `empty-sidecar-observations-v1.json`; narrow evidence interpretation is approved through `ee473541` by `f9386107`.
 It is an isolated experiment, never imported by production or the custody engine.
 
 | Defining module | Object | Methods and outcomes |
