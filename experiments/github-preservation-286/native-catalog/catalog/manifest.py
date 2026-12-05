@@ -428,13 +428,17 @@ class BuildTransfer:
     @staticmethod
     def complete_end(data: bytes, offset: int) -> bool:
         """Block aligned, offset in range, and a zero-only tail of two+ blocks."""
-        tail = data[offset:]
-        return not (
+        if (
             len(data) % tarfile.BLOCKSIZE
             or not 0 < offset <= len(data)
-            or len(tail) < 2 * tarfile.BLOCKSIZE
-            or tail.count(0) != len(tail)
-        )
+            or len(data) - offset < 2 * tarfile.BLOCKSIZE
+        ):
+            return False
+        for start in range(offset, len(data), HASH_CHUNK_BYTES):
+            chunk = data[start : start + HASH_CHUNK_BYTES]
+            if chunk.count(0) != len(chunk):
+                return False
+        return True
 
     def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
         """Admit one directory or regular file by the builder protocol.
@@ -531,7 +535,7 @@ class BaseView:
             member.pax_headers
             or member.offset_data != member.offset + tarfile.BLOCKSIZE
             or not WheelArchive.safe(name)
-            or not RuntimeEntry.canonical(name)
+            or not FileDigest.canonical(name)
             or posixpath.basename(name).startswith(WHITEOUT_PREFIX)
             or name in self.directories
             or name in self.regular

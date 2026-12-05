@@ -47,14 +47,18 @@ class FileDigest(BaseModel):
     @model_validator(mode="after")
     def check_path(self) -> "FileDigest":
         """Refuse absolute, traversal, empty-segment and unusual paths."""
-        parts = self.path.split("/")
-        if (
-            self.path.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)
-            or not set(self.path) <= SAFE_PATH_CHARACTERS
-        ):
+        if not self.canonical(self.path):
             raise ValueError("catalog_path_invalid")
         return self
+
+    @staticmethod
+    def canonical(path: str) -> bool:
+        """Relative POSIX path with safe characters and no empty/dot segments."""
+        return (
+            not path.startswith("/")
+            and all(part not in ("", ".", "..") for part in path.split("/"))
+            and set(path) <= SAFE_PATH_CHARACTERS
+        )
 
 
 class FileSet(BaseModel):
@@ -352,21 +356,12 @@ class RuntimeEntry(BaseModel):
             valid = (
                 self.sha256 is not None
                 and self.link_target is not None
-                and self.canonical(self.link_target)
+                and FileDigest.canonical(self.link_target)
                 and self.link_target != self.path
             )
-        if not valid or not self.canonical(self.path):
+        if not valid or not FileDigest.canonical(self.path):
             raise ValueError("catalog_runtime_entry_invalid")
         return self
-
-    @staticmethod
-    def canonical(path: str) -> bool:
-        """Relative, no empty/`.`/`..` segment, `FileDigest` character set only."""
-        return (
-            not path.startswith("/")
-            and all(part not in ("", ".", "..") for part in path.split("/"))
-            and set(path) <= SAFE_PATH_CHARACTERS
-        )
 
 
 class WheelInput(BaseModel):

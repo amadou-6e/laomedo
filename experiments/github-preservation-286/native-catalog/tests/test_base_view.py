@@ -158,6 +158,12 @@ class TestBaseViewRefusals(BaseViewAssertions):
                 else:
                     self.fail("Malformed input must refuse")
 
+    def test_padding_is_checked_across_bounded_chunks(self):
+        raw = Synthetic.tar([("f", b"1")])
+        with mock.patch("catalog.manifest.HASH_CHUNK_BYTES", 512):
+            self.assertEqual(BaseView(raw).entries[0].path, "f")
+            self.assert_code("base_entry_unsafe", raw[:-512] + b"X" + bytes(511))
+
     def test_unsafe_names_duplicates_and_shadowing(self):
         for entries in (
             [("./a", b"1")],
@@ -198,6 +204,7 @@ class TestBaseViewRefusals(BaseViewAssertions):
             [("f", b"1"), BaseArchive.link("a", "/f", tarfile.LNKTYPE)],
             [("f", b"1"), BaseArchive.link("a", "a", tarfile.LNKTYPE)],
             [("f", b"1"), BaseArchive.link("l", "")],
+            [("f", b"1"), BaseArchive.link("l", "bad\udcff")],
         ):
             with self.subTest(entries=[entry[0] for entry in entries]):
                 self.assert_code("base_entry_unsafe", Synthetic.tar(entries))
@@ -223,6 +230,9 @@ class TestBaseViewRefusals(BaseViewAssertions):
             ),
             Synthetic.tar([("f", b"1"), BaseArchive.special("pipe", tarfile.FIFOTYPE)]),
             Synthetic.tar([("f", b"1"), BaseArchive.special("c", tarfile.CONTTYPE)]),
+            Synthetic.tar(
+                [("f", b"1"), BaseArchive.special("s", tarfile.GNUTYPE_SPARSE)]
+            ),
             Synthetic.tar([(long_name, b"1")], fmt=tarfile.GNU_FORMAT),
             Synthetic.tar([(long_name, b"1")], fmt=tarfile.PAX_FORMAT),
             Synthetic.tar([("f", b"1")], mode="w:gz"),

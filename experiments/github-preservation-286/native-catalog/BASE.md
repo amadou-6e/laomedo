@@ -2,7 +2,7 @@
 
 Status: design approved by recheck `d836b374` (BB-1 to BB-5 resolved; BB-6/BB-7
 non-blocking). The pure-data `BaseView` reader and the `RuntimeEntry` record
-are now authored as source only. They pass 123 synthetic unit checks with zero skips and the pinned formatter on 13 owned files, but are fully unreviewed;
+are now authored as source only. Initial source review `8a293315` approves the reader through `c27bd295`. Subsequent shared-path and bounded-trailer refinements pass 124 synthetic unit checks and the pinned formatter on 13 owned files; focused recheck is pending;
 the design approval does not cover the code. No R0, R1 or R2 request is
 granted. No resource request, image acquisition, build or native run occurred. This is not
 acceptance, approval or authorization.

@@ -264,11 +264,11 @@ Boundaries and limits:
   outside the `FileDigest` character set.
 - Still open: whether pip actually installs RECORD signature members (G4).
 
-## Base view reader (unit checked, fully unreviewed)
+## Base view reader (initial source approved; refinement recheck pending)
 
 Status: the BASE.md design was approved by recheck `d836b374`
 (`995b28`→`495ada6`). That approval covers the design and authoring of this
-block only, **not this code**. The coordinator inspected the full new source/test delta and ran 123 unit tests on synthetic in-memory archives and existing fake boundaries: all passed, with zero skips, in 0.265s. Pinned Black 26.10.1 format and no-cache check pass on 13 owned Python files. Independent source review remains pending. No
+block only, **not this code**. The coordinator inspected the full new source/test delta and ran 123 unit tests on synthetic in-memory archives and existing fake boundaries: all passed, with zero skips, in 0.265s. Pinned Black 26.10.1 format and no-cache check pass on 13 owned Python files. Initial source review `8a293315` approves `495ada6b..c27bd295` for source/security/spec/tests and selected standards. The coordinator then consolidated the identical path rule under `FileDigest.canonical`, bounded the zero-trailer scan to chunks, and added coverage for non-UTF-8 targets and sparse headers. These refinements pass 124 synthetic unit checks with zero skips (0.263s) and pinned Black on 13 owned files; their focused recheck is pending. No
 real archive, image or resource request (R0/R1/R2) exists. B1 and Q4 are
 settled, but native field classification is not complete, and no personal
 apply is allowed.
@@ -353,3 +353,5 @@ The next data-only base-view and builder-input proposal is in [BASE.md](BASE.md)
 It is fully unreviewed — reviewer pending. It adds no executable source or
 permission to acquire artifacts, create containers, build or run native code.
 Its qualified-engine and archive-format premises remain open gates.
+
+BV-1 was not reproduced: the existing Pydantic string validation already refuses a surrogate-escaped non-UTF-8 symlink target with the fixed base refusal. The regression retains this current invariant. BV-2/BV-3 refinements add no payload/schema changes, new acceptance or resource authority.
