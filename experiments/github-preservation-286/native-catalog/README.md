@@ -1,8 +1,9 @@
 # Native catalog harness (Q3, exp only)
 
-**Status:** source candidate; fully unreviewed, reviewer pending. The coordinator
-ran 58 pure fake tests after the host-output, exit-status and CLI corrections:
-all pass, with no skips. Pinned Black format/check passes for all 10 owned Python
+**Status:** source reviewed at `847268a9`; corrections NC-1 and NC-7 await
+focused recheck. The coordinator ran 70 unit tests using fakes and owned in-memory
+SQLite after the corrections: all pass, with no skips. These include exporter,
+child receipt and cold-file coverage for TG-1. Pinned Black format/check passes for all 10 owned Python
 files. No Docker, native import, SQLite bootstrap or build has run. Design
 approval 8ab636f2 covers authoring only. Building or running requires the
 coordinator's own source inspection and an independent source review first.
@@ -97,8 +98,11 @@ no classification (seeded tables stay a Q4 gate).
    files. Paths are package-relative; symlinks, absolute or `..` paths, and
    files outside the root refuse. The host compares these sets exactly against
    an **independently supplied** `BuildManifest`; missing, extra, unmapped or
-   mismatched files refuse. The stdlib is bound only by the digest-pinned base
-   image ID that the coordinator verifies on the created container. Loaded
+   mismatched files refuse. The coordinator verifies the supplied **derived**
+   image ID, not its base ancestry. This harness does **not** bind the standard
+   library, interpreter or SQLite runtime files. Independently verified base
+   and runtime identity are an explicit external manifest/provenance gate
+   before any build or run; version strings alone do not satisfy it. Loaded
    modules are not used as proof. Provenance is reproducibility, not
    authentication.
 6. **Containers:** exact image ID; `docker create` with `--network none
@@ -137,8 +141,11 @@ no classification (seeded tables stay a Q4 gate).
    `altered_ddl`, `version_wrong`, `version_extra`, `version_missing`,
    `corrupt_page` (CD-5: the only non-SQL mutation, one bounded byte write at a
    fixed offset in the copy). Only the code is emitted. When the sealed
-   artifact has `seeded_tables`, `baseline` is reported `blocked_seeded`
-   rather than waiving classification.
+   artifact has `seeded_tables`, `baseline` still copies and inspects: the host
+   requires `secret_configuration_unclassified` or `unsupported_populated_table`.
+   Those refusals establish that earlier schema, FK, integrity, version and
+   project-auth checks passed, without waiving classification. An empty baseline
+   must be `admitted`.
 
 ## Not implemented (explicit)
 
@@ -163,14 +170,18 @@ no classification (seeded tables stay a Q4 gate).
 
 ## Tests
 
-`tests/test_catalog.py` (pure, fakes only): strict models, binding
+`tests/test_catalog.py` (unit tests, fakes and owned in-memory SQLite): strict models, binding
 missing/extra/hash/traversal, candidate comparison and no-seal, failure
 envelopes, exact Docker argv/hardening verification, owned cleanup and no
 replay, the start exit-status matrix, streamed bounds (overflow, timeout,
 unexited process, broken stdin, missing client) with fake `Popen`/streams,
 and fixed-code CLI argument errors. They import the production core package
-and must run with it on the path. The coordinator ran 58 tests after the I/O
-corrections, including partial and stalled stdin writes: all passed, none skipped.
-Those are fake-only checks, not container hardening, native bootstrap or private
-acceptance. The author ran no checks. B1/Q4 remain
+and must run with it on the path. Hand-written in-memory schemas exercise composite
+foreign keys, AUTOINCREMENT, row counts, version refusals and exporter-to-core
+classification refusal. Child receipts, exit codes, timeouts, headers and sidecars
+use fake processes and filesystem calls. The coordinator ran 70 tests after the
+review corrections: all passed, none skipped. These are unit checks, not real
+container hardening, native bootstrap or private acceptance. The delegated author
+ran no checks; the coordinator implemented the confirmed review corrections while
+both Claude accounts were exhausted. B1/Q4 remain
 unanswered, and coverage is fresh Linux only.

@@ -428,10 +428,13 @@ class CatalogCoordinator:
             raise CatalogFailure(CatalogPhase.CONTAINER, "exit_status_mismatch")
         if outcome.variant != variant:
             raise CatalogFailure(CatalogPhase.VARIANT, "outcome_variant_mismatch")
-        expected = VARIANT_EXPECTED[variant]
+        expected = {VARIANT_EXPECTED[variant]}
         if variant == "baseline" and sealed.candidate.seeded_tables:
-            expected = "blocked_seeded"
-        if outcome.outcome != expected:
+            expected = {
+                "secret_configuration_unclassified",
+                "unsupported_populated_table",
+            }
+        if outcome.outcome not in expected:
             raise CatalogFailure(CatalogPhase.VARIANT, "outcome_unexpected")
         return outcome
 

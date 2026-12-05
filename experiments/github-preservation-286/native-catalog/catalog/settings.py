@@ -109,9 +109,9 @@ ALTERED_DDL_TABLE = "alembic_version"
 ALTERED_DDL_SQL = (
     'ALTER TABLE "alembic_version" ADD COLUMN catalog_variant_column INTEGER',
 )
-# Host-enforced expected outcome per variant. A seeded sealed baseline turns
-# `baseline` into `blocked_seeded` (Q4 gate, never waived). `corrupt_page`
-# expects the core's safe driver refusal; the `corrupt` integrity refusal is a
+# Host-enforced expected outcome per variant. A seeded baseline must reach a
+# late classification refusal (never waived). `corrupt_page` expects the core's
+# safe driver refusal; the `corrupt` integrity refusal is a
 # distinct code that this variant does not claim to exercise.
 VARIANT_EXPECTED = {
     "baseline": "admitted",

@@ -304,7 +304,7 @@ class VariantOutcome(BaseModel):
 
     variant: TableName = Field(description="Fixed variant name.")
     outcome: TableName = Field(
-        description="Core refusal code, `admitted`, `blocked_seeded` or a failure code."
+        description="Actual core refusal code, `admitted` or a failure code."
     )
 
     @model_validator(mode="after")

@@ -46,8 +46,9 @@ class CatalogVariantDriver:
     """Re-bootstrap, require equality with the sealed baseline, mutate a copy, inspect.
 
     The expected catalog comes only from the sealed artifact, never from this
-    run. Classification stays empty: a seeded baseline reports `blocked_seeded`
-    instead of being waived. Mutations touch only the tmpfs copy.
+    run. Classification stays empty: a seeded baseline still reaches inspection
+    and reports its actual refusal instead of being waived. Mutations touch only
+    the tmpfs copy.
     """
 
     COPY_NAME = "variant.db"
@@ -97,14 +98,10 @@ class CatalogVariantDriver:
         expected = self.sealed.candidate
         if any(getattr(expected, name) != value for name, value in fields.items()):
             raise CatalogFailure(CatalogPhase.VARIANT, "baseline_mismatch")
-        if expected.seeded_tables and self.variant == "baseline":
-            # Q4/B1 unanswered: seeded rows are a gate, never classified or waived.
-            outcome = "blocked_seeded"
-        else:
-            self.copy()
-            self.convert()
-            self.mutate()
-            outcome = self.inspect()
+        self.copy()
+        self.convert()
+        self.mutate()
+        outcome = self.inspect()
         candidate = bootstrap.candidate(fields, FileSetCollector().collect())
         if candidate != expected:
             raise CatalogFailure(CatalogPhase.BINDING, "baseline_binding_mismatch")

@@ -1,4 +1,4 @@
-"""Pure harness tests: fakes only; no native import, Docker, SQLite access or network.
+"""Harness unit tests: fakes and owned in-memory SQLite; no native or Docker calls.
 
 Run from `native-catalog/` with the reviewed production core package importable.
 """
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import posixpath
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -24,8 +25,17 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     CatalogObjectType,
     TableCount,
 )
+from laomedo.integrations.langflow.operational_storage.settings import (
+    IDENTITY_TABLES,
+    OPERATIONAL_TABLES,
+)
 
-from catalog.bootstrap import FileSetCollector, NativeCatalogBootstrap, StdoutGuard
+from catalog.bootstrap import (
+    FileSetCollector,
+    NativeCatalogBootstrap,
+    SchemaExporter,
+    StdoutGuard,
+)
 from catalog.coordinator import (
     CatalogCoordinator,
     DockerCli,
@@ -47,6 +57,7 @@ from catalog.models import (
 from catalog.settings import (
     BOOT_CODE,
     CONTAINER_USER,
+    NATIVE_MIGRATION_HEAD,
     NATIVE_SOURCE_REVISION,
     ROOT,
     TMPFS_OPTIONS,
@@ -997,17 +1008,26 @@ class TestVariantHost(unittest.TestCase):
     def test_unexpected_outcomes_refused(self):
         self.assert_code("outcome_unexpected", "corrupt_page", "corrupt")
         self.assert_code("outcome_unexpected", "extra_view", "admitted")
-        self.assert_code("outcome_unexpected", "extra_view", "blocked_seeded")
+        self.assert_code(
+            "outcome_unexpected", "extra_view", "unsupported_populated_table"
+        )
 
     def test_nonzero_exit_never_passes(self):
         for code in (1, 2, 137):
             self.assert_code("exit_status_mismatch", "baseline", "admitted", code=code)
 
     def test_seeded_baseline_must_block(self):
-        result, _ = self.run_variant("baseline", "blocked_seeded", seeded=True)
-        self.assertEqual(result.outcome, "blocked_seeded")
+        for refusal in (
+            "secret_configuration_unclassified",
+            "unsupported_populated_table",
+        ):
+            result, _ = self.run_variant("baseline", refusal, seeded=True)
+            self.assertEqual(result.outcome, refusal)
+            self.assert_code("outcome_unexpected", "baseline", refusal)
         self.assert_code("outcome_unexpected", "baseline", "admitted", seeded=True)
-        self.assert_code("outcome_unexpected", "baseline", "blocked_seeded")
+        self.assert_code(
+            "outcome_unexpected", "baseline", "unrecognized_schema", seeded=True
+        )
 
     def test_sealed_binding_checked_before_docker(self):
         docker = FakeDocker()
@@ -1066,11 +1086,11 @@ class TestVariantDriver(unittest.TestCase):
                 driver.run()
             self.assertEqual(order, ["copy", "convert", "mutate", "inspect"])
 
-    def test_seeded_baseline_blocked_without_copy(self):
+    def test_seeded_baseline_reaches_inspection(self):
         driver, order, (first, second) = self.driver("baseline", seeded=True)
         with first, second:
-            self.assertEqual(driver.run().outcome, "blocked_seeded")
-        self.assertEqual(order, [])
+            driver.run()
+        self.assertEqual(order, ["copy", "convert", "mutate", "inspect"])
 
     def test_baseline_mismatch_before_copy(self):
         driver, order, (first, second) = self.driver(
@@ -1119,6 +1139,197 @@ class TestVariantDriver(unittest.TestCase):
                 driver.corrupt()
         self.assertEqual(caught.exception.code, "corrupt_target_unexpected")
         pwrite.assert_not_called()
+
+
+class TestSchemaExporter(unittest.TestCase):
+    """Real stdlib in-memory SQL, no native installation or filesystem database."""
+
+    def setUp(self):
+        self.connection = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(self.connection.close)
+        self.connection.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        self.connection.execute(
+            "INSERT INTO alembic_version VALUES (?)", (NATIVE_MIGRATION_HEAD,)
+        )
+
+    def test_composite_keys_autoincrement_and_seeded_counts(self):
+        self.connection.executescript(
+            "CREATE TABLE parent(a INTEGER, b INTEGER, PRIMARY KEY(a,b));"
+            "CREATE TABLE child(x INTEGER, y INTEGER, "
+            "FOREIGN KEY(x,y) REFERENCES parent(a,b));"
+            "CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT);"
+            "INSERT INTO item DEFAULT VALUES;"
+        )
+        fields = SchemaExporter().read(self.connection)
+        self.assertEqual(fields["autoincrement_tables"], ("item",))
+        self.assertEqual(fields["seeded_tables"], ("item", "sqlite_sequence"))
+        self.assertEqual(
+            {item.name: item.rows for item in fields["counts"]},
+            {
+                "alembic_version": 1,
+                "child": 0,
+                "item": 1,
+                "parent": 0,
+                "sqlite_sequence": 1,
+            },
+        )
+        (key,) = fields["foreign_keys"]
+        self.assertEqual(key.child_table, "child")
+        self.assertEqual(key.child_columns, ("x", "y"))
+        self.assertEqual(key.parent_table, "parent")
+        self.assertEqual(key.parent_columns, ("a", "b"))
+
+    def test_foreign_key_violation_refused(self):
+        self.connection.executescript(
+            "CREATE TABLE parent(id INTEGER PRIMARY KEY);"
+            "CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));"
+            "INSERT INTO child VALUES(1);"
+        )
+        with self.assertRaises(CatalogFailure) as caught:
+            SchemaExporter().read(self.connection)
+        self.assertEqual(caught.exception.code, "foreign_key_violation")
+
+    def test_integrity_failure_stops_before_schema_export(self):
+        connection = mock.MagicMock()
+        connection.execute.return_value.fetchall.return_value = [("corrupt",)]
+        with self.assertRaises(CatalogFailure) as caught:
+            SchemaExporter().read(connection)
+        self.assertEqual(caught.exception.code, "integrity_failed")
+        connection.execute.assert_called_once_with("PRAGMA integrity_check")
+
+    def test_wrong_extra_and_missing_versions_refused(self):
+        for rows in ((), ("wrong",), (NATIVE_MIGRATION_HEAD, NATIVE_MIGRATION_HEAD)):
+            with self.subTest(rows=rows):
+                self.connection.execute("DELETE FROM alembic_version")
+                self.connection.executemany(
+                    "INSERT INTO alembic_version VALUES (?)", ((row,) for row in rows)
+                )
+                with self.assertRaises(CatalogFailure) as caught:
+                    SchemaExporter().read(self.connection)
+                self.assertEqual(caught.exception.code, "version_mismatch")
+
+    def test_exported_seeded_schema_reaches_real_core_classification_refusal(self):
+        # Supported membership names, deliberately tiny synthetic columns/rows.
+        # This verifies export-to-core integration, not the native schema.
+        for table in sorted(OPERATIONAL_TABLES | IDENTITY_TABLES):
+            columns = (
+                "id INTEGER, auth_settings TEXT" if table == "folder" else "id INTEGER"
+            )
+            self.connection.execute(f'CREATE TABLE "{table}" ({columns})')
+        self.connection.execute("INSERT INTO flow VALUES(1)")
+        fields = SchemaExporter().read(self.connection)
+        candidate = Fixtures.candidate().model_copy(update=fields)
+        sealed = SealedCatalog(
+            version=1,
+            complete=True,
+            image_id=IMAGE,
+            manifest_sha256="b" * 64,
+            candidate=candidate,
+        )
+        driver = CatalogVariantDriver(StdoutGuard(), "baseline", sealed)
+        with mock.patch(
+            "catalog.variants.sqlite3.connect", return_value=self.connection
+        ):
+            self.assertEqual(driver.inspect(), "secret_configuration_unclassified")
+
+
+class TestColdFiles(unittest.TestCase):
+    """Filesystem shape refusals without opening any real database or sidecar."""
+
+    def test_unknown_database_directory_entry_refuses_before_open(self):
+        with (
+            mock.patch.object(os, "listdir", return_value=["langflow.db", "other"]),
+            mock.patch.object(os, "open") as opened,
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                NativeCatalogBootstrap(StdoutGuard()).header()
+        self.assertEqual(caught.exception.code, "database_files_unknown")
+        opened.assert_not_called()
+
+    def test_invalid_header_refused_and_descriptor_closed(self):
+        with (
+            mock.patch.object(os, "listdir", return_value=["langflow.db"]),
+            mock.patch.object(os, "open", return_value=7),
+            mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+            mock.patch.object(
+                os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG)
+            ),
+            mock.patch.object(os, "read", return_value=b"invalid"),
+            mock.patch.object(os, "close") as closed,
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                NativeCatalogBootstrap(StdoutGuard()).header()
+        self.assertEqual(caught.exception.code, "header_invalid")
+        closed.assert_called_once_with(7)
+
+    def test_non_regular_sidecar_refused(self):
+        with mock.patch.object(
+            os, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFDIR)
+        ):
+            with self.assertRaises(CatalogFailure) as caught:
+                NativeCatalogBootstrap.sidecars()
+        self.assertEqual(caught.exception.code, "sidecar_not_regular")
+
+
+class TestNativeChildReceipt(unittest.TestCase):
+    """Fake every pipe/file/process operation; run no native or platform code."""
+
+    def child_receipt(self, data, code=0, timeout=False):
+        child = mock.Mock()
+        child.wait.side_effect = (
+            [subprocess.TimeoutExpired("child", 1), 0] if timeout else None
+        )
+        child.wait.return_value = code
+        fcntl = SimpleNamespace(F_DUPFD_CLOEXEC=1, fcntl=mock.Mock(return_value=20))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(sys.modules, {"fcntl": fcntl}))
+            for name, value in (("pipe", (11, 12)), ("open", 21)):
+                stack.enter_context(mock.patch.object(os, name, return_value=value))
+            for name in ("close", "dup2", "set_inheritable"):
+                stack.enter_context(mock.patch.object(os, name))
+            stack.enter_context(mock.patch.object(os, "O_NOFOLLOW", 0, create=True))
+            read = stack.enter_context(
+                mock.patch.object(os, "read", side_effect=[data, b""])
+            )
+            spawn = stack.enter_context(
+                mock.patch("catalog.bootstrap.subprocess.Popen", return_value=child)
+            )
+            try:
+                NativeCatalogBootstrap(StdoutGuard()).run_child()
+            finally:
+                self.assertTrue(spawn.call_args.kwargs["close_fds"])
+                self.assertEqual(spawn.call_args.kwargs["pass_fds"], (3,))
+                if timeout:
+                    child.kill.assert_called_once_with()
+                    read.assert_not_called()
+
+    def test_success_requires_valid_receipt_and_zero_exit(self):
+        self.child_receipt(b'{"status":"ok","code":null}')
+        with self.assertRaises(CatalogFailure) as caught:
+            self.child_receipt(b'{"status":"ok","code":null}', code=1)
+        self.assertEqual(caught.exception.code, "child_exit_invalid")
+
+    def test_failed_receipt_never_counts_as_success(self):
+        for code in (0, 1, 137):
+            with self.subTest(code=code), self.assertRaises(CatalogFailure) as caught:
+                self.child_receipt(
+                    b'{"status":"failed","code":"initialize_failed"}', code
+                )
+            self.assertEqual(caught.exception.code, "initialize_failed")
+
+    def test_empty_oversized_and_malformed_receipts_refused(self):
+        for data in (b"", b"x" * 10000, b"{}"):
+            with (
+                self.subTest(size=len(data)),
+                self.assertRaises(CatalogFailure) as caught,
+            ):
+                self.child_receipt(data)
+            self.assertEqual(caught.exception.code, "receipt_invalid")
+
+    def test_child_timeout_kills_before_receipt_read(self):
+        with self.assertRaises(CatalogFailure) as caught:
+            self.child_receipt(b"", timeout=True)
+        self.assertEqual(caught.exception.code, "child_timeout")
 
 
 if __name__ == "__main__":
