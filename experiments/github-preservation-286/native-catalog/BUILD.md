@@ -6,7 +6,7 @@ harness source was approved at `a850943f` (source only). The NC-4 guard (§6)
 has not been exercised in a real container. Native execution
 stays gated (§7). B1 is decided: in-place, preserving the file name and
 FileId, with verified backup and recovery. That grants no inspection, apply
-or downtime. Q4 is pending. The scope is fresh Linux only.
+or downtime. Q4 now selects preserving known credentials unchanged in the protected store and refusing unknown or unclassified secrets. Exact native classification is still agent-owned work. The scope is fresh Linux only.
 
 ## 1. Goal and rule
 
@@ -167,9 +167,7 @@ close.
 | G7 | NC-4 source reviewed, and later evidenced in a real owned container |
 | G8 | Base, rootfs and runtime closure bound by bytes (no label waiver) |
 
-Still open: Q4. B1 is decided (in-place, with verified backup and
-recovery), but its exclusion, custody, journal, fault and durability
-requirements remain.
+B1 and Q4 are decided: in-place with verified backup and recovery; preserve recognized known credentials unchanged in protected identity storage and refuse unknown or unclassified secrets. Exact native schema/field classification, exclusion, custody, journal, fault and durability requirements remain unfinished.
 
 The manifest data block's review returned REVISE for MD-1 (unparsed tar
 tail). The correction passes 112 synthetic unit tests with zero skips and the pinned Black check on 12 owned files; focused recheck `6b240009` approves the delta through `1d80cb85`. The `BuildTransfer` end-of-archive rule: total length a multiple of

@@ -15,8 +15,7 @@ coordinator's own source inspection and an independent source review first.
 B1 is decided: the owner allows an in-place design that preserves the file
 name and FileId, with verified backup and recovery. That decision grants no
 personal inspection, apply or downtime, and exclusion, custody, journal, fault
-and durability requirements still apply. Q4 (classification of known native
-credentials) is pending, with no waiver. This is not a production loader,
+and durability requirements still apply. Q4 is decided: preserve recognized known credentials unchanged in the protected identity database, while unknown or unclassified secret data still blocks preservation. Exact native schema/field classification and its provenance remain unimplemented; the owner decision does not supply that evidence. This is not a production loader,
 caller, CLI, journal change or preservation authority.
 
 Pinned inputs: native `fec71dca`, reviewed production core `fc216dd7`
@@ -31,7 +30,7 @@ fresh hardened container, and seals it only when two independent candidates and
 the trusted build manifest agree. It never reads a personal installation, host
 credentials or row values. A sealed artifact means "DDL collected", nothing
 more: no Windows equivalence, no upgraded-history coverage, no secret absence,
-no classification (seeded tables stay a Q4 gate).
+no classification (seeded tables still require explicit schema-bound classification; the owner selected preservation of known credentials).
 
 ## Modules and objects (class-only; `__init__.py` empty)
 
@@ -308,6 +307,6 @@ These are unit checks, not real
 container hardening, native bootstrap or private acceptance. The delegated author
 ran no checks; the coordinator implemented and checked the confirmed review
 corrections. B1 is decided (in-place, preserving file name and FileId, with
-verified backup and recovery); Q4 is pending. Coverage is fresh Linux only.
+verified backup and recovery); Q4 is decided (preserve known credentials unchanged in the protected store; refuse unknown or unclassified secrets). Exact classification and its evidence remain open. Coverage is fresh Linux only.
 
 MD-7: TarFile.offset is an internal CPython attribute, not a documented public API. The ending check relies on pinned CPython 3.12 behaviour and must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.
