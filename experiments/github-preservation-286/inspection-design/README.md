@@ -278,3 +278,12 @@ required negative fixture, as are composite-FK tuples with a NULL component.
   approval: native-free strict models, inspector and fake/literal tests. No
   artifact builder, production catalog, caller, CLI or personal run is included.
   No helper-publicization or existing journal change is needed for this core.
+
+Core test fidelity: fake connections pin ordering, failure retention and safe
+reporting, but do not validate SQL predicates. Add memory-only SQLite checks
+using literal miniature tables and `sqlite3.connect(":memory:")`, with memory
+temp-store controls and no disk database, extension, ATTACH or migration. They
+exercise the actual malformed/empty JSON, BLOB, composite-NULL and data-refusal
+queries. These are SQLite behavior checks, not pure-fake tests and not native
+Langflow/bootstrap, exclusion or personal-data acceptance. The production
+catalog, its builder and all caller/CLI activation stay excluded from this core.
