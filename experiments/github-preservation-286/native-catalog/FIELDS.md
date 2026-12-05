@@ -9,8 +9,10 @@ and the native schema fingerprint, paired verification and runtime binding are
 unfinished. The review read the complete V3-to-V4 diff, the actual preservation
 contract and selected native schemas; other source facts were accepted as cited.
 No executable classification record, loader or caller exists. Subsequent encoding
-review `cf0bc731` requests corrections FE-1/FE-4 and explicit coverage gaps.
-The corrections below await its focused recheck; field admission remains incomplete.
+review `cf0bc731` requested corrections FE-1/FE-4 and explicit coverage gaps.
+Focused recheck `049be0b9` verifies those corrections through `b0086baa` and
+approves the accuracy of the stated source facts, security and specification
+consistency. Source coverage and known-field admission remain **incomplete**.
 
 Nothing was executed, imported or decrypted. No runtime installation, database,
 private input or credential was read. Source writing rules do not prove the
@@ -81,7 +83,7 @@ lfx inputs and `mcp_component.py`; `api/v1/flows_helpers.py` L722–751; core
 
 | Table.column | Side | Encoding (source) | Proposed accepted shape |
 |---|---|---|---|
-| `apikey.api_key` | identity | Fernet C; legacy P possible; non-`gAAAAA` passes through | exact TEXT |
+| `apikey.api_key` | identity | Fernet C with the default auth service; legacy P possible; non-`gAAAAA` passes through | exact TEXT |
 | `apikey.api_key_hash` | identity | sha256 or NULL; native backfills on login | as stored, no backfill |
 | `variable.value`, `type` | identity candidate | Current default writers encrypt only when type is `"Credential"`; other types, including NULL, take the plaintext branch. Relabelled Generic ciphertext is handled by native reads; legacy Credential plaintext is not ruled out. Type is not an encoding check | Preserve exact bytes, never enforce a ciphertext prefix by type. Only Credential/Generic are candidates; NULL or any other type remains explicitly unclassified and refuses (A1) |
 | `variable.default_fields`, `is_environment_managed` | identity candidate | Nullable JSON list / nullable boolean in the model (`variable/model.py:21,42,47`) | Explicit field inventory only, not admitted or proven secret-free; preserve unchanged if later classified |
@@ -194,10 +196,10 @@ this list is not an executable catalog and must not be used as one.
 
 ## Encoding findings and remaining source coverage
 
-- **FE-1 corrected, recheck pending:** variable type is a nullable free string;
+- **FE-1 verified-fixed by `049be0b9`:** variable type is a nullable free string;
   encodings above describe current default writers and possible older forms,
   never a prefix-based acceptance predicate. Extra variable fields are inventoried.
-- **FE-4 clarified, recheck pending:** the table never establishes real database
+- **FE-4 verified-fixed by `049be0b9`:** the table never establishes real database
   CHECKs from model declarations. G2–G8 must bind actual DDL. Other SSO fields,
   profiles, policy settings and the profile's semantic provider reference are now
   explicit unadmitted candidates.

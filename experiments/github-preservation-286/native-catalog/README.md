@@ -26,8 +26,10 @@ Pinned inputs: native `fec71dca`, reviewed production core `fc216dd7`
 
 [`FIELDS.md`](FIELDS.md) records the source-bound credential candidates and the
 complete authorization-reference gate inventory. Recheck `a6faef86` approves
-the gate inventory only; independent encoding review, schema binding and actual
-field admission remain incomplete. It adds no executable classifier or caller.
+the gate inventory only. Encoding review `cf0bc731` and focused recheck
+`049be0b9` approve the corrected source facts through `b0086baa`, resolving FE-1
+and FE-4, while explicitly leaving source coverage, schema binding and actual
+field admission incomplete. These notes add no executable classifier or caller.
 
 ## Boundary
 
