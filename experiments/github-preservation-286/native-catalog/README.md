@@ -310,3 +310,8 @@ corrections. B1 is decided (in-place, preserving file name and FileId, with
 verified backup and recovery); Q4 is decided (preserve known credentials unchanged in the protected store; refuse unknown or unclassified secrets). Exact classification and its evidence remain open. Coverage is fresh Linux only.
 
 MD-7: TarFile.offset is an internal CPython attribute, not a documented public API. The ending check relies on pinned CPython 3.12 behaviour and must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.
+
+The next data-only base-view and builder-input proposal is in [BASE.md](BASE.md).
+It is fully unreviewed — reviewer pending. It adds no executable source or
+permission to acquire artifacts, create containers, build or run native code.
+Its qualified-engine and archive-format premises remain open gates.
