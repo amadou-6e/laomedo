@@ -2,7 +2,10 @@
 
 Status: **source only.** Full source review `ff4a5e5f` approves implementation,
 security, design and tests through `68a60f29`; it read the entire seven-file diff.
-The subsequent single-owner digest-pattern cleanup awaits focused recheck.
+Focused recheck `68150c94` approves the single-owner digest-pattern cleanup
+through `d830f646` and resolves the host-name evidence question; no host was added.
+Later model field descriptions implement the selected M1.5 documentation rule;
+their metadata-only delta awaits review with the next probe design packet.
 The coordinator inspected
 the source and ran 31 synthetic, fake-HTTP unit tests: all pass. Pinned Black
 26.10.1 formatting and check pass on the six Python files. These checks imported
