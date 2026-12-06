@@ -4,11 +4,15 @@ No network, no real token and no real registry data. These are not integration
 acceptance for R0.
 """
 
+from contextlib import ExitStack, redirect_stderr
 import hashlib
+import io
 import json
+import ssl
 import traceback
 import unittest
 from unittest import mock
+import warnings
 
 from pydantic import ValidationError
 
@@ -843,6 +847,174 @@ class BoundTests(unittest.TestCase):
                 fixture.verifier(root).verify()
         self.assertEqual(caught.exception.reason, "request_limit")
         self.assertEqual(len(fixture.registry.requests), 3)
+
+
+class RecordingLoader:
+    """Stands in for ``SSLContext.load_verify_locations``; never parses real certificates.
+
+    Records each ``cadata`` and raises a synthetic ``ssl.SSLError`` for entries
+    listed in ``bad``.
+    """
+
+    DETAIL = "SYNTHETIC-CA-DETAIL-51e0"
+
+    def __init__(self, bad: tuple[bytes, ...] = ()) -> None:
+        """Start with no loads; ``bad`` entries fail when loaded."""
+        self.bad = bad
+        self.loaded: list[bytes] = []
+
+    def __call__(self, cafile=None, capath=None, cadata=None) -> None:
+        """Record ``cadata`` or raise for a bad entry; file and path loads are refused."""
+        if cafile is not None or capath is not None:
+            raise AssertionError("file or directory trust must not be loaded")
+        if cadata in self.bad:
+            raise ssl.SSLError(self.DETAIL)
+        self.loaded.append(cadata)
+
+
+class TlsContextTests(unittest.TestCase):
+    """``_tls_context`` with a fake Windows store and no real certificate or socket."""
+
+    SERVER = ssl.Purpose.SERVER_AUTH.oid
+    CLIENT = ssl.Purpose.CLIENT_AUTH.oid
+    RECORDS = (
+        (b"root-any-purpose", "x509_asn", True),
+        (b"root-server-auth", "x509_asn", {SERVER}),
+        (b"root-client-only", "x509_asn", {CLIENT}),
+        (b"root-pkcs7", "pkcs_7_asn", True),
+    )
+
+    def build(self, platform, records=(), enumeration_error=None, bad=()):
+        """Call ``_tls_context`` under patched platform, store and context loaders.
+
+        Returns ``(context or None, raised exception or None, loader, mocks,
+        captured stderr text, recorded warnings)``. All patches are restored.
+        """
+        loader = RecordingLoader(bad)
+        stderr = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch("metadata.sys.platform", platform))
+            enumerate_roots = stack.enter_context(
+                mock.patch(
+                    "metadata.ssl.enum_certificates",
+                    create=True,
+                    return_value=list(records),
+                    side_effect=enumeration_error,
+                )
+            )
+            stack.enter_context(
+                mock.patch.object(ssl.SSLContext, "load_verify_locations", new=loader)
+            )
+            default_load = stack.enter_context(
+                mock.patch.object(ssl.SSLContext, "load_default_certs")
+            )
+            default_paths = stack.enter_context(
+                mock.patch.object(ssl.SSLContext, "set_default_verify_paths")
+            )
+            recorded = stack.enter_context(warnings.catch_warnings(record=True))
+            warnings.simplefilter("always")
+            stack.enter_context(redirect_stderr(stderr))
+            context, raised = None, None
+            try:
+                context = RegistryMetadataVerifier._tls_context()
+            except ssl.SSLError as error:
+                raised = error
+        mocks = {
+            "enumerate": enumerate_roots,
+            "default_load": default_load,
+            "default_paths": default_paths,
+        }
+        return context, raised, loader, mocks, stderr.getvalue(), list(recorded)
+
+    def test_windows_trusts_only_eligible_root_entries_with_checks_enabled(self):
+        context, raised, loader, mocks, stderr, recorded = self.build(
+            "win32", self.RECORDS
+        )
+        self.assertIsNone(raised)
+        mocks["enumerate"].assert_called_once_with("ROOT")
+        self.assertEqual(loader.loaded, [b"root-any-purpose", b"root-server-auth"])
+        mocks["default_load"].assert_not_called()
+        mocks["default_paths"].assert_not_called()
+        self.assertEqual(context.protocol, ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertEqual((stderr, recorded), ("", []))
+
+    def test_windows_trust_failures_refuse_the_whole_context_silently(self):
+        good = (b"root-any-purpose", "x509_asn", True)
+        cases = {
+            "no_eligible": dict(records=self.RECORDS[2:]),
+            "empty_store": dict(records=()),
+            "denied": dict(enumeration_error=PermissionError(RecordingLoader.DETAIL)),
+            "first_bad": dict(records=self.RECORDS, bad=(b"root-any-purpose",)),
+            "late_bad": dict(records=self.RECORDS, bad=(b"root-server-auth",)),
+            "malformed_trust": dict(records=(good, (b"root-x", "x509_asn", None))),
+        }
+        for name, arguments in cases.items():
+            with self.subTest(case=name):
+                context, raised, _, mocks, stderr, recorded = self.build(
+                    "win32", **arguments
+                )
+                self.assertIsNone(context)
+                self.assertIsInstance(raised, OSError)
+                self.assertIsNone(raised.__cause__)
+                self.assertNotIn(
+                    RecordingLoader.DETAIL,
+                    "".join(traceback.format_exception(raised)),
+                )
+                mocks["default_load"].assert_not_called()
+                mocks["default_paths"].assert_not_called()
+                self.assertEqual((stderr, recorded), ("", []))
+
+    def test_other_platforms_keep_the_existing_default_load(self):
+        context, raised, loader, mocks, stderr, _ = self.build("linux", self.RECORDS)
+        self.assertIsNone(raised)
+        mocks["default_load"].assert_called_once_with()
+        mocks["enumerate"].assert_not_called()
+        self.assertEqual(loader.loaded, [])
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(stderr, "")
+
+    def test_https_connection_binds_fixed_port_timeout_and_fresh_context(self):
+        context = object()
+        with (
+            mock.patch("metadata.http.client.HTTPSConnection") as connection_type,
+            mock.patch.object(
+                RegistryMetadataVerifier, "_tls_context", return_value=context
+            ),
+        ):
+            connection = RegistryMetadataVerifier._https_connection(REGISTRY_HOST)
+        connection_type.assert_called_once_with(
+            REGISTRY_HOST, 443, timeout=10.0, context=context
+        )
+        self.assertIs(connection, connection_type.return_value)
+        connection.connect.assert_not_called()
+        connection.request.assert_not_called()
+
+    def test_trust_failure_is_fixed_connection_failed_before_any_connection(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch("metadata.sys.platform", "win32"),
+            mock.patch(
+                "metadata.ssl.enum_certificates",
+                create=True,
+                side_effect=PermissionError(RecordingLoader.DETAIL),
+            ),
+            mock.patch("metadata.http.client.HTTPSConnection") as connection_type,
+            redirect_stderr(stderr),
+        ):
+            verifier = RegistryMetadataVerifier()
+            connection_type.assert_not_called()
+            with self.assertRaises(TransportRefused) as caught:
+                verifier.verify()
+        connection_type.assert_not_called()
+        self.assertEqual(caught.exception.args, ("connection_failed",))
+        self.assertNotIn(
+            RecordingLoader.DETAIL,
+            "".join(traceback.format_exception(caught.exception)),
+        )
+        self.assertEqual(stderr.getvalue(), "")
 
 
 if __name__ == "__main__":

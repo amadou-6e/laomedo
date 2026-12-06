@@ -10,6 +10,7 @@ import http.client
 import json
 import re
 import ssl
+import sys
 import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
@@ -243,13 +244,44 @@ class RegistryMetadataVerifier:
 
     @classmethod
     def _https_connection(cls, host: str) -> http.client.HTTPSConnection:
-        """Direct verified TLS; no proxy, netrc, cookies or SSLKEYLOGFILE handling."""
+        """Direct verified TLS; no proxy, netrc, cookies or SSLKEYLOGFILE handling.
+
+        Builds a fresh ``_tls_context`` per connection; the connection object
+        opens no socket until ``request``. Trust failures raise ``ssl.SSLError``.
+        """
+        return http.client.HTTPSConnection(
+            host, HTTPS_PORT, timeout=SOCKET_TIMEOUT_SECONDS, context=cls._tls_context()
+        )
+
+    @classmethod
+    def _tls_context(cls) -> ssl.SSLContext:
+        """TLS 1.2+ client context with hostname checks and required verification.
+
+        Windows: trust only existing ``ROOT`` x509 entries valid for server
+        authentication; no CA store, default paths or fallback. Enumeration
+        failure, any eligible entry failing to load, or zero loaded roots raise
+        one fixed ``ssl.SSLError`` (an ``OSError``) with no detail or output.
+        Elsewhere: the existing ``load_default_certs()`` unchanged.
+        """
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_default_certs()
-        return http.client.HTTPSConnection(
-            host, HTTPS_PORT, timeout=SOCKET_TIMEOUT_SECONDS, context=context
-        )
+        if sys.platform != "win32":
+            context.load_default_certs()
+            return context
+        try:
+            loaded = 0
+            for certificate, encoding, trust in ssl.enum_certificates("ROOT"):
+                if encoding != "x509_asn":
+                    continue
+                if trust is not True and ssl.Purpose.SERVER_AUTH.oid not in trust:
+                    continue
+                context.load_verify_locations(cadata=certificate)
+                loaded += 1
+            if loaded == 0:
+                raise ssl.SSLError("no eligible root")
+        except Exception:
+            raise ssl.SSLError("windows root trust unavailable") from None
+        return context
 
     def _anonymous_token(self) -> str:
         """Fetch the fixed anonymous pull token; ``AuthRefused`` if missing or malformed."""

@@ -150,9 +150,56 @@ suppressed context.
 - **`__init__(connection_factory=None, clock=None)`:** stores the factory and
   clock only. It makes **no connection** and reads no environment variable.
   - The default factory is `http.client.HTTPSConnection` on port 443 with a
-    10 s timeout.
-  - The TLS context is `PROTOCOL_TLS_CLIENT` with default certificates, hostname
-    checks, required verification and at least TLS 1.2.
+    10 s timeout. Each connection gets a fresh context from `_tls_context()`.
+    The context is not cached, and the constructor does no I/O.
+  - Coordinator checks: 65 synthetic tests pass, zero skips; pinned Black 26.10.1
+    format and check pass on eight Python files. These are supporting checks.
+  - **`_tls_context()`** (private classmethod; source **unreviewed**, focused
+    review pending):
+    - It builds `PROTOCOL_TLS_CLIENT` with a minimum of TLS 1.2.
+      `CERT_REQUIRED` and hostname checking keep their enabled defaults.
+    - **Windows (`sys.platform == "win32"`):** it reads
+      `ssl.enum_certificates("ROOT")` only. It loads an entry through
+      `load_verify_locations(cadata=…)` only when both of these hold:
+      - `encoding == "x509_asn"`;
+      - `trust is True`, or `ssl.Purpose.SERVER_AUTH.oid in trust`.
+
+      Other encodings and other key-usage entries are filtered out, not treated
+      as errors. It never reads the `CA` store, never calls
+      `set_default_verify_paths`/`load_default_certs`, never reads
+      `SSL_CERT_FILE`/`SSL_CERT_DIR` or the OpenSSL default paths, and has no
+      fallback.
+    - **Strict failure (TW-1, deliberately chosen):** the whole context is
+      refused if any of these happens:
+      - enumeration fails;
+      - **any** eligible entry is malformed or fails to load;
+      - zero eligible roots are loaded.
+
+      It is refused with one fixed `ssl.SSLError` raised `from None`. The
+      existing `OSError` boundary in `_exchange` reports it only as
+      `connection_failed`.
+      - Nothing is written to stderr: no `warnings`, `print` or logging, and no
+        certificate contents.
+      - A bad entry is never silently skipped. The reviewer judged skipping safe
+        as an optional alternative; this source deliberately trades
+        availability for fail-closed behaviour.
+    - **Other platforms:** the existing `context.load_default_certs()`,
+      unchanged.
+  - **Why:** in a clean environment, the default Windows load (the CA and ROOT
+    stores plus the default paths) failed against `auth.docker.io` with an
+    expired alternate chain, although every certificate the server sent was
+    valid. A ROOT-only context verified the same host with hostname checking
+    and `CERT_REQUIRED` unchanged. The exact local source of the expired
+    certificate is not proven.
+    - ROOT-only is a **subset** of the previous trust anchors. It adds no CA,
+      pin, bundle, peer root, partial-chain flag or host, and it changes nothing
+      on the machine.
+    - The coordinator subsequently checked all three fixed hosts with the same
+      ROOT-only policy: each token-free TLS handshake passed with verification
+      enabled. The changed client still needs source review and its own real
+      metadata invocation; the handshake preflight is not that acceptance.
+      R0 descriptor-chain acceptance remains incomplete. Diagnostic evidence:
+      [`20261206-windows-root-tls.json`](evidence/20261206-windows-root-tls.json).
   - It does not use `create_default_context`, which would honour
     `SSLKEYLOGFILE`.
   - `http.client` uses no proxy, netrc or cookies.
@@ -451,8 +498,20 @@ no real network success or Windows custody.
   It must have no `SSLKEYLOGFILE`, `SSL_CERT_FILE`/`SSL_CERT_DIR`, proxy,
   provider or auth override, and it must not access Docker, a session, a
   browser profile or a vault.
-- **Trust:** TLS trust comes from the platform's default CA store. Nothing pins
-  certificates.
+- **Trust:**
+  - On Windows, trust comes from the existing `ROOT` collection, filtered to
+    server-authentication roots. That collection includes the **current
+    user's** ROOT store (TW-3), which a process running as the same user can
+    modify after a confirmation prompt. It is a host trust root, not proof
+    against same-user compromise.
+  - On other platforms, trust comes from the platform defaults, unchanged.
+  - Nothing pins certificates. OpenSSL, not Windows CryptoAPI, validates the
+    chain, so no revocation guarantee is claimed and no missing issuer is
+    fetched through AIA. A chain that is incomplete locally simply fails
+    closed.
+  - The earlier R0 refusal record stays as it is. There is no automatic rerun,
+    and a new R0 invocation needs its own reviewed scope. The probe's fresh
+    environment and interpreter flags are unchanged.
 - **Protocol facts:** these come from the public documents the coordinator
   read: the distribution token authentication spec, manifest v2.2, and the
   Docker Hub allow-list hosts. Any unsupported case fails closed rather than

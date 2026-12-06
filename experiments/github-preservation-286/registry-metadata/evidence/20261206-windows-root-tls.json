@@ -1,0 +1,115 @@
+{
+  "purpose": "Token-free public-host TLS diagnosis; no HTTP requests, machine changes or accepted registry chain.",
+  "observations": {
+    "286-r0-tls-verification-details.json": {
+      "host": "auth.docker.io",
+      "stage": "tls",
+      "verify_code": 10,
+      "cert_store_stats": {
+        "x509": 94,
+        "crl": 0,
+        "x509_ca": 90
+      },
+      "hostname_check": true,
+      "verify_required": true,
+      "outcome": "certificate_verification_failed"
+    },
+    "286-r0-tls-expiry.json": {
+      "host": "auth.docker.io",
+      "outcome": "certificate_verification_failed",
+      "certificates": [
+        {
+          "index": 0,
+          "not_after_utc": "2027-03-04T19:05:06Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 1,
+          "not_after_utc": "2028-09-02T23:59:59Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 2,
+          "not_after_utc": "2032-09-02T23:59:59Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 3,
+          "not_after_utc": "2032-09-02T23:59:59Z",
+          "expired_at_local_clock": false
+        }
+      ],
+      "verify_code": 10
+    },
+    "286-r0-tls-candidate-chain.json": {
+      "host": "auth.docker.io",
+      "outcome": "certificate_verification_failed",
+      "candidate_chain": [
+        {
+          "index": 0,
+          "not_after_utc": "2027-03-04T19:05:06Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 1,
+          "not_after_utc": "2028-09-02T23:59:59Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 2,
+          "not_after_utc": "2032-09-02T23:59:59Z",
+          "expired_at_local_clock": false
+        },
+        {
+          "index": 3,
+          "not_after_utc": "2025-09-15T16:00:00Z",
+          "expired_at_local_clock": true
+        },
+        {
+          "index": 4,
+          "not_after_utc": "2035-06-04T11:04:38Z",
+          "expired_at_local_clock": false
+        }
+      ],
+      "verify_code": 10
+    },
+    "286-r0-tls-root-store.json": {
+      "host": "auth.docker.io",
+      "trust_source": "Windows ROOT only",
+      "outcome": "verified",
+      "loaded_roots": 65,
+      "hostname_check": true,
+      "verify_required": true
+    },
+    "286-r0-three-host-tls-preflight.json": {
+      "trust_source": "Windows ROOT only",
+      "hosts": [
+        {
+          "host": "auth.docker.io",
+          "outcome": "verified",
+          "code": null
+        },
+        {
+          "host": "registry-1.docker.io",
+          "outcome": "verified",
+          "code": null
+        },
+        {
+          "host": "production.cloudfront.docker.com",
+          "outcome": "verified",
+          "code": null
+        }
+      ],
+      "hostname_check": true,
+      "verify_required": true,
+      "loaded_roots": 65
+    }
+  },
+  "limits": [
+    "The candidate chain was rejected, not accepted as verified.",
+    "Exact local source of the expired alternate certificate was not identified.",
+    "ROOT-only preflight used the proposed policy, not the subsequently edited metadata client.",
+    "This evidence is not private-account, native-runtime or whole-PR acceptance."
+  ],
+  "policy": "Existing server-authentication Windows ROOT certificates only. CERT_REQUIRED, hostname verification, TLS minimum and expiry verification remain enabled; no added trust, no ignored validity errors."
+}
