@@ -221,8 +221,8 @@ class DockerClient:
         except Exception:
             pass
         if not pump.finished.wait(KILL_WAIT_SECONDS):
-            raise BaseExportFailure("stream_unconfirmed")
-        raise BaseExportFailure(reason)
+            raise BaseExportFailure("stream_unconfirmed") from None
+        raise BaseExportFailure(reason) from None
 
 
 class BaseExport:

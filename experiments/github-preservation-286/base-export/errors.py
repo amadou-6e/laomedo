@@ -2,10 +2,20 @@
 
 
 class BaseExportFailure(Exception):
-    """The export did not complete; ``args`` is exactly ``(reason,)``.
+    """An acquisition failed or its outcome is unconfirmed; no rollback is promised.
 
-    Raised ``from None`` with a reason from the closed ``reasons`` set. No
-    path, daemon output, stderr, label or environment value is ever carried.
+    ``args`` is exactly ``(reason,)`` from the closed set below. No transport
+    text is added to the exception's own fields. Transport boundaries suppress
+    implicit context in standard tracebacks, but Python may retain an internal
+    ``__context__``; callers must publish the fixed reason, not raw exceptions.
+
+    ``workspace_*`` from ``BaseExport.run`` precedes all Docker calls, although
+    owned workspace files may exist. A receipt construction/write failure can
+    follow completed acquisition and cleanup. Transport failures may leave
+    daemon effects unconfirmed even after the CLI is killed. Consult the owned
+    scope and terminal/recovery receipts before any further action; never infer
+    no effects or permission to replay from this exception alone. Ordinary run
+    failures return an explicit receipt; preparation/receipt failures can raise.
     """
 
     code = "base_export_failed"

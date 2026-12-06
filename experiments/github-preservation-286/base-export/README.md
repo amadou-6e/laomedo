@@ -289,3 +289,25 @@ typed value and, on failure, tries raw JSON with missing-key errors. HostConfig
 `Tmpfs` is omitted when empty. These public source observations explain the
 failure path; the exact stderr text was not collected. They are not local binary
 attestation. The complete export and mandatory M6/archive review remain undone.
+### Exception outcome contract (E1 corrections, recheck pending)
+
+`BaseExportFailure` is one acquisition-failure category with a stable machine code
+and closed reason, not a rollback promise. `workspace_*` from `BaseExport.run`
+precedes all Docker calls, although owned workspace files may exist. A failed
+receipt construction/write can follow a completed archive and container cleanup.
+Transport failures can leave daemon work unconfirmed; only the terminal receipt
+and separately recorded ownership/cleanup facts establish effects. Normal run
+failures are returned as receipts; preparation or receipt failures can raise.
+Do not infer absence of effects from the exception alone and do not replay a scope.
+
+The transport stop boundary suppresses implicit context in standard tracebacks;
+Python may still retain the original exception internally as `__context__`.
+Raw exception objects/tracebacks are not the public record. The closed reason is
+recorded instead. One exception is retained because callers handle one failed or
+unconfirmed acquisition category and use the explicit reason/receipt for outcomes;
+there are no distinct subclass-based catch paths. This addresses E1-Q1 without
+adding parallel classifications.
+Coordinator verification of these E1/R1 corrections: all 20 fake-only tests pass
+with no skips (1.160 s), including the timeout context-suppression case. Black
+26.10.1 format and no-cache check pass on all six owned Python files. Source
+corrections remain recheck pending; no further live invocation has run.

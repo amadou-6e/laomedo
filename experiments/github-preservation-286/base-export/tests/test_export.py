@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import threading
+import traceback
 import unittest
 from unittest import mock
 import uuid
@@ -19,7 +20,7 @@ from pydantic import ValidationError
 
 import export
 from errors import BaseExportFailure
-from export import ArchiveSink, BaseExport
+from export import ArchiveSink, BaseExport, DockerClient
 from models import ExportBinding, ExportReceipt
 from settings import (
     DOCKER_HOST,
@@ -38,7 +39,15 @@ ARCHIVE = b"synthetic-export-bytes-" * 512
 class Response:
     """Scripted outcome for one fake docker CLI invocation."""
 
-    def __init__(self, code=0, stdout=b"", block=False, fail=None, stuck=False):
+    def __init__(
+        self,
+        code=0,
+        stdout=b"",
+        block=False,
+        fail=None,
+        stuck=False,
+        wait_timeout=False,
+    ):
         """Exit code and stdout; or block until kill, raise ``fail``, or stay stuck.
 
         ``stuck`` ignores the kill and stays blocked until ``release`` is set by
@@ -49,6 +58,7 @@ class Response:
         self.block = block
         self.fail = fail
         self.stuck = stuck
+        self.wait_timeout = wait_timeout
         self.release = threading.Event()
 
 
@@ -88,6 +98,8 @@ class FakeProcess:
 
     def wait(self, timeout=None):
         """Return the scripted code, or -9 once killed."""
+        if self.response.wait_timeout and not self.killed.is_set():
+            raise subprocess.TimeoutExpired(["SYNTHETIC-WAIT-ARGV"], timeout)
         return -9 if self.killed.is_set() else self.response.code
 
     def kill(self):
@@ -170,7 +182,7 @@ class ExportFixture:
         # Resolved so platform temp-dir symlinks (e.g. macOS /var) don't trip the
         # workspace link check; the check itself is exercised unchanged.
         self.root = Path(self._temporary.name).resolve()
-        self.client = self.root / "docker.exe"
+        self.client = Path(self.root, "docker.exe")
         self.client.write_bytes(b"synthetic-nonexecutable-client")
         # Test seam: the production Literal client hash cannot match a synthetic
         # file, so this copy substitutes the computed hash without other changes.
@@ -284,7 +296,7 @@ class LifecycleTests(unittest.TestCase):
                     [
                         str(fixture.client),
                         "--config",
-                        str(fixture.workspace / "docker-config"),
+                        str(Path(fixture.workspace, "docker-config")),
                         "--host",
                         DOCKER_HOST,
                     ],
@@ -337,20 +349,20 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(docker.calls[3][0][-1], CONTAINER_ID)
             self.assertEqual(docker.calls[4][0][5:], ["export", CONTAINER_ID])
             self.assertEqual(docker.calls[5][0][5:], ["rm", CONTAINER_ID])
-            archive = (fixture.workspace / "rootfs.tar").read_bytes()
+            archive = (Path(fixture.workspace, "rootfs.tar")).read_bytes()
             self.assertEqual(archive, ARCHIVE)
             self.assertEqual(
                 receipt.archive_sha256, hashlib.sha256(ARCHIVE).hexdigest()
             )
             self.assertEqual(receipt.archive_bytes, len(ARCHIVE))
-            self.assertFalse((fixture.workspace / "rootfs.tar.partial").exists())
+            self.assertFalse((Path(fixture.workspace, "rootfs.tar.partial")).exists())
             self.assertEqual(receipt.cleanup, "removed")
             stored = ExportReceipt.model_validate_json(
-                (fixture.workspace / "receipt.json").read_bytes()
+                (Path(fixture.workspace, "receipt.json")).read_bytes()
             )
             self.assertEqual(stored, receipt)
             self.assertNotIn(
-                str(fixture.root), (fixture.workspace / "receipt.json").read_text()
+                str(fixture.root), (Path(fixture.workspace, "receipt.json")).read_text()
             )
 
     def test_trust_fact_mismatch_refuses_before_create(self):
@@ -374,7 +386,9 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(receipt.reason, reason)
                 self.assertNotIn("create", docker.commands())
                 self.assertEqual(receipt.cleanup, "not_created")
-                self.assertFalse((fixture.workspace / "rootfs.tar.partial").exists())
+                self.assertFalse(
+                    (Path(fixture.workspace, "rootfs.tar.partial")).exists()
+                )
 
     def test_duplicate_key_template_output_refuses(self):
         with ExportFixture() as fixture:
@@ -483,11 +497,13 @@ class ExportFailureTests(unittest.TestCase):
                 self.assertIsNone(receipt.archive_sha256)
                 self.assertEqual(docker.commands()[-1], "rm")
                 self.assertEqual(receipt.cleanup, "removed")
-                self.assertFalse((fixture.workspace / "rootfs.tar").exists())
-                self.assertTrue((fixture.workspace / "rootfs.tar.partial").exists())
+                self.assertFalse((Path(fixture.workspace, "rootfs.tar")).exists())
+                self.assertTrue(
+                    (Path(fixture.workspace, "rootfs.tar.partial")).exists()
+                )
                 self.assertEqual(docker.processes["export"].kill_calls, int(killed))
                 self.assertNotIn(
-                    "SYNTHETIC", (fixture.workspace / "receipt.json").read_text()
+                    "SYNTHETIC", (Path(fixture.workspace, "receipt.json")).read_text()
                 )
 
     def test_unconfirmed_pump_after_kill_never_yields_an_archive(self):
@@ -501,7 +517,7 @@ class ExportFailureTests(unittest.TestCase):
             self.assertEqual(receipt.reason, "stream_unconfirmed")
             self.assertEqual(docker.processes["export"].kill_calls, 1)
             self.assertFalse(receipt.archive_complete)
-            self.assertFalse((fixture.workspace / "rootfs.tar").exists())
+            self.assertFalse((Path(fixture.workspace, "rootfs.tar")).exists())
             self.assertEqual(receipt.cleanup, "removed")
 
     def test_cleanup_failure_never_replaces_original_failure(self):
@@ -550,10 +566,30 @@ class SinkTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_wait_timeout_suppresses_transport_context_in_traceback(self):
+        """The stable failure remains visible without the original transport argv."""
+        with ExportFixture() as fixture:
+            docker = FakeDocker({"info": Response(wait_timeout=True)})
+            client = DockerClient(
+                fixture.binding,
+                Path(fixture.root, "docker-config"),
+                Path(fixture.root, "tmp"),
+                popen=docker,
+            )
+            with self.assertRaises(BaseExportFailure) as caught:
+                client.capture(["info"], 0.2)
+            self.assertEqual(caught.exception.reason, "docker_timeout")
+            self.assertTrue(caught.exception.__suppress_context__)
+            self.assertNotIn(
+                "SYNTHETIC-WAIT-ARGV",
+                "".join(traceback.format_exception(caught.exception)),
+            )
+            self.assertEqual(docker.processes["info"].kill_calls, 1)
+
     def test_existing_workspace_refuses_without_any_effect(self):
         with ExportFixture() as fixture:
             fixture.workspace.mkdir()
-            marker = fixture.workspace / "scope.json"
+            marker = Path(fixture.workspace, "scope.json")
             marker.write_bytes(b"synthetic-existing-marker")
             docker = FakeDocker({})
             exporter = BaseExport(fixture.binding, fixture.workspace, popen=docker)
