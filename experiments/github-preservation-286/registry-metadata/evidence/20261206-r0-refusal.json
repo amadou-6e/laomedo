@@ -1,0 +1,46 @@
+{
+  "purpose": "One real public-only R0 invoker and separate token-free TCP/TLS diagnostic; failed acceptance, not a descriptor-chain proof.",
+  "record": {
+    "schema_version": 1,
+    "reference_label": "python:3.12.12-slim-bookworm@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "source_commit": "1270194b05c7eef8c3b2273d1d1f726c787617e5",
+    "source_sha256": {
+      "settings.py": "e3a30b164907d51feaf6998c451d6a9b77c4ae878ac6b1998b84bdb3401b6d16",
+      "errors.py": "61680b67a4cce4f27a4395dfeb7ba15edc851e483a4165428e699370abe3ee01",
+      "models.py": "b584320512a4da0f00ad671b71757624b928886c01bbc6dc413ca260944ac53b",
+      "metadata.py": "126a1850e2e3a7d338e6b37be56793e03b8afbf606ba8276e77e7d2863f3c806",
+      "probe.py": "28d9f50beb07c50189b77db3b2d043420bdc738fd81241426e4fc50a8cb81f5c"
+    },
+    "interpreter_sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+    "outcome": "refused",
+    "code": "registry_transport_refused",
+    "reason": "connection_failed",
+    "receipt": null,
+    "stdout_bytes": 87,
+    "stderr_bytes": 0,
+    "completed_utc": "2026-12-06T01:38:23Z"
+  },
+  "tls_diagnostic": {
+    "host": "auth.docker.io",
+    "outcome": "failed",
+    "stage": "tls",
+    "code": "certificate_verification_failed"
+  },
+  "proven_paths": [
+    "main required flags accepted",
+    "verified-source copy import and child origin checks",
+    "real child execution",
+    "typed registered refusal and exit pairing",
+    "fixed public record persistence without stderr"
+  ],
+  "remaining": [
+    "verified public root/manifest/config chain",
+    "successful public artifact persistence",
+    "successful verified child payload",
+    "deliberate real child import refusal",
+    "Windows custody",
+    "native admission G2-G8",
+    "private-account acceptance"
+  ],
+  "scope": "No saved authentication, personal database, app session, image/layer acquisition or migration. No TLS bypass, host expansion or automatic registry retry."
+}

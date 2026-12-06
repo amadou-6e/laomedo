@@ -6,8 +6,8 @@ Focused recheck `68150c94` approves the single-owner digest-pattern cleanup
 through `d830f646` and resolves the host-name evidence question; no host was added.
 Review `99cd4e3f` approves the later M1.5 model-field descriptions through
 `b7ccc538`. Invoker review `20105beb` and focused `37a20b8f` cover source
-through `5b4419bf`. Later typed-envelope and helper-documentation corrections
-remain recheck pending, as detailed below.
+through `5b4419bf`. Focused recheck `e394cd39` approves the later typed-envelope and helper
+documentation corrections at `1270194b`; real acceptance remains partial below.
 The coordinator inspected
 the source and ran 31 synthetic, fake-HTTP unit tests: all pass. Pinned Black
 26.10.1 formatting and check pass on the six Python files. These checks imported
@@ -191,23 +191,22 @@ suppressed context.
 
 ## Outer probe (`probe.py`): synthetic checks only, source review pending
 
-**Status:** full source review `20105beb` approves implementation, security,
-design, specification and synthetic tests. Focused recheck `37a20b8f` approves
-the PR-1 failure-boundary fix at `5b4419bf`, and selected standards are REVISE
-(ST-1, ST-2). The ST-1/ST-2 change described below is **unreviewed, recheck
-pending**. Claude authored these source changes without executing them; the
-coordinator then ran 60 synthetic checks, all passing with no skips. Pinned Black
-26.10.1 format and check pass on all eight Python files. No real child or
-network was used. The coordinator also retained exact-class refusal registration
-and verified that the reader-test changes are docstrings only by comparing ASTs.
-- **ST-1:** a typed child envelope replaces the dictionaries.
-- **ST-2:** docstrings are added to the test helpers.
+**Status:** full source review `20105beb` approves the original invoker;
+`37a20b8f` verifies PR-1 at `5b4419bf`, and `e394cd39` verifies ST-1/ST-2 at
+`1270194b`. Implementation, security, specification, design, tests and selected
+standards are source-approved through that revision. Sixty synthetic checks pass
+with no skips; pinned Black 26.10.1 format and check pass on eight Python files.
 
-Real-workflow coverage remains incomplete.
-Claude wrote the initial source; the coordinator added synthetic tests and the
-bootstrap/projection corrections. The invoker has not launched a real child or
-made a registry request. Source approval grants neither action; the coordinator
-assesses a separate invocation scope after the focused recheck.
+One real public-only invocation at `1270194b` reached the verified-copy child and
+returned `registry_transport_refused / connection_failed`, with no stderr or
+receipt. A separate token-free TCP/TLS diagnostic to `auth.docker.io:443` reached
+TLS and returned `certificate_verification_failed` with platform-default trust.
+No verification was bypassed, no hosts added, and no registry retry performed.
+The safe record and limited conclusions are in
+[`evidence/20261206-r0-refusal.json`](evidence/20261206-r0-refusal.json).
+This proves startup and refusal paths, **not successful registry acceptance**.
+The successful descriptor/config chain and public-byte persistence remain open.
+Trust configuration needs diagnosis before another separately scoped invocation.
 
 ### Dependency direction
 
@@ -405,10 +404,11 @@ guarantee delivery of the fixed result.
 
 ### Outstanding real-invocation acceptance (PR-2)
 
-The verified-copy import path, `ProbeChild.run` import-origin checks and silent
-import refusal, and the `main` flag checks still require explicit acceptance.
-The synthetic protocol tests do not establish those paths. No real invocation,
-network request or Windows custody claim follows from source review.
+The real refusal established the `main` flag gate, successful verified-copy
+imports and child origin checks. Deliberate real import refusal, a successful
+verified child payload and public artifact persistence remain untested. The
+synthetic protocol tests do not establish those paths. Source review establishes
+no real network success or Windows custody.
 
 ### Trust limits (explicit, not claimed away)
 
