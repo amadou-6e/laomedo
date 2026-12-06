@@ -33,8 +33,8 @@ layers, native runtime, existing-installation preservation or whole-PR readiness
 - That pip on CPython 3.12 uses `sysconfig` schemes.
 - That `docker save` layer blobs hash to `RootFS.Layers` diff IDs.
 
-**Missing facts that block adoption** (source/provenance evidence is required before accepting a real base view; a separately reviewed fail-closed pure-data reader can precede observations):
-- **M1:** whether `2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301` is an image-index or a platform-manifest digest, and which `linux/amd64` manifest and config it resolves to.
+**Facts and remaining adoption gates** (source/provenance evidence is required before accepting a real base view; a separately reviewed fail-closed pure-data reader can precede observations):
+- **M1 registry part settled by R0:** the fixed digest is a Linux/amd64 platform manifest, with config `9cb180cb...649a`. The corresponding engine image binding is still unobserved and must follow the store-specific rule below.
 - **M2:** whether the base pip version and its `RECORD` hashes are complete, read from base bytes rather than labels.
 - **M3:** the shared-library closure of `lib-dynload/_sqlite3*.so` (libsqlite3, libc and others). No ELF parser exists and none should be invented.
 - **M4:** the exact pinned-pip options for an isolated `pip check` and for the scheme report.
@@ -64,9 +64,21 @@ The layer bytes have not been acquired or verified by this metadata observation.
 R0 evidence and limits: `../registry-metadata/evidence/20261206-r0-verified.json`;
 review `20b47a11` approves its internal consistency against reviewed source.
 For R1, the engine's exact public `RepoDigests` membership must match this root,
-its image `Id` must match this config digest, and its ordered `RootFS.Layers`
-must match these diff IDs. A tag, version, or image-inspect string alone cannot
-replace that independent registry descriptor/config binding.
+its ordered `RootFS.Layers` must match these diff IDs, and its `Id` must match
+the predeclared rule for the qualified store. The observed Docker Desktop 27.3.1
+engine reports the `io.containerd.snapshotter.v1` driver-type entry. This R1
+phase therefore requires `Id` to equal the **root/platform-manifest digest**;
+R0 independently binds that manifest to the config. It does not expect the
+containerd inspect ID to expose the config digest directly. An unknown store
+or different ID refuses; no rule is selected after inspecting the image.
+
+For a separately qualified classic store the ID would instead be the config
+digest; that store is outside this concrete run. A tag, version or inspect
+string alone cannot replace independent registry descriptor/config binding.
+Store-mode observation: `evidence/20261206-engine-store.json`. Matching public
+Moby v27.3.1 `daemon/containerd/image.go` constructs the returned image with
+`image.ID(desc.Target.Digest)` in `GetImage`; source observation is not binary
+attestation of the trusted local engine.
 
 ## 2. Base view (G3/G8): data-only read from a never-started owned container
 
@@ -79,7 +91,7 @@ tool, reviewed and pinned, rather than a custom parser.
 
 **Proposed bindings (receipt fields; no secrets, no environment values):**
 - **Engine:** pin the client executable/version and use an explicit local `--host` endpoint; on Windows qualify the Docker Desktop named-pipe endpoint and Linux server VM rather than assuming a context name proves locality. Use an owned empty `DOCKER_CONFIG`, an environment excluding all inherited `DOCKER_*` and `*_PROXY` overrides, and no credential helpers or saved registry authentication. Record only fixed, safe server version, OS/arch, storage-driver and proxy/mirror-presence summaries from `docker version` and `docker info`; do not export raw URLs, credentials or logs. Engine-side proxy/mirror behavior is a separate qualification fact. Endpoint/environment/daemon qualification is mandatory before create or network operations; an explicitly identified local endpoint only. Do not infer locality from the context name or inherit `DOCKER_HOST`, `DOCKER_CONTEXT`, TLS/auth overrides or CLI-injected proxy settings; endpoint and child environment must be qualified before create or network operations.
-- **Image:** `docker image inspect` must show `RepoDigests` containing the pinned digest, plus the exact `Id` (config digest), `Os`, `Architecture`, `RootFS.Layers` (diff IDs), and empty `Config.Volumes`.
+- **Image:** `docker image inspect` must show `RepoDigests` containing the pinned digest, plus the exact store-specific `Id` (the root digest for this qualified containerd store), `Os`, `Architecture`, `RootFS.Layers` (diff IDs), and empty `Config.Volumes`. The config is independently bound by R0, not falsely equated with the containerd image ID.
 - **Container:** `docker create --platform linux/amd64 --pull never --network none --entrypoint /nonexistent <image@digest>`, never started:
   - no `-v`, `--mount`, `-e`, `--env-file`, ports or secrets;
   - the container is inspected before any read, and must be in state `created` with no mounts;

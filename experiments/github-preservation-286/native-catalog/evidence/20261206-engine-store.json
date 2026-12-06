@@ -1,0 +1,30 @@
+{
+  "purpose": "Read-only store-mode measurement before any image pull; predeclare the expected inspect identity.",
+  "observation": {
+    "scope": "read-only client/local-engine qualification",
+    "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+    "endpoint_class": "explicit_local_windows_docker_named_pipe",
+    "empty_owned_config": true,
+    "clean_child_environment": true,
+    "version": null,
+    "info": {
+      "data": {
+        "server_version": "27.3.1",
+        "containerd_snapshotter": true,
+        "storage_driver": "overlayfs"
+      },
+      "outcome": "observed"
+    },
+    "image_or_container_operations": false
+  },
+  "expected_store": "containerd",
+  "expected_image_id": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+  "config_binding": "R0 independently verified that root manifest -> config sha256:9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a. The containerd inspect ID is not treated as this config ID.",
+  "primary_source_observation": {
+    "url": "https://raw.githubusercontent.com/moby/moby/v27.3.1/daemon/containerd/image.go",
+    "location": "GetImage, lines39-46",
+    "observation": "The returned image uses image.ID(desc.Target.Digest), then reads the selected platform config.",
+    "limit": "Public source observation, not reproduced/attested local daemon build."
+  },
+  "no_pull_or_container_operation": true
+}
