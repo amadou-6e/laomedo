@@ -39,7 +39,11 @@ layers, native runtime, existing-installation preservation or whole-PR readiness
 - **M3:** the shared-library closure of `lib-dynload/_sqlite3*.so` (libsqlite3, libc and others). No ELF parser exists and none should be invented.
 - **M4:** the exact pinned-pip options for an isolated `pip check` and for the scheme report.
 - **M5:** the build-system tables of the four sdist-only packages (`cuid` 0.4, `ibm-cos-sdk`, `-core` and `-s3transfer` 2.14.3).
-- **M6:** whether Docker-injected files (`/.dockerenv`, `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`) appear in `cp` or `export` of a created container.
+- **M6:** whether Docker-injected files appear in `cp` or `export` of a created container.
+  - **Observed in the reviewed public export:** six leaves: `.dockerenv`, `dev/console`, `etc/hosts`, `etc/hostname` and `etc/resolv.conf` (regular, zero size, 0755, owner 0:0), and `etc/mtab` (a symlink to `/proc/mounts`, 0777, 0:0).
+  - **D-3** (`WorkingDir` absent, no volumes) is closed as a sourced inference under the qualified engine, not as a live config observation.
+  - **The parser** (README, M6 section, source unreviewed): `BaseView` refuses all six by default. It accepts them only against the exact fixed six-record profile, reports them separately, and supports restricted local PAX `path`/`linkpath` through a strict map. Format and identity are fixed (M6-4); the interpreter is pinned to CPython 3.12.10 (MD-7).
+  - **Still open:** acceptance of the real archive and the caller-side provenance binding.
 
 ## 1. Trust roots, stated explicitly
 

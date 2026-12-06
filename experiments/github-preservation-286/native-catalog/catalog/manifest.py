@@ -13,6 +13,7 @@ import io
 import posixpath
 import re
 import stat
+import sys
 import tarfile
 import zipfile
 import zlib
@@ -30,6 +31,7 @@ from pydantic import ValidationError
 
 from catalog.errors import CatalogFailure, CatalogPhase
 from catalog.models import (
+    EngineEffect,
     FileAttribution,
     FileDigest,
     FileSet,
@@ -37,8 +39,9 @@ from catalog.models import (
     WheelInput,
 )
 from catalog.settings import (
-    BASE_ENGINE_ALLOWLIST,
     BASE_ENGINE_PATHS,
+    BASE_PAX_KEYS,
+    BASE_TARFILE_PYTHON,
     ENTRY_POINT_GROUPS,
     ENTRY_POINT_NAME,
     GENERATED_OPTIONAL,
@@ -47,6 +50,7 @@ from catalog.settings import (
     MAX_BASE_BYTES,
     MAX_BASE_ENTRIES,
     MAX_BASE_MEMBER_BYTES,
+    MAX_BASE_PAX_BYTES,
     MAX_COMPRESSION_RATIO,
     MAX_SCRIPT_BYTES,
     MAX_SHEBANG_BYTES,
@@ -488,30 +492,186 @@ class BuildTransfer:
             self.files[key] = content
 
 
-class BaseView:
-    """Bounded in-memory parse of one plain USTAR root-filesystem archive.
+class StrictPaxMap(dict):
+    """The archive's PAX header map: only `path` and `linkpath`, each at most once.
 
-    Emits a sorted, unique tuple of `RuntimeEntry`. Directories are recorded,
-    not emitted. Regular files are hashed in bounded streamed chunks, with no
-    bytes kept. Symlinks keep their target string as data, never followed.
-    A hardlink must name a regular file of the same archive (chains refuse).
-    Known engine-managed paths refuse unless on the reviewed allowlist, which
-    is empty. The reader cannot infer other engine injections from tar bytes.
-    Nothing is extracted or opened. File modes and owners are not recorded.
+    Passed to `tarfile.open(pax_headers=…)`. CPython copies it for every local
+    extended header and assigns each decoded record individually, so a
+    repeated (even equal), unknown or empty key refuses before any value is
+    applied. `copy()` keeps the strict type. `depth` is per-archive parser
+    state for the nesting check, not authority.
     """
 
-    def __init__(self, data: bytes) -> None:
-        """Parse fully, resolve hardlinks, or refuse with a fixed code."""
+    def __init__(self) -> None:
+        """Start empty with no open local extension."""
+        super().__init__()
+        self.depth = 0
+
+    @staticmethod
+    def refuse():
+        """Fixed entry refusal; never a `HeaderError`."""
+        raise CatalogFailure(CatalogPhase.BINDING, "base_entry_unsafe") from None
+
+    def __setitem__(self, key, value) -> None:
+        """Admit one known key once, with a string value."""
+        if (
+            type(key) is not str
+            or key not in BASE_PAX_KEYS
+            or key in self
+            or type(value) is not str
+        ):
+            self.refuse()
+        super().__setitem__(key, value)
+
+    def update(self, *args, **kwargs) -> None:
+        """Assign every pair through `__setitem__`; duplicates refuse."""
+        if len(args) > 1:
+            self.refuse()
+        pairs = []
+        if args:
+            source = args[0]
+            pairs = list(source.items() if hasattr(source, "keys") else source)
+        for key, value in [*pairs, *kwargs.items()]:
+            self[key] = value
+
+    def setdefault(self, key, default=None):
+        """Assign a new key through `__setitem__`; an existing key refuses."""
+        self[key] = default
+        return default
+
+    def __ior__(self, other):
+        """In-place union through `update`."""
+        self.update(other)
+        return self
+
+    def copy(self) -> "StrictPaxMap":
+        """A new strict map with the same, already validated, items."""
+        duplicate = StrictPaxMap()
+        for key, value in self.items():
+            dict.__setitem__(duplicate, key, value)
+        return duplicate
+
+
+class RootfsTarInfo(tarfile.TarInfo):
+    """`TarInfo` restricted through the pinned CPython 3.12.10 hooks (MD-7).
+
+    The stdlib decodes headers, framing and PAX records. These hooks only
+    refuse: unsupported types before dispatch, oversized, empty or nested local
+    PAX headers, and PAX values before they are applied. `extension_bytes`
+    records the padded size of a consumed local PAX header as parser metadata,
+    so the offset relation can be checked exactly; it grants nothing.
+    """
+
+    ACCEPTED_TYPES = frozenset(
+        {
+            tarfile.REGTYPE,
+            tarfile.AREGTYPE,
+            tarfile.DIRTYPE,
+            tarfile.SYMTYPE,
+            tarfile.LNKTYPE,
+            tarfile.XHDTYPE,
+        }
+    )
+    extension_bytes = 0
+
+    def _proc_member(self, tarfile_):
+        """Refuse unsupported types and invalid local PAX before stdlib dispatch."""
+        headers = tarfile_.pax_headers
+        if (
+            type(headers) is not StrictPaxMap
+            or headers
+            or self.type not in self.ACCEPTED_TYPES
+        ):
+            StrictPaxMap.refuse()
+        if self.type != tarfile.XHDTYPE:
+            return super()._proc_member(tarfile_)
+        if headers.depth or not 1 <= self.size <= MAX_BASE_PAX_BYTES:
+            StrictPaxMap.refuse()
+        headers.depth = 1
+        try:
+            return super()._proc_member(tarfile_)
+        finally:
+            headers.depth = 0
+
+    def _proc_pax(self, tarfile_):
+        """Delegate to the stdlib; record the consumed extension's padded size."""
+        extension = self._block(self.size)
+        member = super()._proc_pax(tarfile_)
+        member.extension_bytes = extension
+        return member
+
+    def _apply_pax_info(self, pax_headers, encoding, errors):
+        """Validate raw local values against this real header before applying."""
+        if pax_headers:
+            if type(pax_headers) is not StrictPaxMap:
+                StrictPaxMap.refuse()
+            path = pax_headers.get("path")
+            if path is not None and (
+                path.endswith("/")
+                or not WheelArchive.safe(path)
+                or not RuntimeEntry.canonical_rootfs_path(path)
+            ):
+                StrictPaxMap.refuse()
+            link = pax_headers.get("linkpath")
+            if link is not None:
+                if self.type == tarfile.LNKTYPE:
+                    valid = WheelArchive.safe(
+                        link
+                    ) and RuntimeEntry.canonical_rootfs_path(link)
+                elif self.type == tarfile.SYMTYPE:
+                    valid = RuntimeEntry.symlink_target(link)
+                else:
+                    valid = False
+                if not valid:
+                    StrictPaxMap.refuse()
+        super()._apply_pax_info(pax_headers, encoding, errors)
+
+
+class BaseView:
+    """Bounded in-memory parse of one root-filesystem archive (USTAR + local PAX).
+
+    Emits a sorted, unique tuple of `RuntimeEntry` and, separately, the
+    observed engine effects. Directories are recorded, not emitted. Regular
+    files are hashed in bounded streamed chunks, with no bytes kept. Symlinks
+    keep their target string as data, never followed. A hardlink must name a
+    regular, non-engine file of the same archive (chains refuse). The six
+    known engine leaves refuse unless `engine_effects` is exactly the fixed
+    qualified profile. This is a parser, not a provenance or admission
+    authority. Nothing is extracted or opened.
+    """
+
+    def __init__(
+        self, data: bytes, engine_effects: tuple[EngineEffect, ...] = ()
+    ) -> None:
+        """Parse fully, resolve hardlinks and effects, or refuse with a fixed code."""
+        if (
+            sys.implementation.name,
+            tuple(sys.version_info[:3]),
+        ) != BASE_TARFILE_PYTHON:
+            self.refuse("base_parser_unqualified")
         if len(data) > MAX_BASE_BYTES:
             self.refuse("base_read_too_large")
+        self.expected = self.expectations(engine_effects)
+        self.observed: dict[str, EngineEffect] = {}
         self.directories: set[str] = set()
         self.regular: dict[str, str] = {}
         self.symlinks: dict[str, str] = {}
         self.hardlinks: dict[str, str] = {}
         self.expanded = 0
+        strict = StrictPaxMap()
         try:
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
-                if archive.pax_headers:
+            # The first member is already read inside `open` (via the hooks).
+            with tarfile.open(
+                fileobj=io.BytesIO(data),
+                mode="r:",
+                format=tarfile.PAX_FORMAT,
+                tarinfo=RootfsTarInfo,
+                pax_headers=strict,
+                encoding="utf-8",
+                errors="strict",
+            ) as archive:
+                # M6-4: CPython keeps the passed map only for PAX_FORMAT.
+                if archive.pax_headers is not strict or strict:
                     self.refuse("base_entry_unsafe")
                 for count, member in enumerate(archive, start=1):
                     if count > MAX_BASE_ENTRIES:
@@ -519,23 +679,60 @@ class BaseView:
                     self.accept(archive, member)
                 if not BuildTransfer.complete_end(data, archive.offset):
                     self.refuse("base_entry_unsafe")
-        except (tarfile.TarError, EOFError, OSError):
+        except (tarfile.TarError, EOFError, OSError, UnicodeError):
             self.refuse("base_entry_unsafe")
-        self.entries = self.resolve()
+        self.entries, self.engine_effects = self.resolve()
 
     @staticmethod
     def refuse(code: str):
         """Fixed binding failure; no path, content or exception context."""
         raise CatalogFailure(CatalogPhase.BINDING, code) from None
 
+    @classmethod
+    def expectations(cls, effects: object) -> dict[str, EngineEffect]:
+        """Empty, or exactly the six fixed profile records; nothing else."""
+        if type(effects) is not tuple or any(
+            type(effect) is not EngineEffect for effect in effects
+        ):
+            cls.refuse("base_engine_effects_invalid")
+        if not effects:
+            return {}
+        profile = EngineEffect.qualified_profile()
+        if len(effects) != len(profile) or frozenset(effects) != frozenset(profile):
+            cls.refuse("base_engine_effects_invalid")
+        return {effect.path: effect for effect in effects}
+
+    @staticmethod
+    def matches(member: tarfile.TarInfo, effect: EngineEffect) -> bool:
+        """Exact kind, size, target, mode and owner of one engine leaf."""
+        if effect.kind == "regular":
+            kind = member.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
+            target = member.linkname == ""
+        else:
+            kind = member.type == tarfile.SYMTYPE
+            target = member.linkname == effect.link_target
+        return (
+            kind
+            and target
+            and member.size == effect.size
+            and member.mode == effect.mode
+            and member.uid == effect.uid
+            and member.gid == effect.gid
+        )
+
     def accept(self, archive: tarfile.TarFile, member: tarfile.TarInfo) -> None:
         """Record one directory, regular file or link; everything else refuses."""
         name = member.name
+        extension = member.extension_bytes if type(member) is RootfsTarInfo else -1
+        expected_data = member.offset + tarfile.BLOCKSIZE
+        if extension:
+            expected_data += extension + tarfile.BLOCKSIZE
         if (
-            member.pax_headers
-            or member.offset_data != member.offset + tarfile.BLOCKSIZE
+            extension < 0
+            or bool(member.pax_headers) != bool(extension)
+            or member.offset_data != expected_data
             or not WheelArchive.safe(name)
-            or not FileDigest.canonical(name)
+            or not RuntimeEntry.canonical_rootfs_path(name)
             or posixpath.basename(name).startswith(WHITEOUT_PREFIX)
             or name in self.directories
             or name in self.regular
@@ -543,8 +740,11 @@ class BaseView:
             or name in self.hardlinks
         ):
             self.refuse("base_entry_unsafe")
-        if name in BASE_ENGINE_PATHS and name not in BASE_ENGINE_ALLOWLIST:
-            self.refuse("base_injected_path_unexplained")
+        if name in BASE_ENGINE_PATHS:
+            effect = self.expected.get(name)
+            if effect is None or not self.matches(member, effect):
+                self.refuse("base_injected_path_unexplained")
+            self.observed[name] = effect
         if member.isdir():
             self.directories.add(name)
         elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
@@ -577,19 +777,30 @@ class BaseView:
             self.refuse("base_entry_unsafe")
         return digest.hexdigest()
 
-    def resolve(self) -> tuple[RuntimeEntry, ...]:
-        """Closure checks, hardlink resolution and canonical records."""
+    def resolve(self) -> tuple[tuple[RuntimeEntry, ...], tuple[EngineEffect, ...]]:
+        """Whole-archive checks first, then separate engine effects from entries.
+
+        Shadow, duplicate and hardlink checks cover engine leaves too; a
+        hardlink to any engine leaf refuses, and every expected effect must
+        have been observed.
+        """
         leaves = set(self.regular) | set(self.symlinks) | set(self.hardlinks)
         if not leaves or WheelArchive.shadowed(leaves | self.directories, leaves):
             self.refuse("base_entry_unsafe")
+        if any(target in BASE_ENGINE_PATHS for target in self.hardlinks.values()):
+            self.refuse("base_entry_unsafe")
+        if set(self.observed) != set(self.expected):
+            self.refuse("base_engine_effect_missing")
         try:
             entries = [
                 RuntimeEntry(path=path, kind="regular", sha256=sha, link_target=None)
                 for path, sha in self.regular.items()
+                if path not in BASE_ENGINE_PATHS
             ]
             entries += [
                 RuntimeEntry(path=path, kind="symlink", sha256=None, link_target=target)
                 for path, target in self.symlinks.items()
+                if path not in BASE_ENGINE_PATHS
             ]
             for path, target in self.hardlinks.items():
                 if target not in self.regular:
@@ -605,7 +816,8 @@ class BaseView:
                 )
         except ValidationError:
             self.refuse("base_entry_unsafe")
-        return tuple(sorted(entries, key=lambda entry: entry.path))
+        effects = tuple(sorted(self.observed.values(), key=lambda effect: effect.path))
+        return tuple(sorted(entries, key=lambda entry: entry.path)), effects
 
 
 class InventoryAttribution:

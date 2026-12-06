@@ -134,11 +134,24 @@ MAX_BASE_BYTES = 1024 * 1024 * 1024
 MAX_BASE_ENTRIES = 200_000
 MAX_BASE_MEMBER_BYTES = 512 * 1024 * 1024
 WHITEOUT_PREFIX = ".wh."
-# Known engine-managed paths; refused unless on the reviewed allowlist (empty).
-BASE_ENGINE_PATHS = frozenset(
-    {".dockerenv", "etc/hosts", "etc/hostname", "etc/resolv.conf"}
+# Qualified Docker export profile (M6): the six engine leaves observed in the
+# reviewed public export, as (path, kind, size, link_target, mode, uid, gid).
+# Refused unless BaseView receives exactly these expectations.
+BASE_ENGINE_PROFILE = (
+    (".dockerenv", "regular", 0, None, 0o755, 0, 0),
+    ("dev/console", "regular", 0, None, 0o755, 0, 0),
+    ("etc/hosts", "regular", 0, None, 0o755, 0, 0),
+    ("etc/hostname", "regular", 0, None, 0o755, 0, 0),
+    ("etc/resolv.conf", "regular", 0, None, 0o755, 0, 0),
+    ("etc/mtab", "symlink", 0, "/proc/mounts", 0o777, 0, 0),
 )
-BASE_ENGINE_ALLOWLIST: frozenset[str] = frozenset()
+BASE_ENGINE_PATHS = frozenset(record[0] for record in BASE_ENGINE_PROFILE)
+# MD-7: the parser hooks and offsets are qualified only on this interpreter.
+BASE_TARFILE_PYTHON = ("cpython", (3, 12, 10))
+MAX_BASE_PAX_BYTES = 64 * 1024
+MAX_BASE_PATH_BYTES = 1024
+MAX_BASE_LINK_TARGET_BYTES = 4096
+BASE_PAX_KEYS = frozenset({"path", "linkpath"})
 
 # Page 1 b-tree header page-type byte (sqlite_schema root), which always sits at
 # file offset 100. Expected to hold a b-tree table type before the write; 0xFF is

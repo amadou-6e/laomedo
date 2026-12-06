@@ -282,34 +282,78 @@ real archive, image or resource request (R0/R1/R2) exists. B1 and Q4 are
 settled, but native field classification is not complete, and no personal
 apply is allowed.
 
+### M6 restricted PAX and engine effects
+
+**Status:** the design was approved for authoring by focused recheck `b6c66dec`,
+conditional on M6-4. The source below is **fully unreviewed — reviewer pending**.
+The source author reached its subscription limit after leaving the candidate;
+the coordinator inspected it and ran the complete 139-test synthetic suite:
+all pass, with no skips, on the pinned CPython 3.12.10 host toolchain.
+Pinned Black formatting passes on the four owned Python files. Full source
+review is still pending. No real public archive has been parsed with this
+implementation.
+
 | Object | Call shape | Outcome |
 |---|---|---|
-| `models.RuntimeEntry` | strict frozen record: `path`, `kind` (`regular`/`symlink`/`hardlink`), `sha256`, `link_target` | one root-relative runtime entry. The model owns the kind/field closure: regular has a sha and no target; symlink has a target string and no sha; hardlink has a canonical target and the target's resolved sha. `FileDigest` is unchanged |
-| `manifest.BaseView` | `BaseView(data: bytes)`, exposing `.entries` (a sorted unique tuple of `RuntimeEntry`) | bounded in-memory parse of one plain USTAR root-filesystem archive, or `CatalogFailure(binding, code)` |
+| `models.RuntimeEntry` | strict frozen record: `path`, `kind` (`regular`/`symlink`/`hardlink`), `sha256`, `link_target` | one root-relative runtime entry. The model owns the kind/field closure: regular has a sha and no target; symlink has a target string and no sha; hardlink has a canonical target and the target's resolved sha. It validates paths with `RuntimeEntry.canonical_rootfs_path` and symlink targets with `RuntimeEntry.symlink_target`. |
+| `models.EngineEffect` | strict frozen record: `path`, `kind` (`regular`/`symlink`), `size`, `link_target`, `mode`, `uid`, `gid` | one expected engine-injected leaf. `EngineEffect.qualified_profile()` returns the six fixed records from `settings.BASE_ENGINE_PROFILE`. |
+| `manifest.StrictPaxMap` | `dict` subclass passed as `pax_headers=` | the archive's PAX map. It accepts only `path` and `linkpath`, each at most once; `copy()` keeps the strict type; `update` and `setdefault` route through the same check. |
+| `manifest.RootfsTarInfo` | `TarInfo` subclass passed as `tarinfo=` | the stdlib hooks `_proc_member`, `_proc_pax` and `_apply_pax_info` refuse unsupported records **before** dispatch or before applying values. It records `extension_bytes` as parser metadata only. |
+| `manifest.BaseView` | `BaseView(data: bytes, engine_effects: tuple[EngineEffect, ...] = ())`, exposing `.entries` and `.engine_effects` | a bounded in-memory parse of one root-filesystem archive, or `CatalogFailure(binding, code)`. |
 
 **`BaseView` rules:**
-- **Archive shape:**
-  - Plain USTAR only. PAX headers (global or per member) and a consumed GNU/PAX header (detected through the public offsets, as in MDI-1) refuse.
-  - The same complete zero end-of-archive rule as `BuildTransfer`. It is shared through `BuildTransfer.complete_end`, so `BuildTransfer` keeps its behaviour and codes.
+- **Parser:**
+  - It refuses with `base_parser_unqualified` unless the interpreter is CPython 3.12.10 (MD-7).
+  - It opens one `tarfile.open(fileobj=…, mode="r:", format=tarfile.PAX_FORMAT, tarinfo=RootfsTarInfo, pax_headers=<new StrictPaxMap>, encoding="utf-8", errors="strict")`. The stdlib alone decodes bytes, framing and PAX records; there is no custom byte parser or copied stdlib code.
+  - **M6-4:** immediately after open (the first member is already read inside `tarfile.open`), `archive.pax_headers` must **be** that same `StrictPaxMap` instance and be empty. Otherwise it refuses.
+- **Types, checked in `_proc_member` before dispatch:**
+  - Accepted: `REGTYPE`/`AREGTYPE`, directory, symlink, hardlink, and a local PAX header (`XHDTYPE`).
+  - Refused: global PAX (even empty), GNU long name and link, GNU sparse, Solaris PAX, devices, FIFOs, continuation entries and unknown types.
+  - A local PAX header must be 1..64 KiB, and must not be nested; the depth state is reset in `finally`.
+  - The hook also refuses if the archive map is not a `StrictPaxMap`. This covers the first member read during open.
+- **PAX values, checked in `_apply_pax_info` before `super()` applies them:**
+  - `linkpath` only on a symlink or hardlink.
+  - A raw `path` must be canonical with no trailing `/`, for every type.
+  - A hardlink `linkpath` must be canonical; a symlink `linkpath` must be a valid raw target.
+  - Unknown keys (`size`, `hdrcharset`, `uid` and the rest), empty keys and repeats, even of equal values, refuse inside the map.
+  - Custom refusals raise `CatalogFailure(binding, base_entry_unsafe)`, never `HeaderError`. Malformed framing that CPython swallows after offset 0 is still caught by the unchanged `complete_end` check.
+  - `UnicodeError` (strict UTF-8 in USTAR or PAX) maps to the fixed refusal `from None`.
+- **Offsets:**
+  - A plain member needs `offset_data == offset + 512`.
+  - A member after a local PAX header needs `offset_data == offset + 512 + extension_bytes + 512`, where `extension_bytes` is the padded size of that PAX header. A non-empty map must come with an extension, and an extension must yield a non-empty map.
 - **Names:**
-  - Root-relative and canonical: no leading `/`, no empty, `.` or `..` segment, no backslash or NUL, and only the `FileDigest` character set. Directory trailing slashes are removed by `tarfile`; a name that is still empty refuses.
-  - Duplicates, whiteouts (`.wh.` basename), and any non-directory entry that is an ancestor of another entry, at any depth, all refuse.
-- **Entry types:**
-  - Directories are recorded, not emitted.
-  - Regular files are stream-hashed in bounded chunks; no bytes are retained.
-  - Symlinks are recorded with their target string as data. Absolute or relative targets are allowed, are never followed or normalized, and must not be empty or contain NUL.
-  - Hardlinks are recorded with a canonical target. The target must be a **regular** file in the same complete archive, and its hash is copied. Chains, cycles, missing targets and non-regular targets refuse (the conservative regular-target-only rule).
-  - Devices, FIFOs, sparse and continuation entries refuse.
-- **Engine-managed paths:** `.dockerenv`, `etc/hosts`, `etc/hostname` and `etc/resolv.conf` refuse with `base_injected_path_unexplained`, because the reviewed allowlist starts empty. The reader cannot infer other engine injections from tar bytes. Whether an inventory is complete, and where it came from (M6, R1), remain external gates.
-- **Codes** (new, base-only):
-  - `base_read_too_large`: total, count or member bounds.
-  - `base_entry_unsafe`: shape, names, types and links.
-  - `base_injected_path_unexplained`.
+  - The structural rule is `WheelArchive.safe`, plus `RuntimeEntry.canonical_rootfs_path`: the `FileDigest` ASCII set **or** Unicode categories L/M/N, strict UTF-8 of at most 1024 bytes, exact spelling and no normalization.
+  - USTAR directory trailing slashes are still stripped by `tarfile`.
+  - Duplicates, whiteouts, and a non-directory ancestor all refuse.
+  - **`FileDigest` is unchanged and still ASCII-only.** A future bridge from runtime entries to `FileSet` would refuse Unicode; that bridge is an unimplemented gate.
+- **Entry types:** unchanged, except that symlink targets are strict UTF-8, 1..4096 bytes, with no NUL, and are never followed.
+- **Engine effects:**
+  - The six known leaves are `.dockerenv`, `dev/console`, `etc/hosts`, `etc/hostname`, `etc/resolv.conf` (regular, zero size, mode 0755, owner 0:0) and `etc/mtab` (a symlink to `/proc/mounts`, zero size, 0777, 0:0).
+  - With the default `engine_effects=()`, all six refuse with `base_injected_path_unexplained`.
+  - Expectations must be **exactly** the six fixed records, or empty. Anything else refuses with `base_engine_effects_invalid`. There is no trust flag and no caller allowlist.
+  - Each observed leaf must match its record exactly (kind, size, target, mode, uid, gid). A missing expected effect refuses.
+  - Duplicate, shadow and hardlink checks run over the whole archive **before** separation, and a hardlink to any engine leaf refuses.
+  - `.engine_effects` reports the six separately; `.entries` excludes them. Structural directories stay ordinary.
+  - BaseView is a parser, not a provenance authority. The caller-side binding to the engine profile, image and artifact SHA is not implemented.
+- **Codes:**
+  - `base_read_too_large`;
+  - `base_entry_unsafe`;
+  - `base_injected_path_unexplained`;
+  - `base_engine_effects_invalid` (new);
+  - `base_engine_effect_missing` (new: an expected effect was not observed);
+  - `base_parser_unqualified` (new).
 
-  `BuildTransfer` keeps `transfer_*`.
+  `BuildTransfer` keeps `transfer_*` and its blanket PAX refusal, unchanged.
 - **Not done:** no extraction, path opens, Docker, `FileSet`/`InventoryAttribution` binding, collector extension or orchestration. The bounds in `settings.py` (a 1 GiB total, among others) are proposals, not proven by sizing.
 
-Tests: `tests/test_base_view.py`, synthetic in-memory stdlib tars only, included in the 123 passing unit checks. The coordinator also fixed parser/model exception rendering: refusals suppress diagnostic context in public tracebacks. Python may retain interpreter exception context internally; no raw exception is serialized by the fixed phase/code protocol. These are unit checks, not real image, Docker, native bootstrap or migration acceptance.
+Tests: `tests/test_base_view.py`, synthetic in-memory stdlib tars only, included
+in the 139 passing concern checks. The M6 tests exercise the real pinned stdlib
+hooks, malformed and repeated metadata, Unicode boundaries, default refusal and
+exact engine-effect separation. The coordinator also fixed parser/model
+exception rendering: refusals suppress diagnostic context in public tracebacks.
+Python may retain interpreter exception context internally; no raw exception is
+serialized by the fixed phase/code protocol. These are unit checks, not real
+image, Docker, native bootstrap or migration acceptance.
 
 ## Not implemented (explicit)
 
@@ -356,7 +400,7 @@ ran no checks; the coordinator implemented and checked the confirmed review
 corrections. B1 is decided (in-place, preserving file name and FileId, with
 verified backup and recovery); Q4 is decided (preserve known credentials unchanged in the protected store; refuse unknown or unclassified secrets). Exact classification and its evidence remain open. Coverage is fresh Linux only.
 
-MD-7: TarFile.offset is an internal CPython attribute, not a documented public API. The ending check relies on pinned CPython 3.12 behaviour and must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.
+MD-7: `TarFile.offset` is an internal CPython attribute, not a documented public API. So are `TarInfo.offset_data` (including the PAX extra blocks), the hooks `_proc_member`, `_proc_pax` and `_apply_pax_info`, and the `pax_headers` identity rule. `TarFile.__init__` keeps the passed map only for `PAX_FORMAT`, otherwise substituting a plain `dict` (M6-4). BaseView pins CPython 3.12.10 and refuses on any other version. Every one of these must be reassessed on a Python upgrade. This source approval does not establish provenance or real-build acceptance.
 
 The next data-only base-view and builder-input proposal is in [BASE.md](BASE.md).
 Its corrected design is approved at `495ada6b` by `d836b374`. It grants no executable resource operation or

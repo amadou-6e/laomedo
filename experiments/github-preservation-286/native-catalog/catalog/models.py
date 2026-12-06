@@ -1,5 +1,6 @@
 """Strict harness records; schema rows reuse the reviewed production core models."""
 
+from unicodedata import category
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -12,6 +13,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 
 from catalog.errors import CatalogFailure, CatalogPhase
 from catalog.settings import (
+    BASE_ENGINE_PATHS,
+    BASE_ENGINE_PROFILE,
+    MAX_BASE_LINK_TARGET_BYTES,
+    MAX_BASE_PATH_BYTES,
     NATIVE_FAILURE_CODES,
     NATIVE_MIGRATION_HEAD,
     NATIVE_SOURCE_REVISION,
@@ -347,21 +352,104 @@ class RuntimeEntry(BaseModel):
 
     @model_validator(mode="after")
     def check_kind(self) -> "RuntimeEntry":
-        """Canonical path, and the field closure fixed by `kind`."""
+        """Canonical rootfs path, and the field closure fixed by `kind`."""
         if self.kind == "regular":
             valid = self.sha256 is not None and self.link_target is None
         elif self.kind == "symlink":
-            valid = self.sha256 is None and self.link_target is not None
+            valid = (
+                self.sha256 is None
+                and self.link_target is not None
+                and self.symlink_target(self.link_target)
+            )
         else:
             valid = (
                 self.sha256 is not None
                 and self.link_target is not None
-                and FileDigest.canonical(self.link_target)
+                and self.canonical_rootfs_path(self.link_target)
                 and self.link_target != self.path
             )
-        if not valid or not FileDigest.canonical(self.path):
+        if not valid or not self.canonical_rootfs_path(self.path):
             raise ValueError("catalog_runtime_entry_invalid")
         return self
+
+    @staticmethod
+    def canonical_rootfs_path(path: object) -> bool:
+        """Relative POSIX rootfs path: FileDigest ASCII set or Unicode L/M/N.
+
+        No leading `/`, no empty, `.` or `..` segment, no backslash or NUL,
+        strict UTF-8 (no surrogates) of at most 1024 bytes, exact spelling with
+        no normalization. Distinct from `FileDigest.canonical`, which stays ASCII.
+        """
+        if not isinstance(path, str) or not path or path.startswith("/"):
+            return False
+        try:
+            encoded = path.encode("utf-8", errors="strict")
+        except UnicodeError:
+            return False
+        return (
+            len(encoded) <= MAX_BASE_PATH_BYTES
+            and all(part not in ("", ".", "..") for part in path.split("/"))
+            and all(
+                character in SAFE_PATH_CHARACTERS
+                or (not character.isascii() and category(character)[0] in "LMN")
+                for character in path
+            )
+        )
+
+    @staticmethod
+    def symlink_target(target: object) -> bool:
+        """Raw symlink target data: non-empty, no NUL, strict UTF-8 <= 4096 bytes."""
+        if not isinstance(target, str) or not target or "\x00" in target:
+            return False
+        try:
+            encoded = target.encode("utf-8", errors="strict")
+        except UnicodeError:
+            return False
+        return len(encoded) <= MAX_BASE_LINK_TARGET_BYTES
+
+
+class EngineEffect(BaseModel):
+    """One expected engine-injected leaf of the qualified export profile.
+
+    Parser expectation only: it is not provenance or admission authority.
+    """
+
+    model_config = STRICT
+
+    path: PathText = Field(description="One of the six fixed engine leaf paths.")
+    kind: Literal["regular", "symlink"] = Field(description="Exact entry kind.")
+    size: int = Field(ge=0, le=0, description="Exact member size; zero here.")
+    link_target: LinkTarget | None = Field(
+        description="Exact symlink target, or None for a regular leaf."
+    )
+    mode: int = Field(ge=0, le=0o7777, description="Exact permission bits.")
+    uid: int = Field(ge=0, description="Exact owner user id.")
+    gid: int = Field(ge=0, description="Exact owner group id.")
+
+    @model_validator(mode="after")
+    def check_effect(self) -> "EngineEffect":
+        """A known engine path, and a target exactly when the kind is symlink."""
+        if self.path not in BASE_ENGINE_PATHS or (self.kind == "symlink") != (
+            self.link_target is not None
+        ):
+            raise ValueError("catalog_engine_effect_invalid")
+        return self
+
+    @classmethod
+    def qualified_profile(cls) -> tuple["EngineEffect", ...]:
+        """The six fixed records of the qualified Docker export profile."""
+        return tuple(
+            cls(
+                path=path,
+                kind=kind,
+                size=size,
+                link_target=target,
+                mode=mode,
+                uid=uid,
+                gid=gid,
+            )
+            for path, kind, size, target, mode, uid, gid in BASE_ENGINE_PROFILE
+        )
 
 
 class WheelInput(BaseModel):
