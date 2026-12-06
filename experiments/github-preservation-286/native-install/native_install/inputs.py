@@ -32,6 +32,9 @@ from native_install.settings import (
     CHUNK_BYTES,
     CLOSURE_COUNT,
     CONTEXT_BYTES_MAX,
+    CORE_METADATA_PINS,
+    CORE_METADATA_SOURCE,
+    CORE_REQUIREMENTS_SHA256,
     CORE_REVISION,
     DOCUMENT_BYTES_MAX,
     LOCK_SHA256,
@@ -82,7 +85,7 @@ class ClosureInputs:
         return raw
 
     def lineage(self) -> None:
-        """Validate result.json and the builder receipt; plan 327 + 8 entries."""
+        """Validate the integrated result.json and the builder receipt; plan 328 + 8."""
         binding = self.binding
         acquisition = Path(binding.acquisition_directory)
         raw = self.document(Path(acquisition, STATE_NAME), binding.state_sha256)
@@ -98,8 +101,11 @@ class ClosureInputs:
             or state.plan_sha256 != binding.plan_sha256
             or state.package_execution
             or len(state.artifacts) != LOCKED_WHEEL_COUNT
+            or state.core_revision != CORE_REVISION
+            or state.core_requirements_sha256 != CORE_REQUIREMENTS_SHA256
         ):
             raise InstallFailure("receipt_unbound")
+        lineages = self.core_roots(state)
         raw = self.document(
             Path(binding.builder_receipt), binding.builder_receipt_sha256
         )
@@ -136,7 +142,7 @@ class ClosureInputs:
                 "name": item.name,
                 "version": item.version,
                 "origin": "lock",
-                "lineage": LOCK_SHA256,
+                "lineage": lineages.get(canonicalize_name(item.name), LOCK_SHA256),
             }
             for item in state.artifacts
         ] + [
@@ -154,8 +160,44 @@ class ClosureInputs:
         ]
         self.closure_shape()
 
+    @staticmethod
+    def core_roots(state: AcquisitionState) -> dict[str, str]:
+        """Exactly one metadata record and one PyPI-root artifact per core pin.
+
+        Every other artifact must be native-lock rooted and must not name a
+        core pin, so no artifact can masquerade under the wrong root. Returns
+        canonical name -> `<core requirements SHA>:<response SHA>` lineage.
+        """
+        pins = CORE_METADATA_PINS
+        records = {canonicalize_name(record.name): record for record in state.metadata}
+        if len(records) != len(state.metadata) or set(records) != set(pins):
+            raise InstallFailure("receipt_unbound")
+        for name, record in records.items():
+            if record.version != pins[
+                name
+            ] or record.source != CORE_METADATA_SOURCE.format(
+                name=name, version=pins[name]
+            ):
+                raise InstallFailure("receipt_unbound")
+        pypi = [
+            item for item in state.artifacts if item.hash_root == "pypi_https_metadata"
+        ]
+        native = [item for item in state.artifacts if item.hash_root == "native_lock"]
+        pypi_names = [canonicalize_name(item.name) for item in pypi]
+        if (
+            len(pypi) + len(native) != len(state.artifacts)
+            or sorted(pypi_names) != sorted(pins)
+            or any(pins[canonicalize_name(item.name)] != item.version for item in pypi)
+            or any(canonicalize_name(item.name) in pins for item in native)
+        ):
+            raise InstallFailure("receipt_unbound")
+        return {
+            name: f"{CORE_REQUIREMENTS_SHA256}:{record.response_sha256}"
+            for name, record in records.items()
+        }
+
     def closure_shape(self) -> None:
-        """335 entries, distinct filenames and canonical names; exact directory sets."""
+        """336 entries, distinct filenames and canonical names; exact directory sets."""
         filenames = [entry["filename"] for entry in self.planned]
         names = [canonicalize_name(entry["name"]) for entry in self.planned]
         if (

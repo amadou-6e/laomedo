@@ -17,7 +17,7 @@ snapshot; generated caches are not admitted or silently ignored.
 
 RuntimePreparer(binding, new_workspace, build_image=True).run:
 
-1. Rechecks all 335 wheels, install frame, pip selection report, schemes and every
+1. Rechecks all 336 integrated wheels, install frame, pip selection report, schemes and every
    inventory entry using the existing canonical readers.
 2. Parses the exact public base archive with BaseView. Its original pip RECORD is
    data, not an instruction to open host paths. Only the exact pinned base RECORD's

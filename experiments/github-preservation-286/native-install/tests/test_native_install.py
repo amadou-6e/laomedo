@@ -33,6 +33,8 @@ from native_install.output import InstallFrame, ReportCheck, SchemeCheck
 from native_install.settings import (
     COMMAND,
     CONTAINER_USER,
+    CORE_METADATA_PINS,
+    CORE_REQUIREMENTS_SHA256,
     CORE_REVISION,
     DOCKERFILE,
     ENTRYPOINT,
@@ -222,20 +224,26 @@ class Fixtures:
 
 
 class Lineage:
-    """A synthetic 2 locked + 8 built closure on disk with pinned documents."""
+    """A synthetic integrated 3 third-party (1 native + 2 core pins) + 8 built closure."""
 
-    LOCKED = (("alpha", "1.0"), ("beta-pkg", "2.1"))
+    LOCKED = (("alpha", "1.0"), ("pyjwt", "2.15.1"), ("truststore", "0.10.4"))
 
-    def __init__(self, root: Path, locked=LOCKED):
-        """Write wheels, result.json and a builder receipt.json; keep their SHAs."""
+    def __init__(self, root: Path, locked=LOCKED, roots=None, metadata=None, **header):
+        """Write wheels, the integrated result.json and a builder receipt; keep SHAs.
+
+        `roots` overrides `hash_root` per name; `metadata` replaces the records;
+        `header` overrides descriptor fields.
+        """
         self.acquisition = Path(root, "acq")
         self.built = Path(root, "built")
         self.acquisition.mkdir()
         self.built.mkdir()
+        roots = roots or {}
         artifacts = []
         for name, version in locked:
             filename, data = Fixtures.wheel_file(name, version)
             Path(self.acquisition, filename).write_bytes(data)
+            core = name in CORE_METADATA_PINS
             artifacts.append(
                 {
                     "name": name,
@@ -244,20 +252,39 @@ class Lineage:
                     "url": "https://files.invalid/" + filename,
                     "sha256": hashlib.sha256(data).hexdigest(),
                     "size": len(data),
-                    "hash_root": "native_lock",
+                    "hash_root": roots.get(
+                        name, "pypi_https_metadata" if core else "native_lock"
+                    ),
                 }
             )
-        state = {
-            "status": "acquired_hash_verified",
-            "mode": "NativeWheels",
-            "source_revision": NATIVE_REVISION,
-            "lock_sha256": LOCK_SHA256,
-            "plan_sha256": PLAN_SHA,
-            "artifacts": artifacts,
-            "metadata": [],
-            "package_execution": False,
-            "review_deferred_by_human": True,
-        }
+        if metadata is None:
+            metadata = [
+                {
+                    "name": name,
+                    "version": version,
+                    "source": f"https://pypi.org/pypi/{name}/{version}/json",
+                    "response_sha256": hashlib.sha256(name.encode()).hexdigest(),
+                    "requires_python": ">=3.9",
+                    "requires_dist": [],
+                }
+                for name, version in CORE_METADATA_PINS.items()
+            ]
+        state = dict(
+            {
+                "status": "assembled_hash_verified",
+                "mode": "IntegratedWheels",
+                "source_revision": NATIVE_REVISION,
+                "lock_sha256": LOCK_SHA256,
+                "plan_sha256": PLAN_SHA,
+                "core_revision": CORE_REVISION,
+                "core_requirements_sha256": CORE_REQUIREMENTS_SHA256,
+                "artifacts": artifacts,
+                "metadata": metadata,
+                "package_execution": False,
+                "review_deferred_by_human": True,
+            },
+            **header,
+        )
         self.state = json.dumps(state).encode()
         Path(self.acquisition, "result.json").write_bytes(self.state)
         sdists = {pin[1]: pin[4] for pin in INPUT_PINS if pin[0] == "sdist"}
@@ -333,14 +360,14 @@ class Lineage:
 
 
 class SmallClosure(unittest.TestCase):
-    """Counts patched to the synthetic 2 + 8 closure."""
+    """Counts patched to the synthetic 3 + 8 integrated closure; pins and roots real."""
 
     def setUp(self):
         """Temp root and patched counts."""
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for target, value in (("LOCKED_WHEEL_COUNT", 2), ("CLOSURE_COUNT", 10)):
+        for target, value in (("LOCKED_WHEEL_COUNT", 3), ("CLOSURE_COUNT", 11)):
             patcher = mock.patch(f"native_install.inputs.{target}", value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -358,12 +385,12 @@ class LineageTests(SmallClosure):
     """Pinned documents, exact files and the frozen closure."""
 
     def test_closure_uses_built_wheel_hashes_and_lineage(self):
-        """Ten verified wheels; built sdist deps carry their wheel hash and sdist lineage."""
+        """Eleven verified wheels; built sdist deps carry their wheel hash and sdist lineage."""
         lineage = Lineage(self.root)
         inputs = ClosureInputs(lineage.binding())
         inputs.lineage()
         wheels = [wheel for wheel, _ in inputs.wheels()]
-        self.assertEqual(len(wheels), 10)
+        self.assertEqual(len(wheels), 11)
         cuid = next(wheel for wheel in wheels if wheel.name == "cuid")
         self.assertEqual(cuid.origin, "built")
         self.assertIn(cuid.lineage, {pin[4] for pin in INPUT_PINS})
@@ -398,8 +425,62 @@ class LineageTests(SmallClosure):
 
     def test_duplicate_name_across_lock_and_build_refuses(self):
         """A locked wheel sharing a built distribution name is not a frozen closure."""
-        lineage = Lineage(self.root, locked=(("alpha", "1.0"), ("lfx", "9.9")))
+        lineage = Lineage(
+            self.root,
+            locked=(("lfx", "9.9"), ("pyjwt", "2.15.1"), ("truststore", "0.10.4")),
+        )
         self.assertEqual(self.refusal(lineage.binding()), "closure_invalid")
+
+    def test_core_pins_carry_pypi_metadata_lineage(self):
+        """Native wheels keep the lock root; core pins carry core-requirements:response."""
+        lineage = Lineage(self.root)
+        inputs = ClosureInputs(lineage.binding())
+        inputs.lineage()
+        wheels = {wheel.name: wheel for wheel, _ in inputs.wheels()}
+        self.assertEqual(wheels["alpha"].lineage, LOCK_SHA256)
+        self.assertEqual(
+            wheels["pyjwt"].lineage,
+            f"{CORE_REQUIREMENTS_SHA256}:{hashlib.sha256(b'pyjwt').hexdigest()}",
+        )
+        self.assertEqual(wheels["truststore"].origin, "lock")
+
+    def test_core_root_and_header_refusals(self):
+        """Masquerading roots, native PyJWT 2.13, bad metadata or core header refuse."""
+        pins = list(CORE_METADATA_PINS.items())
+        cases = {
+            "pin under native root": dict(roots={"pyjwt": "native_lock"}),
+            "native under pypi root": dict(roots={"alpha": "pypi_https_metadata"}),
+            "native lock pyjwt": dict(
+                locked=(
+                    ("alpha", "1.0"),
+                    ("pyjwt", "2.13.0"),
+                    ("truststore", "0.10.4"),
+                ),
+            ),
+            "missing record": dict(metadata=[]),
+            "wrong source": dict(
+                metadata=[
+                    {
+                        "name": n,
+                        "version": v,
+                        "source": f"https://evil.invalid/{n}/{v}/json",
+                        "response_sha256": "00" * 32,
+                        "requires_python": None,
+                        "requires_dist": [],
+                    }
+                    for n, v in pins
+                ]
+            ),
+            "core revision": dict(core_revision="00" * 20),
+            "core requirements": dict(core_requirements_sha256="00" * 32),
+            "partial assembly": dict(status="started", mode="IntegratedWheels"),
+        }
+        for label, changes in cases.items():
+            with self.subTest(label=label):
+                root = Path(self.root, label.replace(" ", "-"))
+                root.mkdir()
+                lineage = Lineage(root, **changes)
+                self.assertEqual(self.refusal(lineage.binding()), "receipt_unbound")
 
     def test_tampered_or_extra_wheel_refuses(self):
         """Changed bytes, or an unlisted wheel in the directory, refuse."""

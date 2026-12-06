@@ -81,24 +81,45 @@ class LockedArtifact(BaseModel):
     url: str = Field(max_length=2048, description="Recorded public URL (data only).")
     sha256: Sha256 = Field(description="Locked whole-file SHA-256.")
     size: int = Field(gt=0, description="Byte size.")
-    hash_root: Literal["native_lock"] = Field(description="Hash came from the lock.")
+    hash_root: Literal["native_lock", "pypi_https_metadata"] = Field(
+        description="Hash root: the native lock, or official PyPI HTTPS metadata."
+    )
 
 
-class AcquisitionState(BaseModel):
-    """The NativeWheels acquisition `result.json` as written by `acquire.ps1`."""
+class MetadataRecord(BaseModel):
+    """One PyPI JSON metadata response recorded by `acquire.ps1` (lineage only)."""
 
     model_config = CLOSED
 
-    status: str = Field(max_length=64, description="Terminal acquisition status.")
-    mode: str = Field(max_length=32, description="Acquisition mode.")
+    name: str = Field(min_length=1, max_length=100, description="Requested name.")
+    version: str = Field(min_length=1, max_length=64, description="Exact version.")
+    source: str = Field(max_length=200, description="Exact metadata URL fetched.")
+    response_sha256: Sha256 = Field(description="SHA-256 of the raw response bytes.")
+    requires_python: str | None = Field(max_length=200, description="Declared data.")
+    requires_dist: tuple[str, ...] | None = Field(
+        max_length=500, description="Declared data, including an explicit null."
+    )
+
+
+class AcquisitionState(BaseModel):
+    """The integrated descriptor `result.json`: native lock header plus core pins."""
+
+    model_config = CLOSED
+
+    status: str = Field(max_length=64, description="Terminal status.")
+    mode: str = Field(max_length=32, description="Descriptor mode.")
     source_revision: str = Field(max_length=64, description="Native source revision.")
     lock_sha256: Sha256 = Field(description="Native uv.lock SHA-256.")
-    plan_sha256: Sha256 = Field(description="Acquisition plan SHA-256.")
-    artifacts: tuple[LockedArtifact, ...] = Field(
-        max_length=500, description="Acquired wheels."
+    plan_sha256: Sha256 = Field(description="Native acquisition plan SHA-256.")
+    core_revision: str = Field(max_length=64, description="Core source revision.")
+    core_requirements_sha256: Sha256 = Field(
+        description="SHA-256 of the core pyproject.toml declaring the pins."
     )
-    metadata: tuple[dict, ...] = Field(
-        max_length=0, description="Must be empty in this mode."
+    artifacts: tuple[LockedArtifact, ...] = Field(
+        max_length=500, description="Third-party wheels."
+    )
+    metadata: tuple[MetadataRecord, ...] = Field(
+        max_length=8, description="Core-pin PyPI metadata records."
     )
     package_execution: bool = Field(description="Whether any package code ran.")
     review_deferred_by_human: bool = Field(description="Recorded review deferral.")
@@ -119,7 +140,10 @@ class ClosureWheel(BaseModel):
     )
     lineage: str = Field(
         max_length=200,
-        description="Lock SHA for `lock`; builder source identity for `built`.",
+        description=(
+            "`lock`: native lock SHA, or `<core requirements SHA>:<metadata "
+            "response SHA>` for core pins; `built`: builder source identity."
+        ),
     )
 
     def requirement(self) -> str:

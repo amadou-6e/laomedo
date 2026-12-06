@@ -24,8 +24,31 @@ SHA-256 values, writes only new owned files, and records the result. It never
 imports, extracts, installs or executes package code. No user GitHub or
 local-profile data is read.
 
+**Modes:** `BackendsAndSources` (above), `NativeWheels` (the locked candidate
+plan) and `CoreOverrides`.
+- `CoreOverrides` fetches only the PyPI JSON metadata at
+  `https://pypi.org/pypi/pyjwt/2.15.1/json` and
+  `https://pypi.org/pypi/truststore/0.10.4/json`, plus the single universal
+  `py3-none-any` wheel each names. These are the core `fc216…`
+  `pyproject.toml` (SHA `35725143…268b`) pins `PyJWT[crypto]==2.15.1` and
+  `truststore==0.10.4`, which the native lock does not satisfy.
+- Their hashes are **PyPI TLS metadata roots** (`hash_root ==
+  pypi_https_metadata`), distinct from the native lock root (`05a1…41f8`,
+  unchanged). No core `uv.lock` exists.
+- The plan must also carry `core_revision` and `core_requirements_sha256`
+  equal to those constants. The result records both, `mode == CoreOverrides`,
+  exactly 2 metadata records and 2 artifacts. No backend or sdist target is
+  fetched in this mode.
+- The integrated 336-wheel descriptor (`assembled_hash_verified`,
+  `IntegratedWheels`) is assembled by the coordinator from the native and
+  core results; it is not a network acquisition.
+
 **How to call it:** pass an explicit existing descriptor-plan path and a new
-output directory beneath this checkout's ignored `.local`.
+output directory `r2-inputs-<32 hex>` beneath either this checkout's ignored
+`.local`, or exactly the approved public scratch root
+`D:/LaomedoScratch/preservation-286-<fork>-<32hex>`
+(C: is full). No other path is accepted. The parent must already exist, and
+neither it nor any ancestor may be a link.
 - Existing directories refuse, including partial runs: inspect the retained
   state rather than replaying into it.
 - Files and raw metadata stay ignored; only sanitized results may be committed.

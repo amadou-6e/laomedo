@@ -4,9 +4,16 @@
 LOCK_SHA256 = "05a1b07666e3342047587c8bf0badb42ac46ec2680b56da9ca9a65da03b941f8"
 NATIVE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"
 CORE_REVISION = "fc216dd7de80e70af068c634cabfc8f60c8a7e7a"
-STATE_STATUS = "acquired_hash_verified"
-STATE_MODE = "NativeWheels"
-LOCKED_WHEEL_COUNT = 327
+# Integrated descriptor (coordinator assembly of native lock + core pins).
+STATE_STATUS = "assembled_hash_verified"
+STATE_MODE = "IntegratedWheels"
+# Core source pins (fc216 pyproject.toml); no core uv.lock exists.
+CORE_REQUIREMENTS_SHA256 = (
+    "35725143a7a1135be32be8151ac136fdffd04af0cd38781f454c51d4e08b268b"
+)
+CORE_METADATA_PINS = {"pyjwt": "2.15.1", "truststore": "0.10.4"}
+CORE_METADATA_SOURCE = "https://pypi.org/pypi/{name}/{version}/json"
+LOCKED_WHEEL_COUNT = 328
 BUILT_WHEEL_COUNT = 8
 CLOSURE_COUNT = LOCKED_WHEEL_COUNT + BUILT_WHEEL_COUNT
 STATE_NAME = "result.json"

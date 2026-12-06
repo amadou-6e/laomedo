@@ -1,4 +1,34 @@
-# Native offline install over 335 verified wheels (source only, never run)
+# Native offline install over 336 integrated wheels (source only, never run)
+
+## Current profile: integrated native + core pins (336)
+
+The earlier 335-wheel run is point-in-time evidence only; its real
+`pip check` found that core `laomedo` (`fc216…`, `pyproject.toml` SHA
+`35725143…268b`) requires `PyJWT[crypto]==2.15.1` and `truststore==0.10.4`,
+which the native lock (`05a1…41f8`, unchanged) does not provide (it selects
+PyJWT 2.13.0). It is **not** claimed to have been dependency-accepted.
+
+The current closure is the union, 328 third-party + 8 built = **336**:
+- 326 native-lock wheels (all 327 except PyJWT 2.13.0), `hash_root == native_lock`;
+- 2 core-registry wheels (`pyjwt 2.15.1`, `truststore 0.10.4`) whose hashes come
+  from official PyPI HTTPS JSON metadata (`acquire.ps1 -Mode CoreOverrides`),
+  `hash_root == pypi_https_metadata`, a root distinct from the lock;
+- the same 8 built wheels and builder receipt as before.
+
+The coordinator assembles the descriptor `result.json` with
+`status == assembled_hash_verified`, `mode == IntegratedWheels`, the native
+header (`source_revision`, `lock_sha256`, `plan_sha256`), the core header
+(`core_revision == fc216…`, `core_requirements_sha256 == 35725143…`), exactly
+the 2 metadata records (`source == https://pypi.org/pypi/<name>/<version>/json`,
+64-hex `response_sha256`) and 328 artifacts. Assembly is not a network
+acquisition. Metadata labels are lineage; the caller-retained document SHA is
+the root. `ClosureWheel.lineage` is the lock SHA for native wheels and
+`<core_requirements_sha256>:<response_sha256>` for core-registry wheels. No
+core `uv.lock` exists and none is invented. Whether the 336 set passes
+`pip check` is decided only by the later assembled runtime.
+
+The sections below describe the current integrated profile.
+
 
 **Status:** written by the source implementer with Read/Glob/Grep/Edit/Write
 only. Nothing was executed: no tests, Docker, pip or package code. The
@@ -8,12 +38,12 @@ deferred by the human until results exist. Fake tests are not acceptance.
 ## Scope
 
 One bounded run that lets the **official base pip 25.0.1** select and install
-the full frozen closure of 335 wheels inside one owned, hardened, network-less
+the full frozen closure of 336 wheels inside one owned, hardened, network-less
 container whose inputs live in a read-only derived image, then returns the
 installed tree to the host as data for the existing
 `catalog.manifest.InventoryAttribution`.
 
-- 327 locked binary runtime wheels (native acquisition `result.json`, mode
+- 328 locked binary runtime wheels (native acquisition `result.json`, mode
   `NativeWheels`, lock `05a1b076â€¦41f8`);
 - 8 wheels from the successful offline build: 4 built sdist dependencies
   (`cuid`, `ibm-cos-sdk`, `ibm-cos-sdk-core`, `ibm-cos-sdk-s3transfer`), 3
@@ -36,7 +66,7 @@ second wheel parser exists here.
 - **State** (`receipt_unbound` on any mismatch): exact pinned SHA; strict
   JSON, no duplicate keys; `status == acquired_hash_verified`,
   `mode == NativeWheels`, `lock_sha256 == 05a1â€¦`, `source_revision == fec71â€¦`,
-  `plan_sha256 ==` pinned, `package_execution == false`; exactly 327
+  `plan_sha256 ==` pinned, `package_execution == false`; exactly 328
   artifacts, each `hash_root == native_lock`, safe `.whl` filename, 64-hex
   SHA, size.
 - **Builder receipt:** exact pinned SHA; validated by the existing
@@ -45,10 +75,10 @@ second wheel parser exists here.
   source identities: sdists by their pinned sdist SHA, sources
   `fec71â€¦:native/src/...` or `fc216â€¦:core`.
 - **Files** (`input_unbound`): each acquisition directory `.whl` set equals
-  exactly the 327 names; each built directory `.whl` set equals the 8 names;
+  exactly the 328 names; each built directory `.whl` set equals the 8 names;
   regular, unlinked, exact size/SHA; then `WheelArchive` (`wheel_invalid`).
-- **Closure** (`closure_invalid`): 335 distinct filenames and 335 distinct
-  canonical names (327 + 8; any overlap refuses); `WheelArchive` name/version
+- **Closure** (`closure_invalid`): 336 distinct filenames and 336 distinct
+  canonical names (328 + 8; any overlap refuses); `WheelArchive` name/version
   equal the lineage name/version.
 - **Requirements** are constructed once: `name==version --hash=sha256:<wheel
   SHA>` per wheel. This **replaces** the lock's source-only hashes for the 4
@@ -89,7 +119,7 @@ scope is never overwritten). `run()` is the only effect and never retries.
 ## `run()` steps and outcomes
 
 1. Workspace: exclusive `docker-config/`, `tmp/`, `logs/`, `scope.json`.
-2. `ClosureInputs.verify` (above) â†’ 335 `ClosureWheel` + requirements.
+2. `ClosureInputs.verify` (above) â†’ 336 `ClosureWheel` + requirements.
 3. `InstallContext`: one new PAX tar (fixed metadata, â‰¤ 1.5 GiB):
    `Dockerfile` (context only), `native_install/{__init__,child,errors}.py`,
    `requirements.txt`, `wheels/*.whl`, `plan.json` (`files` = SHA of every
@@ -119,7 +149,7 @@ scope is never overwritten). `run()` is the only effect and never retries.
     512 MiB/member, regular files only, no links/specials/duplicates).
 11. Child receipt strict; exit 0 and `built` required (`child_failed`).
 12. `ReportCheck`: pip report `version == "1"`, `pip_version == "25.0.1"`,
-    exactly 335 items; each `download_info.url == file:///in/wheels/<file>`,
+    exactly 336 items; each `download_info.url == file:///in/wheels/<file>`,
     `archive_info.hashes.sha256` = verified SHA, metadata name/version equal,
     `requested`, not `is_direct` (`report_invalid`).
 13. `SchemeCheck`: per wheel name `purelib == platlib ==
@@ -154,7 +184,7 @@ Steps: `select` = `pip install --dry-run --report /out/report.json A`;
 ## Gaps (not claimed)
 
 - Nothing run. The pip report field set, `get_scheme` headers value and PAX (local path only)
-  name lengths of 335 real wheels are unobserved.
+  name lengths of 336 real wheels are unobserved.
 - Whether every real wheel passes `WheelArchive` bounds is unobserved.
 - Host memory: the whole output (â‰¤ 2 GiB) is read once for `BuildTransfer`.
 - The builder receipt is validated with the current `builder.models`; a
