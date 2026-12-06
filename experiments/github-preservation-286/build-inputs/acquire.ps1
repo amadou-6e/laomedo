@@ -1,6 +1,8 @@
+# Modes: BackendsAndSources (11 files, 20MiB/file) or NativeWheels (locked candidate plan, <=500 files, 64MiB/file, <=512MiB total). Both are data-only; final native pip selection remains authoritative.
 param(
  [Parameter(Mandatory=$true)][string]$PlanPath,
- [Parameter(Mandatory=$true)][string]$OutputDirectory
+ [Parameter(Mandatory=$true)][string]$OutputDirectory,
+ [ValidateSet('BackendsAndSources','NativeWheels')][string]$Mode='BackendsAndSources'
 )
 $ErrorActionPreference='Stop'
 $acquisitionRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')).Replace('\','/')
@@ -13,7 +15,16 @@ $acquisitionPlan=Get-Content -LiteralPath $PlanPath -Raw|ConvertFrom-Json
 if($acquisitionPlan.lock_sha256 -ne '05a1b07666e3342047587c8bf0badb42ac46ec2680b56da9ca9a65da03b941f8'){throw 'Lock plan identity refused'}
 $acquisitionRequired=[ordered]@{'cuid'='0.4';'ibm-cos-sdk'='2.14.3';'ibm-cos-sdk-core'='2.14.3';'ibm-cos-sdk-s3transfer'='2.14.3';'packaging'='24.2';'pluggy'='1.6.0';'setuptools'='83.0.0';'wheel'='0.47.0'}
 $acquisitionArtifacts=[Collections.Generic.List[object]]::new()
-foreach($acquisitionName in $acquisitionRequired.Keys){
+if($Mode -eq 'NativeWheels'){
+ if($acquisitionPlan.records.Count -lt 1 -or $acquisitionPlan.records.Count -gt 500){throw 'Native candidate count refused'}
+ foreach($record in $acquisitionPlan.records){
+  if($record.artifacts.Count -ne 1 -or $record.artifacts[0].kind -ne 'wheel'){throw 'Native candidate shape refused'}
+  $item=$record.artifacts[0]
+  if($item.hash -notmatch '^sha256:[0-9a-f]{64}$'){throw 'Native candidate digest refused'}
+  $acquisitionArtifacts.Add([pscustomobject]@{name=$record.name;version=$record.version;filename=$item.filename;url=$item.url;sha256=$item.hash.Substring(7);size=[long]$item.size;hash_root='native_lock'})
+ }
+ if(($acquisitionArtifacts|Measure-Object -Property size -Sum).Sum -gt 512*1024*1024){throw 'Native candidate total bound'}
+} else { foreach($acquisitionName in $acquisitionRequired.Keys){
  $acquisitionRows=@($acquisitionPlan.records|Where-Object{$_.name -eq $acquisitionName -and $_.version -eq $acquisitionRequired[$acquisitionName]})
  if($acquisitionRows.Count -ne 1){throw 'Missing or ambiguous locked package'}
  $acquisitionKind=if($acquisitionName -in @('cuid','ibm-cos-sdk','ibm-cos-sdk-core','ibm-cos-sdk-s3transfer')){'sdist'}else{'wheel'}
@@ -21,9 +32,9 @@ foreach($acquisitionName in $acquisitionRequired.Keys){
  if($acquisitionChoices.Count -ne 1){throw 'Missing or ambiguous locked artifact'}
  $acquisitionItem=$acquisitionChoices[0]
  $acquisitionArtifacts.Add([pscustomobject]@{name=$acquisitionName;version=$acquisitionRequired[$acquisitionName];filename=$acquisitionItem.filename;url=$acquisitionItem.url;sha256=$acquisitionItem.hash.Substring(7);size=[long]$acquisitionItem.size;hash_root='native_lock'})
-}
+} }
 New-Item -ItemType Directory -Path $acquisitionOutput|Out-Null
-$acquisitionState=[ordered]@{status='started';source_revision='fec71dca901949c09ed4d63315804337cd2eb13d';lock_sha256=$acquisitionPlan.lock_sha256;artifacts=@();metadata=@();package_execution=$false;review_deferred_by_human=$true}
+$acquisitionState=[ordered]@{status='started';mode=$Mode;source_revision='fec71dca901949c09ed4d63315804337cd2eb13d';lock_sha256=$acquisitionPlan.lock_sha256;plan_sha256=(Get-FileHash -LiteralPath $PlanPath).Hash.ToLowerInvariant();artifacts=@();metadata=@();package_execution=$false;review_deferred_by_human=$true}
 [IO.File]::WriteAllText("$acquisitionOutput/state.json",($acquisitionState|ConvertTo-Json -Depth 9),[Text.UTF8Encoding]::new($false))
 $acquisitionHandler=[Net.Http.HttpClientHandler]::new()
 $acquisitionHandler.AllowAutoRedirect=$false
@@ -63,7 +74,8 @@ function Read-PublicBytes([string]$Address,[long]$Limit){
 }
 
 try{
- foreach($selection in @(@('hatchling','1.27.0'),@('pathspec','0.12.1'),@('trove-classifiers',''))){
+ $metadataSelections=if($Mode -eq 'BackendsAndSources'){@(@('hatchling','1.27.0'),@('pathspec','0.12.1'),@('trove-classifiers',''))}else{@()}
+ foreach($selection in $metadataSelections){
   $name=$selection[0];$version=$selection[1]
   $address=if($version){"https://pypi.org/pypi/$name/$version/json"}else{"https://pypi.org/pypi/$name/json"}
   $raw=Read-PublicBytes $address (8*1024*1024)
@@ -78,7 +90,8 @@ try{
   $acquisitionState.metadata+=@([pscustomobject]@{name=$name;version=$version;source=$address;response_sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant();requires_python=$metadata.info.requires_python;requires_dist=@($metadata.info.requires_dist)})
  }
  foreach($item in $acquisitionArtifacts){
-  if($item.filename -notmatch '^[A-Za-z0-9_.+!-]{1,250}\.(whl|tar\.gz)$' -or $item.sha256 -notmatch '^[0-9a-f]{64}$' -or $item.size -lt 1 -or $item.size -gt 20*1024*1024){throw 'Artifact descriptor refused'}
+  $fileLimit=if($Mode -eq 'NativeWheels'){64*1024*1024}else{20*1024*1024}
+  if($item.filename -notmatch '^[A-Za-z0-9_.+!-]{1,250}\.(whl|tar\.gz)$' -or $item.sha256 -notmatch '^[0-9a-f]{64}$' -or $item.size -lt 1 -or $item.size -gt $fileLimit){throw 'Artifact descriptor refused'}
   if($item.name -eq 'hatchling' -and $item.sha256 -ne 'd3a2f3567c4f926ea39849cdf924c7e99e6686c9c8e288ae1037c8fa2a5d937b'){throw 'Prior hatchling metadata changed'}
   $raw=Read-PublicBytes $item.url $item.size
   $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant()
