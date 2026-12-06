@@ -26,7 +26,7 @@ SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 HARNESS_ROOT = "/opt/native-catalog"
 BOOT_CODE = (
     "import runpy,sys;sys.path.insert(0,'/opt/native-catalog');"
-    "runpy.run_module(sys.argv[1],run_name='__main__',alter_sys=True)"
+    "module=sys.argv.pop(1);runpy.run_module(module,run_name='__main__',alter_sys=True)"
 )
 CONTAINER_UID = 65532
 CONTAINER_USER = "65532:65532"

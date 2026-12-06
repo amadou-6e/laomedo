@@ -1,16 +1,30 @@
 """Synthetic mapped-file protocol checks; no native imports or process inspection."""
 
 import unittest
+import sys
 from unittest import mock
 
 from catalog.errors import CatalogFailure
 from catalog.models import FileDigest
 from catalog.runtime import RuntimeMappings
 from catalog.records import BaseCacheRecord
+from catalog.settings import BOOT_CODE
 
 
 class TestRuntimeMappings(unittest.TestCase):
     """File-origin observations are bounded and checked against independent hashes."""
+
+    def test_module_bootstrap_consumes_only_module_argument(self):
+        with (
+            mock.patch.object(sys, "argv", ["-c", "catalog.variants", "baseline"]),
+            mock.patch.object(sys, "path", list(sys.path)),
+            mock.patch("runpy.run_module") as run,
+        ):
+            exec(BOOT_CODE, {})
+            run.assert_called_once_with(
+                "catalog.variants", run_name="__main__", alter_sys=True
+            )
+            self.assertEqual(sys.argv, ["-c", "baseline"])
 
     def test_base_cache_name_recognition_is_narrow(self):
         prefix = BaseCacheRecord.SITE
