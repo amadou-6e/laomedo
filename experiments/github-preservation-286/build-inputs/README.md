@@ -60,15 +60,16 @@ which could then alter later inputs. Inputs now live in a read-only `/in`.
   only by `COPY builder|backend|sdist|native|core /in/<same>`. It has no `RUN`,
   no `# syntax` (builtin frontend only), no secrets, build args or SSH.
 - `docker build --platform linux/amd64 --network none --pull=false
-  --progress plain --iidfile <workspace>/image.iid -` reads the context on
+  --iidfile <workspace>/image.iid -` reads the context on
   stdin. No package code runs at build time.
 - Files are root-owned 0644 (0755 for Git executable files) in the image; the container root is `--read-only`
   and runs as `65532:65532`, so `/in` cannot be changed by the child or by any
   build backend. Only the `/out` tmpfs is writable.
-- **Trust gap stated, not removed:** `docker build` on Docker 27 runs the
-  `docker-buildx` CLI plugin and the daemon's BuildKit. Neither binary is
-  covered by the qualified client hash; they are trusted as part of Docker
-  Desktop. The derived image is checked after the fact (step 7).
+- **Observed builder:** with the isolated empty configuration, Docker 27.3.1
+  selects its legacy builder because no CLI plugin is discoverable. The argv
+  uses common build flags, without BuildKit's `--progress`. The trusted daemon
+  processes this COPY-only context; the derived image is checked afterward.
+  The first attempt refused the unsupported flag before creating a container.
 - The derived image is **retained** as a local artifact; its ID is in the
   receipt. It is never pushed and never removed by the builder.
 

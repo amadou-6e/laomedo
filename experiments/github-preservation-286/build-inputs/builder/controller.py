@@ -412,8 +412,6 @@ class NativeWheelBuilder:
             "--network",
             "none",
             "--pull=false",
-            "--progress",
-            "plain",
             "--iidfile",
             str(Path(self.workspace, "image.iid")),
             "-",
