@@ -1,4 +1,4 @@
-"""The COPY-only runtime build context writer (stdlib PAX, fixed metadata)."""
+"""The runtime build context writer (stdlib PAX, fixed metadata)."""
 
 import hashlib
 import io

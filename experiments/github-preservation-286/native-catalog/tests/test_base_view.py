@@ -499,13 +499,13 @@ class TestRestrictedPax(BaseViewAssertions):
         with self.assertRaises(ValidationError):
             RuntimeEntry(path="l", kind="symlink", sha256=None, link_target="é" * 2049)
 
-    def test_posix_rootfs_names_are_data_not_package_identifiers(self):
+    def test_rootfs_names_allow_more_punctuation_than_package_paths(self):
         names = ("usr/bin/[", "usr/share/doc/example (1): notes.txt")
         view = BaseView(Synthetic.tar([(name, b"public bytes") for name in names]))
         self.assertEqual([entry.path for entry in view.entries], sorted(names))
-        for name in names:
-            with self.subTest(name=name), self.assertRaises(ValidationError):
-                FileDigest(path=name, sha256="a" * 64)
+        FileDigest(path=names[0], sha256="a" * 64)
+        with self.assertRaises(ValidationError):
+            FileDigest(path=names[1], sha256="a" * 64)
 
 
 class TestEngineEffects(BaseViewAssertions):

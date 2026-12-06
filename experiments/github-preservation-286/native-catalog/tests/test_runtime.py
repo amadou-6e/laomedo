@@ -55,7 +55,7 @@ class TestRuntimeMappings(unittest.TestCase):
             for bad in (
                 text.rstrip(),
                 text.replace("python3.12", "python3.12 (deleted)"),
-                text.replace("/usr/local/bin/python3.12", "/tmp/a b"),
+                text.replace("/usr/local/bin/python3.12", "/tmp/a\tb"),
             ):
                 with self.subTest(bad=bad), self.assertRaises(CatalogFailure):
                     RuntimeMappings.paths(bad)

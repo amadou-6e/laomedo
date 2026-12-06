@@ -20,10 +20,11 @@ DOCUMENT_BYTES_MAX = 16 * 1024 * 1024
 DOCKERFILE_NAME = "Dockerfile"
 DOCKERFILE = (
     "FROM library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301\n"
+    'RUN ["/usr/local/bin/python", "-I", "-B", "-m", "pip", "--disable-pip-version-check", "uninstall", "--yes", "pip"]\n'
     "COPY prefix /usr/local\n"
     "COPY catalog /opt/native-catalog/catalog\n"
 )
-DERIVED_LAYER_COUNT = 2
+DERIVED_LAYER_COUNT = 3
 INSTALL_MODE = 0o755
 HARNESS_MODE = 0o644
 CONTEXT_BYTES_MAX = 2 * 1024 * 1024 * 1024

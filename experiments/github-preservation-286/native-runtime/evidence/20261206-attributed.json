@@ -1,0 +1,15 @@
+{
+  "stage": "public installed inventory attribution",
+  "outcome": "attributed",
+  "verified_wheels": 335,
+  "installed_files": 41315,
+  "sets": 337,
+  "attributions": 41327,
+  "native_execution": false,
+  "runtime_image_built": false,
+  "base_pip_removed_from_expected_sets": true,
+  "installer_source_sha256": "5f9233f72520e4b94ae55350f60da291ce9d711bbc10f8bf4948b98ae103460a",
+  "manifest_parser_sha256": "d03b764f11667fdcbddab81d819b7a23e92dfc6c5f00e40413bda53208b7c1a6",
+  "models_sha256": "719bbda9b4f85e113a05a1afcc2cd1024ef6b24cb4ac8303eecf583190402116",
+  "review_deferred_by_human": true
+}

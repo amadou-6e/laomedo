@@ -364,10 +364,12 @@ class TestModels(unittest.TestCase):
             SidecarObservation(suffix="-wal", present=True, size=True)
 
     def test_file_digest_paths(self):
-        for path in ("/abs", "a/../b", "a//b", "./a", "a/b c", ""):
+        for path in ("/abs", "a/../b", "a//b", "./a", "a/b\tc", "a\\b", ""):
             with self.assertRaises(ValidationError):
                 FileDigest(path=path, sha256="a" * 64)
         FileDigest(path="bin/lfx", sha256="a" * 64)
+        FileDigest(path="docx/[Content_Types].xml", sha256="a" * 64)
+        FileDigest(path="assets/People Avatar (1)&more!.svg", sha256="a" * 64)
 
     def test_file_set_sorted_unique(self):
         first = FileDigest(path="b", sha256="a" * 64)

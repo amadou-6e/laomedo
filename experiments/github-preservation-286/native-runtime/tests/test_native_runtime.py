@@ -209,13 +209,27 @@ class HarnessTests(unittest.TestCase):
 class ContextAndRecordTests(unittest.TestCase):
     """Context grammar, image facts and receipt consistency."""
 
-    def test_dockerfile_copy_only(self):
-        """FROM the pinned base, then exactly two COPY lines; no RUN or syntax."""
+    def test_dockerfile_only_uninstalls_fixed_base_pip_before_copy(self):
+        """The sole exec-form RUN uses the pinned base's own pip, with fixed argv."""
         lines = DOCKERFILE.splitlines()
         self.assertEqual(lines[0], f"FROM {REFERENCE}")
         self.assertEqual(
-            lines[1:],
+            lines[2:],
             ["COPY prefix /usr/local", "COPY catalog /opt/native-catalog/catalog"],
+        )
+        self.assertEqual(
+            json.loads(lines[1].removeprefix("RUN ")),
+            [
+                "/usr/local/bin/python",
+                "-I",
+                "-B",
+                "-m",
+                "pip",
+                "--disable-pip-version-check",
+                "uninstall",
+                "--yes",
+                "pip",
+            ],
         )
 
     def test_context_refuses_foreign_names(self):
@@ -229,8 +243,8 @@ class ContextAndRecordTests(unittest.TestCase):
                         context.add("prefix/bin/x", b"x", 0o755)
                         context.add(name, b"unexpected", 0o644)
 
-    def test_image_needs_two_layers_on_r0(self):
-        """R0 plus two layers binds; four layers do not."""
+    def test_image_needs_removal_and_two_copy_layers_on_r0(self):
+        """R0 plus removal and two COPY layers binds; extra or missing layers refuse."""
 
         def facts(extra):
             return RuntimeImageFacts.model_validate_json(
@@ -245,7 +259,8 @@ class ContextAndRecordTests(unittest.TestCase):
                 )
             )
 
-        self.assertTrue(facts(2).bound("sha256:" + "aa" * 32, R0_DIFF_IDS))
+        self.assertTrue(facts(3).bound("sha256:" + "aa" * 32, R0_DIFF_IDS))
+        self.assertFalse(facts(2).bound("sha256:" + "aa" * 32, R0_DIFF_IDS))
         self.assertFalse(facts(4).bound("sha256:" + "aa" * 32, R0_DIFF_IDS))
 
     def test_receipt_requires_proofs(self):

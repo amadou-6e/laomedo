@@ -61,13 +61,15 @@ class Synthetic:
         return f"{path},sha256={digest.rstrip(b'=').decode()},{len(data)}"
 
     @classmethod
-    def wheel(cls, files=None, rows=None, extra=(), infos=()) -> bytes:
+    def wheel(
+        cls, files=None, rows=None, extra=(), infos=(), record_path=f"{INFO}/RECORD"
+    ) -> bytes:
         """Zip of `files`; RECORD from `rows` or computed; `extra` unrecorded."""
         files = dict(cls.FILES if files is None else files)
         if rows is None:
             rows = [cls.row(path, data) for path, data in files.items()]
-            rows.append(f"{INFO}/RECORD,,")
-        files[f"{INFO}/RECORD"] = ("\n".join(rows) + "\n").encode()
+            rows.append(f"{record_path},,")
+        files[record_path] = ("\n".join(rows) + "\n").encode()
         files.update(dict(extra))
         buffer = io.BytesIO()
         with warnings.catch_warnings():
@@ -531,6 +533,23 @@ class TestBuildTransfer(RefusalAssertions):
 
 class TestInventoryAttribution(RefusalAssertions):
     """W/G/B/H attribution of the valid inventory and its defect mutants."""
+
+    def test_pip_install_adds_versioned_console_wrapper(self):
+        info = "pip-26.2.1.dist-info"
+        files = {
+            "pip/__init__.py": b"",
+            f"{info}/METADATA": b"Metadata-Version: 2.1\nName: pip\nVersion: 26.2.1\n",
+            f"{info}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\n",
+            f"{info}/entry_points.txt": b"[console_scripts]\npip = pip._internal.cli.main:main\npip3 = pip._internal.cli.main:main\n",
+        }
+        name = "pip-26.2.1-py3-none-any.whl"
+        wheel = Synthetic.archive(
+            Synthetic.wheel(files, record_path=f"{info}/RECORD"), name=name
+        )
+        judge = InventoryAttribution(
+            {name: Synthetic.SCHEME}, Synthetic.base(), Synthetic.harness()
+        )
+        self.assertIn("bin/pip3.12", judge.expected((wheel,)))
 
     def attribute(self, inventory=None, attribution=None):
         attribution = attribution or Synthetic.attribution()

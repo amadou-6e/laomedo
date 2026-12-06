@@ -59,10 +59,10 @@ class RuntimeBinding(BaseModel):
 
 
 class RuntimeImageFacts(DerivedImageFacts):
-    """The builder image projection, judged with this stage's two COPY layers."""
+    """Image projection with the base-pip removal layer and two COPY layers."""
 
     def bound(self, image_id: str, base_diff_ids: tuple[str, ...]) -> bool:
-        """The iidfile ID; linux/amd64; exact R0 prefix plus two layers; no volumes."""
+        """The iidfile ID, linux/amd64, R0 plus three fixed layers and no volumes."""
         return (
             self.id == image_id
             and self.os == "linux"

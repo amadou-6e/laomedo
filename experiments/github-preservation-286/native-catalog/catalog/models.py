@@ -38,7 +38,7 @@ WheelFilename = Annotated[
 LinkTarget = Annotated[str, StringConstraints(pattern=r"^[^\x00]{1,4096}$")]
 Origin = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.+!=-]{1,255}$")]
 SAFE_PATH_CHARACTERS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-/@~=,"
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-/@~=, []!&()"
 )
 
 

@@ -974,7 +974,12 @@ class InventoryAttribution:
                 kind = "optional" if name in GENERATED_OPTIONAL else "generated"
                 path = self.installed(scheme, key, rest)
                 self.claim(expected, path, (wheel, kind, None))
-            for name in sorted(wheel.entry_points):
+            scripts = set(wheel.entry_points)
+            # Pinned base pip 25.0.1 get_console_script_specs generates this
+            # CPython-3.12 wrapper when installing pip, beyond its metadata.
+            if canonicalize_name(wheel.name) == "pip" and "pip" in scripts:
+                scripts.add("pip3.12")
+            for name in sorted(scripts):
                 path = self.installed(scheme, "scripts", name)
                 self.claim(expected, path, (wheel, "generated", None))
         return expected

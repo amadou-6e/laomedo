@@ -1,9 +1,10 @@
-"""Prepare the expected manifest, then the COPY-only runtime context and image.
+"""Prepare the expected manifest, then assemble the runtime context and image.
 
 Classes only. `RuntimePreparer.run` is the only effectful entry point. The
 image step composes a `NativeInstall` (never `.run()`) and binds to its
 PRIVATE `_qualify`, `_build_image` and `_query`; any change there requires
-rechecking. No container is created and no package code runs here.
+rechecking. The image build runs only the pinned base's pip uninstaller in
+an intermediate build container. Native application code does not run here.
 """
 
 import hashlib
@@ -135,10 +136,15 @@ class RuntimePreparer:
 
     def _manifest(self) -> None:
         """Canonical attribution, then manifest and receipt written before any image."""
+        if not any(
+            wheel.name == "pip" and wheel.version == "26.2.1"
+            for wheel in self.install.closure
+        ):
+            raise RuntimeFailure("attribution_failed")
         try:
             sets, attributions = InventoryAttribution(
                 self.install.schemes,
-                (self.base.pip, self.base.unowned),
+                (self.base.unowned,),
                 self.harness.file_set,
             ).attribute(self.install.wheels, self.install.files)
         except CatalogFailure:
@@ -188,6 +194,9 @@ class RuntimePreparer:
             for item in self.base.entries
             if item.kind in ("regular", "hardlink") and FileDigest.canonical(item.path)
         }
+        # The fixed runtime recipe uninstalls only the old base pip before COPY.
+        for item in self.base.pip.files:
+            expected.pop("usr/local/" + item.path, None)
         for path, data in self.install.files.items():
             absolute = "usr/local/" + path
             if absolute in expected:
@@ -201,8 +210,13 @@ class RuntimePreparer:
         """Dockerfile, verified install bytes under prefix/, harness under catalog/."""
         if (
             not DOCKERFILE.startswith(f"FROM {REFERENCE}\n")
-            or "RUN" in DOCKERFILE
+            or DOCKERFILE.count("RUN ") != 1
             or "#" in DOCKERFILE
+        ):
+            raise RuntimeFailure("context_failed")
+        if not any(
+            wheel.name == "pip" and wheel.version == "26.2.1"
+            for wheel in self.install.closure
         ):
             raise RuntimeFailure("context_failed")
         context = RuntimeContext(Path(self.workspace, "context.tar"))
@@ -215,7 +229,7 @@ class RuntimePreparer:
         self.state["context_sha256"], self.state["context_bytes"] = context.digest()
 
     def _image(self) -> None:
-        """Qualify, one COPY-only build, inspect the exact iidfile ID; image retained."""
+        """Qualify, remove base pip and copy verified files; inspect the retained image."""
         if self.binding.client_path != self.binding.install.client_path:
             raise RuntimeFailure("engine_unqualified")
         builder = NativeInstall(
