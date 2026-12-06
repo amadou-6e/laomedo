@@ -110,5 +110,6 @@ class ProbeRefused(RegistryMetadataError):
             "output_malformed",
             "digest_mismatch",
             "persist_failed",
+            "unexpected_failure",
         }
     )

@@ -190,14 +190,14 @@ suppressed context.
 
 ## Outer probe (`probe.py`): synthetic checks only, source review pending
 
-**Status:** the plan was approved by design review `4d820220`, with recheck
-text in `REGISTRY-METADATA-PROBE-DESIGN-RECHECK.md`. This source is
-**fully unreviewed - reviewer pending**. Claude wrote the initial source; after
-confirmed quota refusals, the coordinator added synthetic tests and corrected
-bootstrap validation and the child projection failure boundary. The invoker has
-not launched a real child or made a registry request. Approving it
-does not grant a child launch or an R0 request; the coordinator assesses a
-separate invocation scope after a full review.
+**Status:** full source review `20105beb` approves implementation, security,
+design, specification and synthetic tests at `b44aa0a`. Selected standards and
+real-workflow coverage remain incomplete. The parent failure-boundary correction
+PR-1 below has **recheck pending**; its later source is not covered by that verdict.
+Claude wrote the initial source; the coordinator added synthetic tests and the
+bootstrap/projection corrections. The invoker has not launched a real child or
+made a registry request. Source approval grants neither action; the coordinator
+assesses a separate invocation scope after the focused recheck.
 
 ### Dependency direction
 
@@ -286,6 +286,9 @@ by `settings.py` and used only after binding.
   - Captured bytes are discarded either way.
   - The result is `deadline_exceeded`, or `kill_unconfirmed` if the child could
     not be collected.
+  - Communication errors also kill only that child and attempt the same 10 s
+    collection. They report `launch_failed` if collected, otherwise
+    `kill_unconfirmed`. No raw exception or captured output is retained.
   - There is no retry.
 
 **Validation (`_payload`, `_verified`)**, in order, stopping at the first
@@ -347,7 +350,20 @@ failure:
 
 Its reasons are `environment_invalid`, `launch_failed`, `deadline_exceeded`,
 `kill_unconfirmed`, `child_stderr`, `output_too_large`, `output_malformed`,
-`digest_mismatch` and `persist_failed`.
+`digest_mismatch`, `persist_failed` and `unexpected_failure`.
+
+Unexpected exceptions after binding produce only `unexpected_failure`, with a
+best-effort fixed record. If record construction or persistence also fails,
+there may be no completion marker. Diagnostic exception text is not emitted.
+This assumes stdout itself remains writable; a broken output channel cannot
+guarantee delivery of the fixed result.
+
+### Outstanding real-invocation acceptance (PR-2)
+
+The verified-copy import path, `ProbeChild.run` import-origin checks and silent
+import refusal, and the `main` flag checks still require explicit acceptance.
+The synthetic protocol tests do not establish those paths. No real invocation,
+network request or Windows custody claim follows from source review.
 
 ### Trust limits (explicit, not claimed away)
 

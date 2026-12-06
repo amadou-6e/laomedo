@@ -5,7 +5,7 @@ That seam tests the parent protocol, not real verified-copy import acceptance.
 """
 
 import base64
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -240,6 +240,87 @@ class BootstrapTests(unittest.TestCase):
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_pipe_failures_stop_and_collect_only_the_owned_child(self):
+        for error in (
+            OSError("SYNTHETIC-PIPE-DETAIL"),
+            ValueError("SYNTHETIC-PIPE-DETAIL"),
+        ):
+            with self.subTest(kind=type(error).__name__), ProbeFixture() as fixture:
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(
+                        fixture.process, "communicate", side_effect=[error, (b"", b"")]
+                    ) as communicate,
+                    redirect_stderr(stderr),
+                ):
+                    code, result = fixture.run()
+                self.assertNotEqual(code, 0)
+                self.assertEqual(result["reason"], "launch_failed")
+                self.assertEqual(fixture.process.kill_calls, 1)
+                self.assertEqual(
+                    communicate.call_args_list,
+                    [mock.call(timeout=120.0), mock.call(timeout=10.0)],
+                )
+                self.assertEqual(stderr.getvalue(), "")
+                self.assertNotIn("SYNTHETIC-PIPE-DETAIL", json.dumps(fixture.record()))
+
+    def test_pipe_cleanup_errors_report_unconfirmed_without_diagnostics(self):
+        with ProbeFixture() as fixture:
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(
+                    fixture.process,
+                    "communicate",
+                    side_effect=OSError("SYNTHETIC-PIPE"),
+                ),
+                mock.patch.object(
+                    fixture.process, "kill", side_effect=ValueError("SYNTHETIC-KILL")
+                ) as kill,
+                redirect_stderr(stderr),
+            ):
+                _, result = fixture.run()
+            self.assertEqual(result["reason"], "kill_unconfirmed")
+            kill.assert_called_once_with()
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertNotIn("SYNTHETIC", json.dumps(fixture.record()))
+
+    def test_unexpected_post_binding_failure_has_only_fixed_output_and_record(self):
+        with ProbeFixture() as fixture:
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(
+                    fixture.parent,
+                    "_payload",
+                    side_effect=TypeError("SYNTHETIC-DIAGNOSTIC"),
+                ),
+                redirect_stderr(stderr),
+            ):
+                code, result = fixture.run()
+            self.assertNotEqual(code, 0)
+            self.assertEqual(result["reason"], "unexpected_failure")
+            self.assertEqual(fixture.record()["reason"], "unexpected_failure")
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertNotIn("SYNTHETIC-DIAGNOSTIC", json.dumps(result))
+            self.assertNotIn("SYNTHETIC-DIAGNOSTIC", json.dumps(fixture.record()))
+
+    def test_broken_record_construction_still_emits_fixed_failure(self):
+        with ProbeFixture() as fixture:
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(
+                    fixture.parent,
+                    "_record",
+                    side_effect=ValueError("SYNTHETIC-RECORD"),
+                ),
+                redirect_stderr(stderr),
+            ):
+                code, result = fixture.run()
+            self.assertNotEqual(code, 0)
+            self.assertEqual(result["reason"], "unexpected_failure")
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertFalse((fixture.parent._run / "record.json").exists())
+            self.assertNotIn("SYNTHETIC-RECORD", json.dumps(result))
+
     def test_positive_parent_verifies_and_persists_only_public_data(self):
         with ProbeFixture() as fixture:
             code, result = fixture.run()

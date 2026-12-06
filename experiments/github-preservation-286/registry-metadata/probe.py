@@ -94,14 +94,28 @@ class RegistryProbe:
             return self._emit("bootstrap_refused", self.BOOTSTRAP_CODE, reason)
         refused = self._errors.ProbeRefused
         try:
-            record = self._probe()
-        except refused as refusal:
-            record = self._record("probe_refused", refusal.code, refusal.reason, None)
-        try:
-            self._write("record.json", record.model_dump_json().encode("utf-8"))
-        except refused:
-            return self._emit("probe_refused", refused.code, "persist_failed")
-        return self._emit(record.outcome, record.code, record.reason)
+            try:
+                record = self._probe()
+            except refused as refusal:
+                record = self._record(
+                    "probe_refused", refusal.code, refusal.reason, None
+                )
+            try:
+                self._write("record.json", record.model_dump_json().encode("utf-8"))
+            except refused:
+                return self._emit("probe_refused", refused.code, "persist_failed")
+            return self._emit(record.outcome, record.code, record.reason)
+        except Exception:
+            # Never render an unexpected exception or its frame locals. Writing
+            # the fixed record is best effort; a broken model/store may refuse it.
+            try:
+                record = self._record(
+                    "probe_refused", refused.code, "unexpected_failure", None
+                )
+                self._write("record.json", record.model_dump_json().encode("utf-8"))
+            except Exception:
+                pass
+            return self._emit("probe_refused", refused.code, "unexpected_failure")
 
     def _bind(self) -> str | None:
         """Run the stdlib-only bootstrap; return a fixed bootstrap reason or None."""
@@ -330,7 +344,7 @@ class RegistryProbe:
         return self._record("verified", None, None, receipt)
 
     def _launch(self) -> tuple[bytes, bytes, int]:
-        """Run the one owned child under the parent deadline; kill and reap on timeout."""
+        """Run one child; on timeout or communication failure kill and try to reap it."""
         settings, refused = self._settings, self._errors.ProbeRefused
         argv = [
             self._scope["interpreter_path"],
@@ -359,25 +373,27 @@ class RegistryProbe:
             )
         except (OSError, ValueError):
             raise refused("launch_failed") from None
-        expired = False
+        failure = None
         try:
             stdout, stderr = process.communicate(
                 timeout=settings.PROBE_DEADLINE_SECONDS
             )
         except subprocess.TimeoutExpired:
-            expired = True
-        if not expired:
+            failure = "deadline_exceeded"
+        except Exception:
+            failure = "launch_failed"
+        if failure is None:
             return stdout, stderr, process.returncode
         try:
             process.kill()
-        except OSError:
+        except Exception:
             pass
         reaped = True
         try:
             process.communicate(timeout=settings.PROBE_REAP_SECONDS)
-        except subprocess.TimeoutExpired:
+        except Exception:
             reaped = False
-        raise refused("deadline_exceeded" if reaped else "kill_unconfirmed")
+        raise refused(failure if reaped else "kill_unconfirmed") from None
 
     def _child_environment(self) -> dict[str, str]:
         """Fresh mapping: named OS essentials, owned TEMP and the fixed plugin control."""
@@ -572,6 +588,7 @@ class ProbeChild:
                 if Path(sys.modules[name].__file__).resolve().parent != source:
                     raise ImportError("feature module outside the verified copy")
         except Exception:
+            # Mirrors PROBE_CHILD_EXIT_FAILED: settings may not be importable yet.
             return 4
         payload, exit_code = cls.outcome(
             metadata.RegistryMetadataVerifier, errors, settings
