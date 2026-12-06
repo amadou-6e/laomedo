@@ -417,3 +417,14 @@ byte bounds and exact spelling. Names are data only; no shell or file extraction
 uses them. Wheel and `FileDigest` rules remain unchanged. Review is deferred by
 explicit human instruction until the isolated tests and results are complete.
 The original refusal receipt is retained; no success is claimed for that run.
+## Real public rootfs parse
+
+At source `514430e0`, a fresh source/hash-bound read parsed the exact 125,586,944-byte
+public archive: 5,869 runtime entries (5,040 regular files, 827 symlinks, two
+hardlinks), 706 directories and two Unicode paths. All six expected engine
+leaves matched and were reported separately. Inventory SHA-256:
+`1c935421d6c1086a0e09919211cb272069297204ff43e974577d298e2d07543e`.
+Evidence: `evidence/20261206-m6-parsed.json`. Nothing was extracted or executed.
+This establishes this parser observation, not runtime/migration acceptance.
+Independent review is deferred until the isolated test/results are complete,
+by explicit human instruction. Source remains fully unreviewed.
