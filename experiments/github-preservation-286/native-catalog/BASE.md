@@ -3,9 +3,12 @@
 Status: design approved by recheck `d836b374` (BB-1 to BB-5 resolved; BB-6/BB-7
 non-blocking). The pure-data `BaseView` reader and the `RuntimeEntry` record
 are now authored as source only. Initial source review `8a293315` approves the reader through `c27bd295`. Subsequent shared-path and bounded-trailer refinements pass 124 synthetic unit checks and the pinned formatter on 13 owned files; focused recheck `2a46fe88` approves those refinements through `e7299f7f`;
-the design approval does not cover the code. No R0, R1 or R2 request is
-granted. No resource request, image acquisition, build or native run occurred. This is not
-acceptance, approval or authorization.
+the design approval does not cover the code. A separately scoped R0 public
+metadata invocation has since passed at source `1affd610`; recorded evidence
+review `20b47a11` approves that metadata result only (reported observations,
+not reviewer reproduction). R1/R2 acquisition, builds and native execution
+remain unperformed and require their own concrete scopes. R0 proves no image
+layers, native runtime, existing-installation preservation or whole-PR readiness.
 
 **Context:**
 - Manifest pure-data source is approved through `1d80cb85` (reviews `defc79ef`, `6b240009`).
@@ -48,6 +51,22 @@ acceptance, approval or authorization.
 Image labels, tags, `PYTHON_VERSION`/`ENV` strings and `sqlite3.sqlite_version`
 are never bindings. An image ID alone never proves the completeness of the
 CPython 3.12 closure.
+
+### Recorded R0 binding for the fixed base (M1)
+
+The exact root digest `sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301`
+is already an OCI platform manifest, 1,752 bytes. Its verified config digest is
+`sha256:9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a`,
+5,676 bytes; the config proves Linux/amd64. Four stored gzip descriptors total
+45,421,745 bytes, and there are four separate uncompressed diff IDs.
+The layer bytes have not been acquired or verified by this metadata observation.
+
+R0 evidence and limits: `../registry-metadata/evidence/20261206-r0-verified.json`;
+review `20b47a11` approves its internal consistency against reviewed source.
+For R1, the engine's exact public `RepoDigests` membership must match this root,
+its image `Id` must match this config digest, and its ordered `RootFS.Layers`
+must match these diff IDs. A tag, version, or image-inspect string alone cannot
+replace that independent registry descriptor/config binding.
 
 ## 2. Base view (G3/G8): data-only read from a never-started owned container
 

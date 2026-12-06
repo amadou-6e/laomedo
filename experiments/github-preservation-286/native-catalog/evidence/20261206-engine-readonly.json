@@ -1,0 +1,64 @@
+{
+  "purpose": "Read-only R1a local-engine qualification; no image acquisition or container mutation.",
+  "qualification": {
+    "scope": "read-only client/local-engine qualification",
+    "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+    "endpoint_class": "explicit_local_windows_docker_named_pipe",
+    "empty_owned_config": true,
+    "clean_child_environment": true,
+    "version": {
+      "outcome": "observed",
+      "data": {
+        "client_version": "27.3.1",
+        "server_version": "27.3.1",
+        "server_os": "linux",
+        "server_arch": "amd64"
+      }
+    },
+    "info": {
+      "outcome": "observed",
+      "data": {
+        "server_version": "27.3.1",
+        "os": "linux",
+        "architecture": "x86_64",
+        "storage_driver": "overlayfs",
+        "docker_desktop": true,
+        "proxy_present": true,
+        "mirror_present": false
+      }
+    },
+    "image_or_container_operations": false
+  },
+  "proxy_classification": {
+    "scope": "read-only client/local-engine qualification",
+    "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+    "endpoint_class": "explicit_local_windows_docker_named_pipe",
+    "empty_owned_config": true,
+    "clean_child_environment": true,
+    "version": null,
+    "info": {
+      "data": {
+        "server_version": "27.3.1",
+        "http_proxy_is_default_internal": true,
+        "https_proxy_is_default_internal": true,
+        "no_proxy_is_default_internal": true,
+        "mirror_present": false
+      },
+      "outcome": "observed"
+    },
+    "image_or_container_operations": false
+  },
+  "cached_target_inspection": {
+    "code": "cached_target_unavailable_or_invalid",
+    "outcome": "refused",
+    "registry_request": false,
+    "image_pull": false
+  },
+  "limits": [
+    "Client hash/version and explicit local endpoint identify the chosen trusted host tools, not binary/daemon attestation.",
+    "Proxy fields were compared to fixed Docker Desktop internal defaults; raw URLs or credentials were never output.",
+    "The cached target inspection refused; absence versus formatting/other refusal is not distinguished by its suppressed diagnostic.",
+    "No valid cached-image receipt exists and no pull, image/container mutation, rootfs export or native execution occurred.",
+    "No saved client Docker configuration or credential helper was used; engine/proxy implementation remains the explicit host trust boundary."
+  ]
+}
