@@ -33,7 +33,10 @@ from settings import (
 
 
 class FakeResponse:
+    """In-memory HTTP response with case-insensitive headers and chunked reads."""
+
     def __init__(self, status: int, headers: dict[str, str], body: bytes) -> None:
+        """Hold the status, lower-cased headers and full body bytes."""
         self.status = status
         self._headers = {name.lower(): value for name, value in headers.items()}
         self._body = body
@@ -41,25 +44,32 @@ class FakeResponse:
         self.closed = False
 
     def getheader(self, name: str, default: str | None = None) -> str | None:
+        """Return one header value by case-insensitive name, or ``default``."""
         return self._headers.get(name.lower(), default)
 
     def read(self, amount: int) -> bytes:
+        """Return up to ``amount`` further body bytes; ``b""`` at the end."""
         chunk = self._body[self._offset : self._offset + amount]
         self._offset += len(chunk)
         return chunk
 
     def close(self) -> None:
+        """Mark the response closed so tests can assert cleanup."""
         self.closed = True
 
 
 class FakeConnection:
+    """Fake HTTPS connection to one host, answering from its ``FakeRegistry``."""
+
     def __init__(self, registry: "FakeRegistry", host: str) -> None:
+        """Bind the owning registry and host; no socket is opened."""
         self._registry = registry
         self.host = host
         self.response: FakeResponse | None = None
         self.closed = False
 
     def request(self, method: str, target: str, headers: dict[str, str]) -> None:
+        """Record the request; select its route, raising a routed exception or using 404."""
         self._registry.requests.append((self.host, method, target, dict(headers)))
         route = self._registry.routes.get((self.host, target))
         if isinstance(route, BaseException):
@@ -69,9 +79,11 @@ class FakeConnection:
         self.response = route
 
     def getresponse(self) -> FakeResponse:
+        """Return the response selected by the last request."""
         return self.response
 
     def close(self) -> None:
+        """Mark the connection closed so tests can assert cleanup."""
         self.closed = True
 
 
@@ -82,11 +94,13 @@ class FakeRegistry:
     SIGNED_QUERY = "Signature=synthetic-SIGNED-4be1&Expires=1"
 
     def __init__(self) -> None:
+        """Start with no routes, requests or connections."""
         self.routes: dict[tuple[str, str], object] = {}
         self.requests: list[tuple[str, str, str, dict[str, str]]] = []
         self.connections: list[FakeConnection] = []
 
     def connect(self, host: str) -> FakeConnection:
+        """Connection factory for the verifier; records each fake connection."""
         connection = FakeConnection(self, host)
         self.connections.append(connection)
         return connection
@@ -100,6 +114,7 @@ class FakeRegistry:
         status: int = 200,
         **extra: str,
     ) -> None:
+        """Route a response with Content-Type/Length; ``extra`` keys become dashed headers."""
         headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
         headers.update({name.replace("_", "-"): value for name, value in extra.items()})
         self.routes[(host, target)] = FakeResponse(status, headers, body)
@@ -107,6 +122,7 @@ class FakeRegistry:
     def redirect(
         self, host: str, target: str, location: str, status: int = 307
     ) -> None:
+        """Route a bodiless redirect to ``location``."""
         self.routes[(host, target)] = FakeResponse(status, {"Location": location}, b"")
 
 
@@ -114,6 +130,7 @@ class FixtureVerifier(RegistryMetadataVerifier):
     """Binds a synthetic fixture root digest in place of the fixed production pin."""
 
     def __init__(self, root_digest: str, **kwargs: object) -> None:
+        """Pass fakes to the verifier and bind the fixture root digest on this instance."""
         super().__init__(**kwargs)
         self.ROOT_DIGEST = root_digest
 
@@ -127,6 +144,7 @@ class RegistryFixture:
     LAYER = "application/vnd.oci.image.layer.v1.tar+gzip"
 
     def __init__(self) -> None:
+        """Default two-layer linux/amd64 chain; tests mutate fields before serving."""
         self.layer_digests = [self.sha(b"compressed-a"), self.sha(b"compressed-b")]
         self.diff_ids = [self.sha(b"uncompressed-a"), self.sha(b"uncompressed-b")]
         self.config = {
@@ -141,16 +159,20 @@ class RegistryFixture:
 
     @classmethod
     def sha(cls, raw: bytes) -> str:
+        """``sha256:``-prefixed digest of exact bytes."""
         return "sha256:" + hashlib.sha256(raw).hexdigest()
 
     @classmethod
     def encode(cls, document: object) -> bytes:
+        """Compact JSON bytes, so computed digests are deterministic."""
         return json.dumps(document, separators=(",", ":")).encode()
 
     def config_raw(self) -> bytes:
+        """Encoded current config document."""
         return self.encode(self.config)
 
     def manifest_document(self) -> dict:
+        """OCI manifest whose config descriptor hashes the current config; applies ``manifest_extra``."""
         config_raw = self.config_raw()
         document = {
             "schemaVersion": 2,
@@ -169,11 +191,13 @@ class RegistryFixture:
         return document
 
     def manifest_raw(self) -> bytes:
+        """Encoded current manifest document."""
         return self.encode(self.manifest_document())
 
     def entry(
         self, os: str, architecture: str, raw: bytes | None = None, **extra: object
     ) -> dict:
+        """Index entry for a platform; digest/size from ``raw`` or a synthetic placeholder."""
         raw = raw if raw is not None else self.encode({"other": os + architecture})
         return {
             "mediaType": self.OCI_MANIFEST,
@@ -184,6 +208,7 @@ class RegistryFixture:
         }
 
     def index_raw(self) -> bytes:
+        """Encoded OCI index: ``index_entries`` or amd64 + arm64 variant + attestation."""
         manifest_raw = self.manifest_raw()
         amd64 = self.entry("linux", "amd64", manifest_raw)
         entries = self.index_entries
@@ -250,11 +275,13 @@ class RegistryFixture:
         return root
 
     def verifier(self, root: bytes, clock=None) -> "FixtureVerifier":
+        """Verifier bound to ``root``'s digest and this fixture's fake connections."""
         return FixtureVerifier(
             self.sha(root), connection_factory=self.registry.connect, clock=clock
         )
 
     def run(self, root: bytes | None = None, **serve: object):
+        """Serve the chain and run one fake-HTTP verification; returns its result or raises."""
         root = self.serve(root, **serve)
         return self.verifier(root).verify()
 

@@ -5,8 +5,9 @@ security, design and tests through `68a60f29`; it read the entire seven-file dif
 Focused recheck `68150c94` approves the single-owner digest-pattern cleanup
 through `d830f646` and resolves the host-name evidence question; no host was added.
 Review `99cd4e3f` approves the later M1.5 model-field descriptions through
-`b7ccc538`. The new outer-probe source and method docstrings below await their
-own full source review; the earlier reviews do not cover them.
+`b7ccc538`. Invoker review `20105beb` and focused `37a20b8f` cover source
+through `5b4419bf`. Later typed-envelope and helper-documentation corrections
+remain recheck pending, as detailed below.
 The coordinator inspected
 the source and ran 31 synthetic, fake-HTTP unit tests: all pass. Pinned Black
 26.10.1 formatting and check pass on the six Python files. These checks imported
@@ -191,9 +192,18 @@ suppressed context.
 ## Outer probe (`probe.py`): synthetic checks only, source review pending
 
 **Status:** full source review `20105beb` approves implementation, security,
-design, specification and synthetic tests at `b44aa0a`. Selected standards and
-real-workflow coverage remain incomplete. The parent failure-boundary correction
-PR-1 below has **recheck pending**; its later source is not covered by that verdict.
+design, specification and synthetic tests. Focused recheck `37a20b8f` approves
+the PR-1 failure-boundary fix at `5b4419bf`, and selected standards are REVISE
+(ST-1, ST-2). The ST-1/ST-2 change described below is **unreviewed, recheck
+pending**. Claude authored these source changes without executing them; the
+coordinator then ran 60 synthetic checks, all passing with no skips. Pinned Black
+26.10.1 format and check pass on all eight Python files. No real child or
+network was used. The coordinator also retained exact-class refusal registration
+and verified that the reader-test changes are docstrings only by comparing ASTs.
+- **ST-1:** a typed child envelope replaces the dictionaries.
+- **ST-2:** docstrings are added to the test helpers.
+
+Real-workflow coverage remains incomplete.
 Claude wrote the initial source; the coordinator added synthetic tests and the
 bootstrap/projection corrections. The invoker has not launched a real child or
 made a registry request. Source approval grants neither action; the coordinator
@@ -300,13 +310,15 @@ failure:
    The bound rests on the reviewed child output (three documents of at most
    2 MiB each, about 8.4 MiB in base64) and on the deadline.
 3. The rest gives `output_malformed` on failure:
-   - exactly one strict JSON line;
-   - an exact outcome and key set;
-   - the child's exit code paired with the outcome: `verified` with 0,
+   - exactly one JSON line, first checked by `StrictJson.loads` for duplicate
+     keys and non-finite numbers;
+   - then validated in strict JSON mode as the canonical
+     `models.ProbeChildEnvelope` (§ "Child envelope" below);
+   - the child's exit code must equal `envelope.exit_code`: `verified` with 0,
      `refused` with 3, `failed` with 4;
-   - a `refused` code and reason registered by a helper error class;
-   - a strict `RegistryReceipt`;
-   - validated base64, at most 2 MiB per document.
+   - for `verified`, `documents.public()` decodes the base64 to `PublicDocuments`.
+
+   Validation errors are never rendered; only the fixed reason is kept.
 4. The parent rehashes the documents (`digest_mismatch`):
    - the root against the fixed pin and the receipt;
    - the selected manifest against its descriptor's digest and size, or the
@@ -335,16 +347,49 @@ failure:
   `argv[1]`.
   - An import failure writes **nothing** and exits with 4. The parent then
     refuses with `output_malformed`.
-  - Otherwise it calls `outcome(RegistryMetadataVerifier, errors, settings)`
-    and writes one JSON line.
-- **`outcome`:** calls `verify()` **once** and returns one of three results:
-  - **verified:** the receipt, plus the base64 documents;
-  - **refused:** a registered helper error's fixed `code` and `reason`;
-  - **failed:** an unnamed catch of any other `Exception`, giving
-    `probe_child_unexpected`.
+  - Otherwise it calls `outcome(RegistryMetadataVerifier, errors, models)`,
+    writes `envelope.line()` and exits with `envelope.exit_code`. The `models`
+    module it passes is the verified copy that it has already loaded.
+- **`outcome`:** calls `verify()` **once** and returns a `ProbeChildEnvelope`:
+  - **verified:** built by `ProbeChildEnvelope.verified(verification)`;
+  - **refused:** built by `ProbeChildEnvelope.refused(error)`, carrying only
+    the error class's fixed `code` and the `reason`;
+  - **failed:** returned by `ProbeChildEnvelope.failed()` for any other
+    `Exception` (an unnamed catch). The same applies when the refusal fails
+    the registry check, for example `ProbeRefused`.
 
   It never formats a traceback, captures a frame, keeps exception text or
   serializes the auth response.
+
+### Child envelope (`models.py`): one canonical wire model
+
+`ProbeChildEnvelope` is a strict, frozen `RootModel` over a union of three
+variants, discriminated on `outcome`. Each variant forbids extra keys, and
+every field has a description.
+
+| Variant | Wire JSON (unchanged) | `exit_code` |
+|---|---|---|
+| `VerifiedChildPayload` | `{"outcome":"verified","receipt":{…},"documents":{"root":b64,"manifest":b64\|null,"config":b64}}` | 0 |
+| `RefusedChildPayload` | `{"outcome":"refused","code":…,"reason":…}` | 3 |
+| `FailedChildPayload` | `{"outcome":"failed","code":"probe_child_unexpected"}` | 4 |
+
+- **`EncodedDocuments`:** the documents in their wire form. `manifest` is
+  required but may be `null`.
+  - Every value must be strict base64 (validated) that decodes to at most 2 MiB.
+  - `from_public(PublicDocuments)` encodes; `public()` decodes back to
+    `PublicDocuments`.
+- **`RefusedChildPayload`:** validation requires
+  `RegistryMetadataError.registered(code, reason)`.
+- **Envelope methods:** `verified`, `refused`, `failed`, `line`, `exit_code`,
+  `matches_exit(returncode)` (a pure comparison with no process effect) and
+  `summary`. The parent reads `receipt` and `documents.public()` from the
+  verified variant.
+- **Ownership:** the registry of the five verifier refusal classes has one
+  owner, `RegistryMetadataError.verifier_refusals()` in `errors.py`.
+  `ProbeRefused` is excluded. `models.py` imports `errors`, which imports
+  nothing, so no cycle exists.
+- **Before binding:** the operator scope stays a stdlib dictionary, and no model
+  is used.
 
 ### `ProbeRefused` (in `errors.py`), code `registry_probe_refused`
 

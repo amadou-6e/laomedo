@@ -5,8 +5,6 @@ are imported by the parent solely from its verified source copy after binding,
 and by the child from that same copy. No retry, caller, cache or replay.
 """
 
-import base64
-import binascii
 import datetime
 import hashlib
 import importlib
@@ -331,12 +329,11 @@ class RegistryProbe:
             raise refused("child_stderr")
         if self._stdout_bytes > settings.PROBE_STDOUT_MAX:
             raise refused("output_too_large")
-        payload = self._payload(stdout, returncode)
-        if payload["outcome"] != "verified":
-            return self._record(
-                payload["outcome"], payload["code"], payload.get("reason"), None
-            )
-        receipt, documents = self._verified(payload)
+        envelope = self._payload(stdout, returncode)
+        outcome, code, reason = envelope.summary()
+        if outcome != "verified":
+            return self._record(outcome, code, reason, None)
+        receipt, documents = self._verified(envelope.root)
         self._write("root.bin", documents.root)
         if documents.manifest is not None:
             self._write("manifest.bin", documents.manifest)
@@ -416,72 +413,35 @@ class RegistryProbe:
         )
         return environment
 
-    def _payload(self, stdout: bytes, returncode: int) -> dict:
-        """Parse one strict JSON line and require the exact outcome/key/exit-code pairing."""
-        settings, refused = self._settings, self._errors.ProbeRefused
+    def _payload(self, stdout: bytes, returncode: int) -> object:
+        """Parse one line into the canonical ``ProbeChildEnvelope`` with its exit pair.
+
+        ``StrictJson`` first refuses duplicate keys and non-finite numbers; strict
+        JSON-mode validation then fixes the variant, keys, codes and base64.
+        Any failure is ``output_malformed``; validation text is never kept.
+        """
+        refused = self._errors.ProbeRefused
         if stdout.count(b"\n") != 1 or not stdout.endswith(b"\n"):
             raise refused("output_malformed")
+        line = stdout[:-1]
         try:
-            payload = self._metadata.StrictJson.loads(stdout[:-1])
-        except self._errors.DocumentRefused:
+            self._metadata.StrictJson.loads(line)
+            envelope = self._models.ProbeChildEnvelope.model_validate_json(line)
+        except (self._errors.DocumentRefused, ValueError):
             raise refused("output_malformed") from None
-        shapes = {
-            "verified": (
-                {"outcome", "receipt", "documents"},
-                settings.PROBE_CHILD_EXIT_VERIFIED,
-            ),
-            "refused": (
-                {"outcome", "code", "reason"},
-                settings.PROBE_CHILD_EXIT_REFUSED,
-            ),
-            "failed": ({"outcome", "code"}, settings.PROBE_CHILD_EXIT_FAILED),
-        }
-        outcome = payload.get("outcome") if isinstance(payload, dict) else None
-        if not isinstance(outcome, str) or outcome not in shapes:
+        if not envelope.matches_exit(returncode):
             raise refused("output_malformed")
-        keys, exit_code = shapes[outcome]
-        if payload.keys() != keys or returncode != exit_code:
-            raise refused("output_malformed")
-        if outcome == "refused" and not self._registered(
-            payload["code"], payload["reason"]
-        ):
-            raise refused("output_malformed")
-        if outcome == "failed" and payload["code"] != settings.PROBE_CHILD_FAILURE_CODE:
-            raise refused("output_malformed")
-        return payload
+        return envelope
 
-    def _registered(self, code: object, reason: object) -> bool:
-        """True if a helper error class registers exactly this code and reason."""
-        if not isinstance(code, str) or not isinstance(reason, str):
-            return False
-        return any(
-            error.code == code and reason in error.reasons
-            for error in ProbeChild.helper_errors(self._errors)
-        )
-
-    def _verified(self, payload: dict) -> tuple[object, object]:
-        """Validate the receipt and documents, then rehash them against the pin and receipt."""
-        models, refused = self._models, self._errors.ProbeRefused
+    def _verified(self, payload: object) -> tuple[object, object]:
+        """Decode the verified variant's documents and rehash them against pin and receipt."""
+        refused = self._errors.ProbeRefused
+        receipt = payload.receipt
         try:
-            receipt = models.RegistryReceipt.model_validate_json(
-                json.dumps(payload["receipt"])
-            )
+            documents = payload.documents.public()
         except ValueError:
             raise refused("output_malformed") from None
-        documents = payload["documents"]
-        if not isinstance(documents, dict) or documents.keys() != {
-            "root",
-            "manifest",
-            "config",
-        }:
-            raise refused("output_malformed")
-        root = self._decode(documents["root"])
-        config = self._decode(documents["config"])
-        manifest = (
-            None
-            if documents["manifest"] is None
-            else self._decode(documents["manifest"])
-        )
+        root, manifest, config = documents.root, documents.manifest, documents.config
         pin = self._root_pin()
         if self._sha(root) != pin or receipt.root_digest != pin:
             raise refused("digest_mismatch")
@@ -500,26 +460,7 @@ class RegistryProbe:
         )
         if not (manifest_ok and config_ok):
             raise refused("digest_mismatch")
-        try:
-            verified = models.PublicDocuments(
-                root=root, manifest=manifest, config=config
-            )
-        except ValueError:
-            raise refused("output_malformed") from None
-        return receipt, verified
-
-    def _decode(self, value: object) -> bytes:
-        """Strict base64 of one public document, bounded before and after decoding."""
-        bound, refused = self._settings.METADATA_BODY_MAX, self._errors.ProbeRefused
-        if not isinstance(value, str) or len(value) > 4 * ((bound + 2) // 3):
-            raise refused("output_malformed")
-        try:
-            data = base64.b64decode(value, validate=True)
-        except (binascii.Error, ValueError):
-            raise refused("output_malformed") from None
-        if len(data) > bound:
-            raise refused("output_malformed")
-        return data
+        return receipt, documents
 
     def _root_pin(self) -> str:
         """The fixed public root digest from the verified settings copy."""
@@ -583,80 +524,37 @@ class ProbeChild:
         try:
             errors = importlib.import_module("errors")
             metadata = importlib.import_module("metadata")
-            settings = importlib.import_module("settings")
+            models = importlib.import_module("models")
             for name in RegistryProbe.FEATURE_MODULES:
                 if Path(sys.modules[name].__file__).resolve().parent != source:
                     raise ImportError("feature module outside the verified copy")
         except Exception:
             # Mirrors PROBE_CHILD_EXIT_FAILED: settings may not be importable yet.
             return 4
-        payload, exit_code = cls.outcome(
-            metadata.RegistryMetadataVerifier, errors, settings
-        )
-        sys.stdout.buffer.write(
-            json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n"
-        )
+        envelope = cls.outcome(metadata.RegistryMetadataVerifier, errors, models)
+        sys.stdout.buffer.write(envelope.line())
         sys.stdout.buffer.flush()
-        return exit_code
+        return envelope.exit_code
 
     @classmethod
-    def outcome(
-        cls, verifier_type: type, errors: object, settings: object
-    ) -> tuple[dict, int]:
-        """Call ``verify`` once; return the public payload and its paired exit code.
+    def outcome(cls, verifier_type: type, errors: object, models: object) -> object:
+        """Call ``verify`` once and return the canonical ``ProbeChildEnvelope``.
 
-        Registered helper refusals keep only their fixed code and reason; any
-        other exception becomes the fixed failure code without its text.
+        ``errors`` and ``models`` are the verified-copy modules already loaded by
+        ``run``. A registered verifier refusal keeps only its fixed code and
+        reason; anything else, including ``ProbeRefused``, becomes the fixed
+        failure envelope without exception text.
         """
-        failed = (
-            {"outcome": "failed", "code": settings.PROBE_CHILD_FAILURE_CODE},
-            settings.PROBE_CHILD_EXIT_FAILED,
-        )
+        envelope = models.ProbeChildEnvelope
         try:
-            result = verifier_type().verify()
-            documents = result.documents
-            return (
-                {
-                    "outcome": "verified",
-                    "receipt": result.receipt.model_dump(mode="json"),
-                    "documents": {
-                        "root": cls._encode(documents.root),
-                        "manifest": (
-                            None
-                            if documents.manifest is None
-                            else cls._encode(documents.manifest)
-                        ),
-                        "config": cls._encode(documents.config),
-                    },
-                },
-                settings.PROBE_CHILD_EXIT_VERIFIED,
-            )
+            return envelope.verified(verifier_type().verify())
         except errors.RegistryMetadataError as error:
-            kind = type(error)
-            if kind in cls.helper_errors(errors) and error.reason in kind.reasons:
-                return (
-                    {"outcome": "refused", "code": kind.code, "reason": error.reason},
-                    settings.PROBE_CHILD_EXIT_REFUSED,
-                )
-            return failed
+            try:
+                return envelope.refused(error)
+            except ValueError:
+                return envelope.failed()
         except Exception:
-            return failed
-
-    @classmethod
-    def helper_errors(cls, errors: object) -> tuple[type, ...]:
-        """The verifier's refusal classes; ``ProbeRefused`` is deliberately excluded."""
-        return (
-            errors.TransportRefused,
-            errors.AuthRefused,
-            errors.DigestMismatch,
-            errors.DocumentRefused,
-            errors.PlatformRefused,
-        )
-
-    @classmethod
-    def _encode(cls, data: bytes) -> str:
-        """Standard base64 text of verified public bytes."""
-        return base64.b64encode(data).decode("ascii")
+            return envelope.failed()
 
 
 if __name__ == "__main__":

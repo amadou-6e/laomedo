@@ -18,6 +18,27 @@ class RegistryMetadataError(Exception):
         super().__init__(reason)
         self.reason = reason
 
+    @classmethod
+    def verifier_refusals(cls) -> tuple[type["RegistryMetadataError"], ...]:
+        """The five verifier refusal classes a child may report; ``ProbeRefused`` excluded."""
+        return (
+            TransportRefused,
+            AuthRefused,
+            DigestMismatch,
+            DocumentRefused,
+            PlatformRefused,
+        )
+
+    @classmethod
+    def registered(cls, code: object, reason: object) -> bool:
+        """True only if one verifier refusal class owns exactly this code and reason."""
+        if not isinstance(code, str) or not isinstance(reason, str):
+            return False
+        return any(
+            kind.code == code and reason in kind.reasons
+            for kind in cls.verifier_refusals()
+        )
+
 
 class TransportRefused(RegistryMetadataError):
     """The HTTPS exchange broke the fixed transport contract; no document is trusted."""

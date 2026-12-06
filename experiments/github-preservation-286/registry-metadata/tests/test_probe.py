@@ -31,6 +31,7 @@ class FakeProcess:
     """Owned process collaborator with deterministic completion and timeout states."""
 
     def __init__(self, stdout=b"", stderr=b"", returncode=0):
+        """Store synthetic output and completion state without starting a process."""
         self.stdout = stdout
         self.stderr = stderr
         self.returncode = returncode
@@ -39,6 +40,7 @@ class FakeProcess:
         self.waits = []
 
     def communicate(self, timeout):
+        """Record ``timeout``; raise ``TimeoutExpired`` while timeouts remain, else return output."""
         self.waits.append(timeout)
         if self.timeouts:
             self.timeouts -= 1
@@ -46,6 +48,7 @@ class FakeProcess:
         return self.stdout, self.stderr
 
     def kill(self):
+        """Count the kill and mark the fake child as terminated; no real signal."""
         self.kill_calls += 1
         self.returncode = -9
 
@@ -54,6 +57,7 @@ class FixtureProbe(probe.RegistryProbe):
     """Test seam: reuse trusted modules, with no copied-source or runtime qualification claim."""
 
     def __init__(self, root, source, pin):
+        """Bind the synthetic workspace and the fixture root digest used in place of the pin."""
         super().__init__(root, source)
         self._fixture_pin = pin
 
@@ -61,6 +65,7 @@ class FixtureProbe(probe.RegistryProbe):
         """Avoid global import-cache/path mutation in protocol-only unit checks."""
 
     def _import(self, name):
+        """Return the already-imported test module; not verified-copy import acceptance."""
         return {
             "settings": settings,
             "errors": errors,
@@ -69,6 +74,7 @@ class FixtureProbe(probe.RegistryProbe):
         }[name]
 
     def _root_pin(self):
+        """The computed fixture root digest instead of the fixed production pin."""
         return self._fixture_pin
 
 
@@ -78,6 +84,10 @@ class ProbeFixture:
     STDERR_SECRET = b"SYNTHETIC-STDERR-4dd1"
 
     def __init__(self):
+        """Create the temporary root, synthetic interpreter file, scope and canonical child output.
+
+        No real interpreter, process, environment or network is touched.
+        """
         self._temporary = TemporaryDirectory(prefix="registry-probe-test-")
         self.root = Path(self._temporary.name)
         self._owned_root = self.root.resolve()
@@ -110,7 +120,10 @@ class ProbeFixture:
                 "config": base64.b64encode(documents.config).decode("ascii"),
             },
         }
-        self.process = FakeProcess(self.encode(self.payload))
+        # The child line comes from the canonical model; ``payload`` is the
+        # independently written expected wire JSON it must equal.
+        self.envelope = models.ProbeChildEnvelope.verified(self.verification)
+        self.process = FakeProcess(self.envelope.line())
         self.parent = FixtureProbe(
             self.root, self.source, self.verification.receipt.root_digest
         )
@@ -126,9 +139,11 @@ class ProbeFixture:
 
     @classmethod
     def encode(cls, payload):
+        """Encode a wire dictionary as one compact stdout line, for tampered/invalid inputs."""
         return json.dumps(payload, separators=(",", ":")).encode("ascii") + b"\n"
 
     def __enter__(self):
+        """Patch executable, environment object and ``Popen`` to fakes; write the scope."""
         self.stack.enter_context(
             mock.patch.object(probe.sys, "executable", str(self.binary))
         )
@@ -143,23 +158,27 @@ class ProbeFixture:
         return self
 
     def __exit__(self, *details):
+        """Restore patches, then remove only the unchanged owned temporary root."""
         self.stack.close()
         if self.root.resolve() != self._owned_root:
             raise AssertionError("Owned temporary root changed; cleanup refused")
         self._temporary.cleanup()
 
     def write_scope(self):
+        """(Re)write the synthetic operator scope from ``self.scope``."""
         self.root.joinpath(*probe.RegistryProbe.SCOPE_PATH).write_text(
             json.dumps(self.scope), encoding="utf-8"
         )
 
     def run(self):
+        """Run the parent with captured stdout; return ``(exit code, emitted JSON)``."""
         output = io.StringIO()
         with redirect_stdout(output):
             code = self.parent.run()
         return code, json.loads(output.getvalue())
 
     def record(self):
+        """Load the run's ``record.json``; raises if the parent wrote none."""
         return json.loads((self.parent._run / "record.json").read_bytes())
 
 
@@ -451,40 +470,172 @@ class FakeVerifier:
     """No default verification path: a test must patch this resource collaborator."""
 
     def verify(self):
+        """Fail unless a test patches it; never reaches HTTP."""
         raise AssertionError("Synthetic verifier must be explicitly configured")
 
 
 class ChildTests(unittest.TestCase):
-    def test_child_projection_contains_only_receipt_and_public_documents(self):
+    def test_child_projection_wire_json_is_unchanged(self):
         with ProbeFixture() as fixture:
             with mock.patch.object(
                 FakeVerifier, "verify", return_value=fixture.verification
             ):
-                payload, code = probe.ProbeChild.outcome(FakeVerifier, errors, settings)
-            self.assertEqual(code, 0)
-            self.assertEqual(payload, fixture.payload)
+                envelope = probe.ProbeChild.outcome(FakeVerifier, errors, models)
+            self.assertEqual(envelope.exit_code, 0)
+            line = envelope.line()
+            self.assertTrue(line.endswith(b"\n"))
+            self.assertEqual(line.count(b"\n"), 1)
+            self.assertEqual(json.loads(line), fixture.payload)
 
     def test_child_errors_keep_only_fixed_code_and_reason(self):
         cases = (
-            (errors.AuthRefused("token_missing"), 3),
-            (RuntimeError("SYNTHETIC-DO-NOT-EMIT"), 4),
+            (
+                errors.AuthRefused("token_missing"),
+                3,
+                {
+                    "outcome": "refused",
+                    "code": "registry_auth_refused",
+                    "reason": "token_missing",
+                },
+            ),
+            (
+                RuntimeError("SYNTHETIC-DO-NOT-EMIT"),
+                4,
+                {"outcome": "failed", "code": "probe_child_unexpected"},
+            ),
+            (
+                errors.ProbeRefused("launch_failed"),
+                4,
+                {"outcome": "failed", "code": "probe_child_unexpected"},
+            ),
         )
-        for error, expected in cases:
+        for error, expected_exit, expected_wire in cases:
             with self.subTest(kind=type(error).__name__):
                 with mock.patch.object(FakeVerifier, "verify", side_effect=error):
-                    payload, code = probe.ProbeChild.outcome(
-                        FakeVerifier, errors, settings
-                    )
-                self.assertEqual(code, expected)
-                self.assertNotIn("SYNTHETIC-DO-NOT-EMIT", json.dumps(payload))
+                    envelope = probe.ProbeChild.outcome(FakeVerifier, errors, models)
+                self.assertEqual(envelope.exit_code, expected_exit)
+                self.assertEqual(json.loads(envelope.line()), expected_wire)
+                self.assertNotIn(b"SYNTHETIC-DO-NOT-EMIT", envelope.line())
 
     def test_child_projection_failure_is_also_a_fixed_unexpected_outcome(self):
         with mock.patch.object(FakeVerifier, "verify", return_value=None):
-            payload, code = probe.ProbeChild.outcome(FakeVerifier, errors, settings)
-        self.assertEqual(code, settings.PROBE_CHILD_EXIT_FAILED)
+            envelope = probe.ProbeChild.outcome(FakeVerifier, errors, models)
+        self.assertEqual(envelope.exit_code, settings.PROBE_CHILD_EXIT_FAILED)
         self.assertEqual(
-            payload, {"outcome": "failed", "code": settings.PROBE_CHILD_FAILURE_CODE}
+            json.loads(envelope.line()),
+            {"outcome": "failed", "code": settings.PROBE_CHILD_FAILURE_CODE},
         )
+
+    def test_unregistered_refusal_subclass_does_not_inherit_wire_authority(self):
+        with mock.patch.object(
+            FakeVerifier, "verify", side_effect=UnregisteredAuthRefusal("token_missing")
+        ):
+            envelope = probe.ProbeChild.outcome(FakeVerifier, errors, models)
+        self.assertEqual(envelope.exit_code, settings.PROBE_CHILD_EXIT_FAILED)
+        self.assertEqual(
+            json.loads(envelope.line()),
+            {"outcome": "failed", "code": settings.PROBE_CHILD_FAILURE_CODE},
+        )
+
+
+class UnregisteredAuthRefusal(errors.AuthRefused):
+    """Synthetic subclass; inheriting a code does not register child-report authority."""
+
+
+class EnvelopeModelTests(unittest.TestCase):
+    """Canonical child envelope validation without any process or parent."""
+
+    def validate(self, wire):
+        """Validate a wire dictionary in strict JSON mode, as the parent does."""
+        return models.ProbeChildEnvelope.model_validate_json(json.dumps(wire))
+
+    def test_exact_exit_pairs_and_round_trip(self):
+        with ProbeFixture() as fixture:
+            wires = (
+                (fixture.payload, 0),
+                (
+                    {
+                        "outcome": "refused",
+                        "code": "registry_transport_refused",
+                        "reason": "redirect_refused",
+                    },
+                    3,
+                ),
+                ({"outcome": "failed", "code": "probe_child_unexpected"}, 4),
+            )
+            for wire, exit_code in wires:
+                with self.subTest(outcome=wire["outcome"]):
+                    envelope = self.validate(wire)
+                    self.assertTrue(envelope.matches_exit(exit_code))
+                    for other in {0, 3, 4} - {exit_code}:
+                        self.assertFalse(envelope.matches_exit(other))
+                    self.assertFalse(envelope.matches_exit(bool(exit_code)))
+                    self.assertEqual(json.loads(envelope.line()), wire)
+
+    def test_unknown_discriminator_extra_keys_and_unregistered_codes_refuse(self):
+        with ProbeFixture() as fixture:
+            extra = dict(fixture.payload, extra="synthetic")
+            documents_extra = json.loads(json.dumps(fixture.payload))
+            documents_extra["documents"]["extra"] = "AA=="
+            invalid = (
+                {"outcome": "partial", "code": "probe_child_unexpected"},
+                {"code": "probe_child_unexpected"},
+                extra,
+                documents_extra,
+                {"outcome": "failed", "code": "registry_probe_refused"},
+                {
+                    "outcome": "refused",
+                    "code": "registry_probe_refused",
+                    "reason": "launch_failed",
+                },
+                {
+                    "outcome": "refused",
+                    "code": "registry_auth_refused",
+                    "reason": "redirect_refused",
+                },
+                {"outcome": "refused", "code": "registry_auth_refused"},
+                {
+                    "outcome": "failed",
+                    "code": "probe_child_unexpected",
+                    "reason": "token_missing",
+                },
+            )
+            for wire in invalid:
+                with self.subTest(wire=json.dumps(wire)[:80]):
+                    with self.assertRaises(pydantic.ValidationError):
+                        self.validate(wire)
+
+    def test_documents_require_nullable_manifest_and_strict_base64(self):
+        with ProbeFixture() as fixture:
+            direct = json.loads(json.dumps(fixture.payload))
+            direct["documents"]["manifest"] = None
+            self.assertIsNone(self.validate(direct).root.documents.public().manifest)
+            missing = json.loads(json.dumps(fixture.payload))
+            del missing["documents"]["manifest"]
+            not_base64 = json.loads(json.dumps(fixture.payload))
+            not_base64["documents"]["root"] = "not base64!"
+            unpadded = json.loads(json.dumps(fixture.payload))
+            unpadded["documents"]["config"] = "QQ"
+            oversized = json.loads(json.dumps(fixture.payload))
+            oversized["documents"]["config"] = base64.b64encode(
+                b"x" * (settings.METADATA_BODY_MAX + 1)
+            ).decode("ascii")
+            for wire in (missing, not_base64, unpadded, oversized):
+                with self.subTest(documents=sorted(wire["documents"])):
+                    with self.assertRaises(pydantic.ValidationError):
+                        self.validate(wire)
+
+    def test_double_encoded_document_validates_but_fails_parent_rehash(self):
+        with ProbeFixture() as fixture:
+            documents = fixture.payload["documents"]
+            documents["config"] = base64.b64encode(
+                documents["config"].encode("ascii")
+            ).decode("ascii")
+            self.validate(fixture.payload)
+            fixture.process.stdout = fixture.encode(fixture.payload)
+            _, result = fixture.run()
+            self.assertEqual(result["reason"], "digest_mismatch")
+            self.assertFalse((fixture.parent._run / "config.bin").exists())
 
 
 if __name__ == "__main__":
