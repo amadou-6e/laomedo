@@ -170,6 +170,7 @@ class Fixtures:
             "running": False,
             "started_at": "0001-01-01T00:00:00Z",
             "network": "none",
+            "log_driver": "none",
             "mounts_present": False,
             "binds_present": False,
             "ports_present": False,
@@ -722,6 +723,8 @@ class RunTests(unittest.TestCase):
             ["build", "image", "create", "container", "start", "rm"],
         )
         self.assertNotIn("--interactive", self.docker.calls[2])
+        create = self.docker.calls[2]
+        self.assertEqual(create[create.index("--log-driver") + 1], "none")
         inventory = json.loads(Path(self.root, "work", "inventory.json").read_text())
         self.assertEqual(
             list(inventory), ["lib/python3.12/site-packages/alpha/__init__.py"]
@@ -754,6 +757,17 @@ class RunTests(unittest.TestCase):
             stdout=Fixtures.container_facts(open_stdin=True)
         )
         receipt = self.install("b").run()
+        self.assertEqual(
+            (receipt.reason, receipt.cleanup), ("container_unhardened", "removed")
+        )
+        self.assertNotIn("start", self.docker.commands())
+
+    def test_daemon_archive_logging_refused_before_start(self):
+        """An owned container with daemon logging enabled is removed unstarted."""
+        self.responses["container"] = Response(
+            stdout=Fixtures.container_facts(log_driver="json-file")
+        )
+        receipt = self.install().run()
         self.assertEqual(
             (receipt.reason, receipt.cleanup), ("container_unhardened", "removed")
         )

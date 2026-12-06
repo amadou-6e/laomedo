@@ -18,6 +18,7 @@ from builder.settings import (
     ENTRYPOINT,
     INPUT_PINS,
     MEMORY_BYTES,
+    LOG_DRIVER,
     NANO_CPUS,
     PIDS_LIMIT,
     RECEIPT_SCHEMA_VERSION,
@@ -151,6 +152,7 @@ class BuilderContainerFacts(BaseModel):
     running: bool = Field(description="State.Running.")
     started_at: str = Field(max_length=64, description="State.StartedAt.")
     network: str = Field(max_length=64, description="HostConfig.NetworkMode.")
+    log_driver: str = Field(max_length=64, description="HostConfig.LogConfig.Type.")
     mounts_present: bool = Field(description="Any mount exists.")
     binds_present: bool = Field(description="Any bind exists.")
     ports_present: bool = Field(description="Any port binding exists.")
@@ -187,6 +189,7 @@ class BuilderContainerFacts(BaseModel):
             and not self.running
             and self.started_at == "0001-01-01T00:00:00Z"
             and self.network == "none"
+            and self.log_driver == LOG_DRIVER
             and not self.mounts_present
             and not self.binds_present
             and not self.ports_present

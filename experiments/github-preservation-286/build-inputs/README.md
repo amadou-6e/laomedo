@@ -1,5 +1,10 @@
 # Public build-input acquisition and isolated wheel builder
 
+Binary result-transfer containers use `--log-driver none`, checked in the
+pre-start inspect projection. Live attached stdout remains the bounded result
+stream; the daemon must not retain a second, JSON-encoded copy of the archive.
+This limits duplicate disk use; it does not prove a stalled daemon is recovered.
+
 This experiment prepares hash-verified public files for the isolated native
 database test. The human explicitly deferred independent review until the test
 and its results are complete. All code and results here remain unreviewed.

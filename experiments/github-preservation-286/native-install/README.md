@@ -1,5 +1,10 @@
 # Native offline install over 336 integrated wheels (source only, never run)
 
+Binary result transfer uses `--log-driver none`, verified before start, to avoid
+an additional daemon-side JSON copy of the installed archive. The bounded live
+attached stream remains the result channel. Earlier receipts do not establish
+this added condition; a new real run must exercise it.
+
 ## Current profile: integrated native + core pins (336)
 
 The earlier 335-wheel run is point-in-time evidence only; its real

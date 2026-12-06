@@ -4,6 +4,7 @@ import os
 from typing import Annotated, Literal
 
 from builder.models import BuilderContainerFacts, DerivedImageFacts
+from builder.settings import LOG_DRIVER
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from native_install.errors import InstallChildStop, InstallFailure
@@ -162,6 +163,7 @@ class InstallContainerFacts(BuilderContainerFacts):
             and not self.running
             and self.started_at == "0001-01-01T00:00:00Z"
             and self.network == "none"
+            and self.log_driver == LOG_DRIVER
             and not self.mounts_present
             and not self.binds_present
             and not self.ports_present

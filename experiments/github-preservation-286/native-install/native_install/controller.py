@@ -21,6 +21,7 @@ from pathlib import Path
 
 from builder.controller import StreamingCommand
 from builder.errors import BuilderFailure
+from builder.settings import LOG_DRIVER
 from builder.sources import PathGuard
 from errors import BaseExportFailure
 from export import BaseExport
@@ -197,6 +198,8 @@ class NativeInstall:
             "--network",
             "none",
             "--read-only",
+            "--log-driver",
+            LOG_DRIVER,
             "--user",
             CONTAINER_USER,
             "--cap-drop",

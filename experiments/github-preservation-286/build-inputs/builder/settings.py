@@ -1,6 +1,8 @@
 """Fixed wheel-builder facts and bounds; single owner, never configurable."""
 
 # Public R2 inputs: (role, filename, name, version, sha256, size, hash_root).
+LOG_DRIVER = "none"
+
 INPUT_PINS = (
     (
         "sdist",
@@ -212,6 +214,7 @@ CONTAINER_TEMPLATE = (
     '"status":{{json .State.Status}},"running":{{json .State.Running}},'
     '"started_at":{{json .State.StartedAt}},'
     '"network":{{json .HostConfig.NetworkMode}},'
+    '"log_driver":{{json .HostConfig.LogConfig.Type}},'
     '"mounts_present":{{if .Mounts}}true{{else}}false{{end}},'
     '"binds_present":{{if .HostConfig.Binds}}true{{else}}false{{end}},'
     '"ports_present":{{if .HostConfig.PortBindings}}true{{else}}false{{end}},'

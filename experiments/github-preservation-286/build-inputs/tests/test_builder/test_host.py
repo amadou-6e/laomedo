@@ -164,6 +164,7 @@ class BuilderFixtures:
             "running": False,
             "started_at": "0001-01-01T00:00:00Z",
             "network": "none",
+            "log_driver": "none",
             "mounts_present": False,
             "binds_present": False,
             "ports_present": False,
@@ -407,6 +408,7 @@ class RunTests(HostCase):
             bytes(build.stdin.data), Path(self.workspace, "transfer.tar").read_bytes()
         )
         create = self.docker.calls[2]
+        self.assertEqual(create[create.index("--log-driver") + 1], "none")
         self.assertIn(IMAGE, create)
         self.assertNotIn("--interactive", create)
         self.assertNotIn("--interactive", self.docker.calls[4])
@@ -464,7 +466,11 @@ class RunTests(HostCase):
 
     def test_unhardened_container_refused_before_start(self):
         """Open stdin or wrong image: refused before start, owned ID removed."""
-        for change in ({"open_stdin": True}, {"image": "sha256:" + "ee" * 32}):
+        for change in (
+            {"open_stdin": True},
+            {"image": "sha256:" + "ee" * 32},
+            {"log_driver": "json-file"},
+        ):
             with self.subTest(change=change):
                 self.docker.calls.clear()
                 self.workspace = Path(self.temp.name, "work-" + next(iter(change)))
