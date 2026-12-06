@@ -110,13 +110,19 @@ class BuildManifest(BaseModel):
     entry_points: tuple[str, ...] = Field(
         description="Expected `lfx.services` entry-point names (reviewed: empty)."
     )
+    runtime_files: tuple[FileDigest, ...] = Field(
+        min_length=1,
+        description="Independent root-relative regular base/install file hashes admitted for mapping.",
+    )
 
     @model_validator(mode="after")
     def check_sets(self) -> "BuildManifest":
         """Require sorted unique set names and the reviewed source revision."""
         names = [item.name for item in self.file_sets]
+        runtime = [item.path for item in self.runtime_files]
         if (
             names != sorted(set(names))
+            or runtime != sorted(set(runtime))
             or self.native_revision != NATIVE_SOURCE_REVISION
         ):
             raise ValueError("catalog_manifest_invalid")
@@ -132,6 +138,11 @@ class BuildManifest(BaseModel):
             raise CatalogFailure(CatalogPhase.BINDING, "runtime_mismatch")
         expected = {item.name: item.files for item in self.file_sets}
         actual = {item.name: item.files for item in candidate.file_sets}
+        runtime = {item.path: item.sha256 for item in self.runtime_files}
+        if any(
+            runtime.get(item.path) != item.sha256 for item in candidate.runtime_files
+        ):
+            raise CatalogFailure(CatalogPhase.BINDING, "runtime_mapping_unproven")
         if expected.keys() != actual.keys():
             raise CatalogFailure(CatalogPhase.BINDING, "file_set_names_mismatch")
         for name, files in expected.items():
@@ -235,6 +246,11 @@ class CatalogCandidate(BaseModel):
     )
     cold_state: ColdState = Field(description="Header mode and sidecars.")
     file_sets: tuple[FileSet, ...] = Field(description="Installed file bindings.")
+    runtime_files: tuple[FileDigest, ...] = Field(
+        min_length=1,
+        max_length=512,
+        description="Mapped native-child files; host compares against verified base/install bytes.",
+    )
     entry_points: tuple[str, ...] = Field(description="Observed lfx.services names.")
     python_version: VersionText = Field(description="Interpreter version.")
     sqlite_version: VersionText = Field(description="sqlite3 library version.")
@@ -246,8 +262,10 @@ class CatalogCandidate(BaseModel):
         tables = {item.name for item in self.objects if item.type.value == "table"}
         counted = [item.name for item in self.counts]
         populated = {item.name for item in self.counts if item.rows}
+        mapped = [item.path for item in self.runtime_files]
         if (
-            self.native_revision != NATIVE_MIGRATION_HEAD
+            mapped != sorted(set(mapped))
+            or self.native_revision != NATIVE_MIGRATION_HEAD
             or len(names) != len(set(names))
             or counted != sorted(tables)
             or ("sqlite_sequence" in tables) != bool(self.autoincrement_tables)

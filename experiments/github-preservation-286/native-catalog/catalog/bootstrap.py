@@ -40,6 +40,7 @@ from catalog.models import (
     NativeReceipt,
     SidecarObservation,
 )
+from catalog.runtime import RuntimeMappings
 from catalog.settings import (
     BOOT_CODE,
     CAPTURE_DIRECTORY,
@@ -574,6 +575,7 @@ class NativeCatalogBootstrap:
                 entry_points=entry_points,
                 python_version=platform.python_version(),
                 sqlite_version=sqlite3.sqlite_version,
+                runtime_files=RuntimeMappings.read(),
                 **fields,
             )
         except ValidationError:

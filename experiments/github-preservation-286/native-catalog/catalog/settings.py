@@ -61,6 +61,7 @@ NATIVE_FAILURE_CODES = frozenset(
         "capture_too_large",
         "swallow_marker_present",
         "native_unexpected",
+        "runtime_mapping_unproven",
     }
 )
 

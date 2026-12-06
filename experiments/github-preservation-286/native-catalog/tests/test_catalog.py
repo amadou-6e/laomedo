@@ -127,6 +127,9 @@ class Fixtures:
                 after=cls.sidecars(),
             ),
             file_sets=cls.file_sets(),
+            runtime_files=(
+                FileDigest(path="usr/local/bin/python3.12", sha256="a" * 64),
+            ),
             entry_points=entry_points,
             python_version="3.12.12",
             sqlite_version="3.46.1",
@@ -142,6 +145,9 @@ class Fixtures:
                 python_version="3.12.12",
                 sqlite_version="3.46.1",
                 file_sets=cls.file_sets(sha),
+                runtime_files=(
+                    FileDigest(path="usr/local/bin/python3.12", sha256="a" * 64),
+                ),
                 entry_points=(),
             )
             .model_dump_json()
@@ -392,6 +398,18 @@ class TestManifest(unittest.TestCase):
 
     def test_match(self):
         self.manifest().verify(Fixtures.candidate())
+
+    def test_unbound_runtime_mapping_refuses(self):
+        candidate = Fixtures.candidate().model_copy(
+            update={
+                "runtime_files": (
+                    FileDigest(path="usr/local/bin/python3.12", sha256="b" * 64),
+                )
+            }
+        )
+        with self.assertRaises(CatalogFailure) as caught:
+            self.manifest().verify(candidate)
+        self.assertEqual(caught.exception.code, "runtime_mapping_unproven")
 
     def test_hash_mismatch(self):
         manifest = BuildManifest.model_validate_json(Fixtures.manifest_bytes("b" * 64))

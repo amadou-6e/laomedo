@@ -13,6 +13,7 @@ from pathlib import Path
 
 from catalog.errors import CatalogFailure, CatalogPhase
 from catalog.models import NativeReceipt
+from catalog.runtime import RuntimeMappings
 from catalog.settings import (
     CAPTURE_DIRECTORY,
     CHILD_ENVIRONMENT,
@@ -68,6 +69,7 @@ class NativeBootstrapChild:
         self.check_entry_points()
         database = self.database_service()
         asyncio.run(self.bootstrap(database))
+        RuntimeMappings.capture()
         self.scan_capture()
 
     def check_preconditions(self) -> None:
