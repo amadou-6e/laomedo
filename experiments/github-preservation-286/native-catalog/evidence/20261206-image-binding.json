@@ -1,0 +1,33 @@
+{
+  "phase": "R1_A",
+  "outcome": "image_binding_verified",
+  "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+  "endpoint_class": "explicit_local_windows_docker_named_pipe",
+  "reference": "library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+  "store": "containerd",
+  "image": {
+    "id": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "os": "linux",
+    "architecture": "amd64",
+    "diff_ids": [
+      "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+      "sha256:9a0912b10e7336b5032c96abfaaad92f0fba6c03cbb315ea5f9ff37442520911",
+      "sha256:78a4eeeff9630145665d0439c75b49eb0fb4ae92de07a5fa541365d8587ac5aa",
+      "sha256:1f6b48d1b8f31d448ca0c4f981b51eaec48e38809d015e7d941534aa12c452b6"
+    ],
+    "volumes_present": false,
+    "pinned_digest_present": true
+  },
+  "binding": {
+    "root_membership": true,
+    "expected_containerd_id": true,
+    "linux_amd64": true,
+    "ordered_diff_ids_match": true,
+    "no_volumes": true
+  },
+  "config_bound_by_R0": "sha256:9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a",
+  "empty_client_config": true,
+  "engine_proxy_trusted_host": true,
+  "no_container_operations": true,
+  "next": "HOLD for image-binding evidence review before any create/export/native action"
+}

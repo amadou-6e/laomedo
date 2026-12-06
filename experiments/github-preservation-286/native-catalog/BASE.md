@@ -6,7 +6,7 @@ are now authored as source only. Initial source review `8a293315` approves the r
 the design approval does not cover the code. A separately scoped R0 public
 metadata invocation has since passed at source `1affd610`; recorded evidence
 review `20b47a11` approves that metadata result only (reported observations,
-not reviewer reproduction). R1/R2 acquisition, builds and native execution
+not reviewer reproduction). R1 rootfs export, R2 acquisition, builds and native execution
 remain unperformed and require their own concrete scopes. R0 proves no image
 layers, native runtime, existing-installation preservation or whole-PR readiness.
 
@@ -34,7 +34,7 @@ layers, native runtime, existing-installation preservation or whole-PR readiness
 - That `docker save` layer blobs hash to `RootFS.Layers` diff IDs.
 
 **Facts and remaining adoption gates** (source/provenance evidence is required before accepting a real base view; a separately reviewed fail-closed pure-data reader can precede observations):
-- **M1 registry part settled by R0:** the fixed digest is a Linux/amd64 platform manifest, with config `9cb180cb...649a`. The corresponding engine image binding is still unobserved and must follow the store-specific rule below.
+- **M1 registry part settled by R0:** the fixed digest is a Linux/amd64 platform manifest, with config `9cb180cb...649a`. The engine image binding passed the predeclared store-specific checks in Phase A; its evidence review is pending. This does not establish rootfs/runtime provenance.
 - **M2:** whether the base pip version and its `RECORD` hashes are complete, read from base bytes rather than labels.
 - **M3:** the shared-library closure of `lib-dynload/_sqlite3*.so` (libsqlite3, libc and others). No ELF parser exists and none should be invented.
 - **M4:** the exact pinned-pip options for an isolated `pip check` and for the scheme report.
@@ -194,3 +194,13 @@ No orchestration, `ManifestPreparer` or placeholder authorization is written unt
 - MD-7: `TarFile.offset` upgrade gate.
 - Q4: exact native field classification and provenance.
 - The whole PR, private acceptance, Windows custody and recovery.
+
+### R1 Phase A observation — 2026-12-06
+
+One exact public digest pull completed using the requalified local engine, an
+owned empty client config and a cleared child environment. The fixed safe inspect
+projection passed all five predeclared checks. No container was created or run.
+Evidence: `evidence/20261206-image-binding.json`. Independent evidence review
+is pending. The engine/proxy remain trusted host components; empty client config
+does not independently attest daemon authentication. No layer bytes were independently
+hashed by this operator. Hold before create/export pending evidence review.
