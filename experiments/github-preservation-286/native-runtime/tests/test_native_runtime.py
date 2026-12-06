@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 
 from catalog.models import RuntimeEntry
+from catalog.records import BaseCacheRecord
 from native_install.models import InstallBinding
 from settings import R0_DIFF_IDS, REFERENCE
 
@@ -112,6 +113,28 @@ class Fixtures:
 
 class BaseSetTests(unittest.TestCase):
     """pip RECORD resolution and the unowned set, from data only."""
+
+    def test_only_pinned_absent_hashless_cache_with_source_can_be_omitted(self):
+        rows = [
+            "pip/__init__.py,sha256=x,0",
+            "pip/__pycache__/__init__.cpython-312.pyc,,",
+            "../../../bin/pip,sha256=x,1",
+            f"{PIP_DIST_INFO}/RECORD,,",
+        ]
+        data, entries = Fixtures.base(GOOD, record_rows=rows)
+        record = BaseSets.member(data, f"{PIP}/RECORD", entries[f"{PIP}/RECORD"].sha256)
+        source = BaseSets(Path("unused"))
+        with self.assertRaises(RuntimeFailure):
+            source.derive(data, entries)
+        with mock.patch.object(BaseCacheRecord, "RECORD_SHA256", Fixtures.sha(record)):
+            source.derive(data, entries)
+            self.assertFalse(
+                any(item.path.endswith(".pyc") for item in source.pip.files)
+            )
+            absent_source = dict(entries)
+            del absent_source[f"{SITE}/pip/__init__.py"]
+            with self.assertRaises(RuntimeFailure):
+                source.derive(data, absent_source)
 
     def derive(self, files, **kwargs):
         """Run derive on a synthetic base."""

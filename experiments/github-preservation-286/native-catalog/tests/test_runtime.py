@@ -6,10 +6,25 @@ from unittest import mock
 from catalog.errors import CatalogFailure
 from catalog.models import FileDigest
 from catalog.runtime import RuntimeMappings
+from catalog.records import BaseCacheRecord
 
 
 class TestRuntimeMappings(unittest.TestCase):
     """File-origin observations are bounded and checked against independent hashes."""
+
+    def test_base_cache_name_recognition_is_narrow(self):
+        prefix = BaseCacheRecord.SITE
+        self.assertEqual(
+            BaseCacheRecord.source(prefix + "pip/__pycache__/__init__.cpython-312.pyc"),
+            prefix + "pip/__init__.py",
+        )
+        for path in (
+            prefix + "other/__pycache__/__init__.cpython-312.pyc",
+            prefix + "pip/a.py",
+            prefix + "pip/../other/__pycache__/a.cpython-312.pyc",
+        ):
+            with self.subTest(path=path):
+                self.assertIsNone(BaseCacheRecord.source(path))
 
     def test_only_unique_paths_leave_mapping_parser(self):
         text = (

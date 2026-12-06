@@ -41,6 +41,7 @@ from catalog.models import (
     SidecarObservation,
 )
 from catalog.runtime import RuntimeMappings
+from catalog.records import BaseCacheRecord
 from catalog.settings import (
     BOOT_CODE,
     CAPTURE_DIRECTORY,
@@ -158,7 +159,15 @@ class FileSetCollector:
                 raise CatalogFailure(CatalogPhase.BINDING, "record_missing")
             digests = []
             for entry in distribution.files:
-                path = self.resolve(str(distribution.locate_file(entry)))
+                try:
+                    path = self.resolve(str(distribution.locate_file(entry)))
+                except CatalogFailure as failure:
+                    if (
+                        failure.code == "record_file_missing"
+                        and self.absent_base_cache(distribution, entry)
+                    ):
+                        continue
+                    raise
                 if path in owned:
                     raise CatalogFailure(CatalogPhase.BINDING, "file_owned_twice")
                 owned.add(path)
@@ -187,6 +196,36 @@ class FileSetCollector:
             )
         )
         return tuple(sorted(sets, key=lambda item: item.name)), entry_points
+
+    def absent_base_cache(self, distribution, entry) -> bool:
+        """Omit only hashless missing caches of the exact pinned base pip RECORD."""
+        if (
+            distribution.metadata["Name"] != "pip"
+            or distribution.version != "25.0.1"
+            or entry.hash is not None
+            or entry.size is not None
+        ):
+            return False
+        path = posixpath.normpath(str(distribution.locate_file(entry)))
+        if not self.within(path, self.prefix):
+            return False
+        relative = "usr/local/" + posixpath.relpath(path, self.prefix)
+        source = BaseCacheRecord.source(relative)
+        if source is None:
+            return False
+        try:
+            record = self.resolve(
+                posixpath.join(self.prefix, BaseCacheRecord.RECORD[len("usr/local/") :])
+            )
+            original = self.resolve(
+                posixpath.join(self.prefix, source[len("usr/local/") :])
+            )
+            return (
+                stat.S_ISREG(os.lstat(original).st_mode)
+                and self.sha256(record) == BaseCacheRecord.RECORD_SHA256
+            )
+        except (CatalogFailure, OSError):
+            return False
 
     def site_roots(self) -> list[str]:
         """Site directories on sys.path under the prefix."""

@@ -18,6 +18,7 @@ from pathlib import Path
 from catalog.errors import CatalogFailure
 from catalog.manifest import BaseView, WheelArchive
 from catalog.models import EngineEffect, FileDigest, FileSet, WheelInput
+from catalog.records import BaseCacheRecord
 from native_install.errors import InstallFailure
 from native_install.inputs import ClosureInputs
 from native_install.models import ClosureWheel, InstallReceipt
@@ -196,7 +197,11 @@ class BaseSets:
         if record_entry is None or record_entry.kind != "regular":
             raise RuntimeFailure("base_unbound")
         record = self.member(data, record_path, record_entry.sha256)
+        base_cache_record = (
+            hashlib.sha256(record).hexdigest() == BaseCacheRecord.RECORD_SHA256
+        )
         owned: dict[str, str] = {}
+        seen: set[str] = set()
         try:
             for row in csv.reader(io.StringIO(record.decode("utf-8"), newline="")):
                 if (
@@ -208,12 +213,18 @@ class BaseSets:
                     raise RuntimeFailure("base_unbound")
                 path = posixpath.normpath(posixpath.join(SITE, row[0]))
                 entry = entries.get(path)
-                if (
-                    not path.startswith(PREFIX)
-                    or path in owned
-                    or entry is None
-                    or entry.kind != "regular"
-                ):
+                if not path.startswith(PREFIX) or path in seen:
+                    raise RuntimeFailure("base_unbound")
+                seen.add(path)
+                if entry is None and base_cache_record and row[1:] == ["", ""]:
+                    source = BaseCacheRecord.source(path)
+                    if (
+                        source is not None
+                        and source in entries
+                        and entries[source].kind == "regular"
+                    ):
+                        continue
+                if entry is None or entry.kind != "regular":
                     raise RuntimeFailure("base_unbound")
                 owned[path] = entry.sha256
         except (UnicodeError, csv.Error):

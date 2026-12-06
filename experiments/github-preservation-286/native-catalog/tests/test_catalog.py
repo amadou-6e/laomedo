@@ -222,7 +222,11 @@ class FakeDocker:
             "Id": identifier,
             "Name": "/" + name,
             "Image": argv[image_index],
-            "State": {"Status": "created"},
+            "State": {
+                "Status": "created",
+                "Running": False,
+                "StartedAt": "0001-01-01T00:00:00Z",
+            },
             "Mounts": [],
             "Config": {
                 "User": CONTAINER_USER,
@@ -238,6 +242,10 @@ class FakeDocker:
                 "SecurityOpt": ["no-new-privileges"],
                 "Tmpfs": {ROOT: TMPFS_OPTIONS},
                 "IpcMode": "private",
+                "Memory": 2147483648,
+                "MemorySwap": 2147483648,
+                "NanoCpus": 2000000000,
+                "PidsLimit": 64,
             },
         }
         if self.harden:
@@ -689,7 +697,7 @@ class TestDocker(unittest.TestCase):
         sealed = self.coordinator(docker).seal()
         self.assertTrue(sealed.complete)
         self.assertEqual(docker.verbs(), ["create", "container", "start", "rm"] * 2)
-        self.assertEqual(docker.calls[3][2:], ["--force", "--volumes", f"{1:064x}"])
+        self.assertEqual(docker.calls[3][2:], ["--force", f"{1:064x}"])
 
     def test_different_candidates_not_sealed(self):
         docker = FakeDocker(
@@ -759,7 +767,11 @@ class TestDocker(unittest.TestCase):
                     (1, b""),
                 ],
             ) as run,
-            mock.patch.object(container, "verify_hardening"),
+            mock.patch.object(
+                container,
+                "verify_hardening",
+                side_effect=lambda: setattr(container, "owned", True),
+            ),
         ):
             with self.assertRaises(CatalogFailure) as caught:
                 container.run()
@@ -779,14 +791,16 @@ class TestDocker(unittest.TestCase):
                     (0, b""),
                 ],
             ) as run,
-            mock.patch.object(container, "verify_hardening"),
+            mock.patch.object(
+                container,
+                "verify_hardening",
+                side_effect=lambda: setattr(container, "owned", True),
+            ),
         ):
             with self.assertRaises(CatalogFailure) as caught:
                 container.run()
         self.assertEqual(caught.exception.code, "docker_timeout")
-        self.assertEqual(
-            run.call_args_list[-1].args[0], ["rm", "--force", "--volumes", f"{1:064x}"]
-        )
+        self.assertEqual(run.call_args_list[-1].args[0], ["rm", "--force", f"{1:064x}"])
 
     def test_garbage_output_refused(self):
         docker = FakeDocker([b"log line\n"])
@@ -809,6 +823,17 @@ class TestDocker(unittest.TestCase):
                 self.coordinator(docker).seal()
             self.assertEqual(caught.exception.code, "hardening_mismatch")
             self.assertEqual(docker.verbs(), ["create", "container", "rm"])
+
+    def test_unproven_ownership_never_starts_or_removes(self):
+        for change in (
+            lambda d: d.update(Id="f" * 64),
+            lambda d: d.update(Name="/other"),
+            lambda d: d["Config"].update(Labels={}),
+        ):
+            docker = FakeDocker(harden=change)
+            with self.assertRaises(CatalogFailure):
+                self.coordinator(docker).seal()
+            self.assertEqual(docker.verbs(), ["create", "container"])
 
     def test_init_absent_none_or_false_accepted(self):
         envelope = Fixtures.envelope(Fixtures.candidate())

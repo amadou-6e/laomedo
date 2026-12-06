@@ -225,6 +225,7 @@ class OwnedContainer:
         self.command = ["-E", "-s", "-c", BOOT_CODE, *arguments]
         self.name = f"native-catalog-{uuid.uuid4().hex}"
         self.container_id: str | None = None
+        self.owned = False
 
     def create_arguments(self) -> list[str]:
         """Fixed hardened `docker create` argv."""
@@ -239,6 +240,14 @@ class OwnedContainer:
             "--network",
             "none",
             "--read-only",
+            "--pids-limit",
+            "64",
+            "--memory",
+            "2147483648",
+            "--memory-swap",
+            "2147483648",
+            "--cpus",
+            "2",
             "--user",
             CONTAINER_USER,
             "--cap-drop",
@@ -276,6 +285,8 @@ class OwnedContainer:
                 timeout=CONTAINER_TIMEOUT_SECONDS,
             )
         except BaseException:
+            if not self.owned:
+                raise
             try:
                 self.remove()
             except CatalogFailure:
@@ -294,11 +305,19 @@ class OwnedContainer:
                 raise ValueError
             (details,) = json.loads(output)
             config, host = details["Config"], details["HostConfig"]
-            hardened = (
+            self.owned = (
                 details["Id"] == self.container_id
+                and details["Name"] == "/" + self.name
+                and config["Labels"].get(self.LABEL) == self.name
+            )
+            hardened = (
+                self.owned
+                and details["Id"] == self.container_id
                 and details["Name"] == "/" + self.name
                 and details["Image"] == self.image_id
                 and details["State"]["Status"] == "created"
+                and details["State"]["Running"] is False
+                and details["State"]["StartedAt"] == "0001-01-01T00:00:00Z"
                 and not details["Mounts"]
                 and config["User"] == CONTAINER_USER
                 and config["Labels"].get(self.LABEL) == self.name
@@ -309,6 +328,10 @@ class OwnedContainer:
                 and host["NetworkMode"] == "none"
                 and host["ReadonlyRootfs"] is True
                 and host["Privileged"] is False
+                and host["Memory"] == 2147483648
+                and host["MemorySwap"] == 2147483648
+                and host["NanoCpus"] == 2000000000
+                and host["PidsLimit"] == 64
                 and host["CapDrop"] == ["ALL"]
                 and not host.get("CapAdd")
                 and host["SecurityOpt"] == ["no-new-privileges"]
@@ -331,7 +354,9 @@ class OwnedContainer:
 
     def remove(self) -> None:
         """Remove only the owned container ID; failure is reported, not retried."""
-        code, _ = self.docker.run(["rm", "--force", "--volumes", self.container_id])
+        if not self.owned:
+            raise CatalogFailure(CatalogPhase.CONTAINER, "container_unowned")
+        code, _ = self.docker.run(["rm", "--force", self.container_id])
         if code != 0:
             raise CatalogFailure(CatalogPhase.CONTAINER, "cleanup_failed")
 

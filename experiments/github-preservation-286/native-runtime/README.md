@@ -99,3 +99,5 @@ models); never downloaded package code.
 - Executable modes are a uniform choice, not proven per file.
 
 Expected manifests now also bind root-relative mapped-file origins from regular/hardlink base entries and verified installed files. Noncanonical base resource names cannot occur in admitted mapping observations; their bytes remain bound by the complete public base archive. Each observed native-child mapping must match this independent map before sealing. Harness membership is the exact caller-pinned tracked file set, with a protocol size bound instead of a historical file count.
+
+The pinned public base pip RECORD retains 411 hashless bytecode references whose cache files were removed. All have verified source files. BaseCacheRecord admits only that exact RECORD SHA and pip namespace, and both preparation and collection omit only missing hashless cache entries with existing regular source. Missing sources, other files, hash-bearing omissions and changed RECORDs refuse. The runtime catalog launcher now proves ID/name/label ownership separately before cleanup and enforces 2 GiB memory, two CPUs and 64 PIDs.
