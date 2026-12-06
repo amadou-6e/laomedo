@@ -311,3 +311,18 @@ Coordinator verification of these E1/R1 corrections: all 20 fake-only tests pass
 with no skips (1.160 s), including the timeout context-suppression case. Black
 26.10.1 format and no-cache check pass on all six owned Python files. Source
 corrections remain recheck pending; no further live invocation has run.
+
+## Completed real export (recorded evidence review pending)
+
+The fresh scope at source `90098020` completed the full R1B acquisition workflow:
+engine/image qualification, hardened never-started ownership proof, export and
+owned removal all passed. The archive is 125,586,944 bytes with SHA-256
+`5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e`.
+The coordinator independently rehashed and sized the saved regular file; both
+match the source receipt. Evidence: `evidence-20261206-export.json`.
+
+Focused review `413e3c9d` approves source through `90098020`, resolving E1-1,
+E1-2 and R1-1; E1-Q1 is closed. All eight selected standards are now covered.
+That source review does not cover this subsequent actual result. No archive
+parsing or extraction has run, and the M6/archive-evidence hold remains in place.
+The receipt reports owned removal; absence was not independently checked.

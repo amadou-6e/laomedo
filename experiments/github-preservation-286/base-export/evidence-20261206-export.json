@@ -1,0 +1,32 @@
+{
+  "source_commit": "9009802057d9cd10a34a7ebe0e0f7ff6c5495520",
+  "receipt": {
+    "schema_version": 1,
+    "outcome": "exported",
+    "reason": null,
+    "reference": "library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "image_id": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+    "engine_qualified": true,
+    "image_bound": true,
+    "container_name": "base-export-72807fcb5ad742cbaa1e7573add1f10b",
+    "container_id": "c165b160b853f5621b2988e62a9f0175fb4b973184a38b0b327de1b315f37e75",
+    "container_owned": true,
+    "container_hardened": true,
+    "archive_complete": true,
+    "archive_sha256": "5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e",
+    "archive_bytes": 125586944,
+    "cleanup": "removed"
+  },
+  "independent_file_checks": {
+    "size_matches": true,
+    "sha256_matches": true
+  },
+  "no_container_start": true,
+  "archive_parsing_performed": false,
+  "limits": [
+    "Engine and host toolchain trusted; no independent layer byte attestation",
+    "CLI reports owned removal; absence not separately verified",
+    "No rootfs, M6, native runtime, private GitHub or preservation acceptance"
+  ]
+}
