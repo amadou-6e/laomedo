@@ -22,7 +22,57 @@ SERVER_VERSION = "27.3.1"
 ENGINE_OS_TYPE = "linux"
 ENGINE_ARCHITECTURE = "x86_64"
 STORAGE_DRIVER = "overlayfs"
-DRIVER_TYPE = ("driver-type", "io.containerd.snapshotter.v1")
+
+# Exact reviewed and executed Phase A templates (R1A operator), unchanged.
+ENGINE_TEMPLATE = (
+    '{"server_version":{{json .ServerVersion}},"os":{{json .OSType}},'
+    '"architecture":{{json .Architecture}},"storage_driver":{{json .Driver}},'
+    '"docker_desktop":{{if eq .OperatingSystem "Docker Desktop"}}true{{else}}false{{end}},'
+    '"containerd_snapshotter":{{$matched := false}}{{range .DriverStatus}}'
+    '{{if and (eq (index . 0) "driver-type") (eq (index . 1) "io.containerd.snapshotter.v1")}}'
+    "{{$matched = true}}{{end}}{{end}}{{$matched}},"
+    '"http_proxy_known":{{if or (eq .HTTPProxy "http.docker.internal:3128") '
+    '(eq .HTTPProxy "http://http.docker.internal:3128") (eq .HTTPProxy "")}}'
+    "true{{else}}false{{end}},"
+    '"https_proxy_known":{{if or (eq .HTTPSProxy "http.docker.internal:3128") '
+    '(eq .HTTPSProxy "http://http.docker.internal:3128") (eq .HTTPSProxy "")}}'
+    "true{{else}}false{{end}},"
+    '"no_proxy_known":{{if or (eq .NoProxy "hubproxy.docker.internal") '
+    '(eq .NoProxy "localhost,127.0.0.1") (eq .NoProxy "")}}true{{else}}false{{end}},'
+    '"mirror_present":{{if .RegistryConfig.Mirrors}}true{{else}}false{{end}}}'
+)
+IMAGE_TEMPLATE = (
+    '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
+    '"diff_ids":{{json .RootFS.Layers}},'
+    '"volumes_present":{{if .Config.Volumes}}true{{else}}false{{end}},'
+    '"pinned_digest_present":{{$matched := false}}{{range .RepoDigests}}'
+    '{{if or (eq . "python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301") '
+    '(eq . "library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301") '
+    '(eq . "docker.io/library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301")}}'
+    "{{$matched = true}}{{end}}{{end}}{{$matched}}}"
+)
+# New, unqualified container projection; collections use null-safe if predicates.
+# NAME_TOKEN is replaced by the validated generated container name only.
+NAME_TOKEN = "@NAME@"
+CONTAINER_TEMPLATE = (
+    '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
+    '"status":{{json .State.Status}},"running":{{json .State.Running}},'
+    '"started_at":{{json .State.StartedAt}},'
+    '"network":{{json .HostConfig.NetworkMode}},'
+    '"mounts_present":{{if .Mounts}}true{{else}}false{{end}},'
+    '"binds_present":{{if .HostConfig.Binds}}true{{else}}false{{end}},'
+    '"tmpfs_present":{{if .HostConfig.Tmpfs}}true{{else}}false{{end}},'
+    '"ports_present":{{if .HostConfig.PortBindings}}true{{else}}false{{end}},'
+    '"devices_present":{{if .HostConfig.Devices}}true{{else}}false{{end}},'
+    '"cap_add_present":{{if .HostConfig.CapAdd}}true{{else}}false{{end}},'
+    '"privileged":{{json .HostConfig.Privileged}},'
+    '"read_only":{{json .HostConfig.ReadonlyRootfs}},"user":{{json .Config.User}},'
+    '"cap_drop":{{json .HostConfig.CapDrop}},'
+    '"security_opt":{{json .HostConfig.SecurityOpt}},'
+    '"entrypoint":{{json .Config.Entrypoint}},'
+    '"own_label":{{if .Config.Labels}}{{if eq (index .Config.Labels "laomedo.base-export") '
+    '"@NAME@"}}true{{else}}false{{end}}{{else}}false{{end}}}'
+)
 
 NAME_PREFIX = "base-export-"
 LABEL_KEY = "laomedo.base-export"
@@ -46,5 +96,3 @@ SHA256_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 SHA256_HEX_PATTERN = r"^[0-9a-f]{64}$"
 CONTAINER_ID_PATTERN = r"^[0-9a-f]{64}$"
 CONTAINER_NAME_PATTERN = r"^base-export-[0-9a-f]{32}$"
-# Values compared inside Go templates; no quotes, braces or whitespace.
-TEMPLATE_VALUE_PATTERN = r"^[A-Za-z0-9._:/,-]{0,255}$"

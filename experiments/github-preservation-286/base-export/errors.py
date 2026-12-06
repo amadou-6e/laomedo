@@ -25,6 +25,9 @@ class BaseExportFailure(Exception):
             "container_unowned",
             "container_unhardened",
             "export_failed",
+            "stream_unconfirmed",
+            "cleanup_failed",
+            "receipt_invalid",
             "receipt_write_failed",
             "unexpected_failure",
         }

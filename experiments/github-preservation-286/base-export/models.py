@@ -5,15 +5,20 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from errors import BaseExportFailure
 from settings import (
     CLIENT_SHA256,
     CONTAINER_ID_PATTERN,
     CONTAINER_NAME_PATTERN,
+    CONTAINER_USER,
     DOCKER_HOST,
-    DRIVER_TYPE,
     ENGINE_ARCHITECTURE,
     ENGINE_OS_TYPE,
+    ENTRYPOINT,
+    IMAGE_ARCHITECTURE,
     IMAGE_ID,
+    IMAGE_OS,
+    NEVER_STARTED,
     R0_DIFF_IDS,
     RECEIPT_SCHEMA_VERSION,
     REFERENCE,
@@ -21,7 +26,6 @@ from settings import (
     SHA256_DIGEST_PATTERN,
     SHA256_HEX_PATTERN,
     STORAGE_DRIVER,
-    TEMPLATE_VALUE_PATTERN,
 )
 
 _CLOSED = ConfigDict(frozen=True, strict=True, extra="forbid")
@@ -29,7 +33,7 @@ Digest = Annotated[str, Field(pattern=SHA256_DIGEST_PATTERN)]
 
 
 class ExportBinding(BaseModel):
-    """Trusted R0/Phase-A facts injected by the operator; no run-time ID rule."""
+    """Trusted R0/Phase-A facts; only the client path is caller-supplied."""
 
     model_config = _CLOSED
 
@@ -55,18 +59,6 @@ class ExportBinding(BaseModel):
     server_version: Literal[SERVER_VERSION] = Field(
         default=SERVER_VERSION, description="Qualified Docker server version."
     )
-    http_proxy: str = Field(
-        pattern=TEMPLATE_VALUE_PATTERN,
-        description="Qualified default engine HTTP proxy; compared in-template only.",
-    )
-    https_proxy: str = Field(
-        pattern=TEMPLATE_VALUE_PATTERN,
-        description="Qualified default engine HTTPS proxy; compared in-template only.",
-    )
-    no_proxy: str = Field(
-        pattern=TEMPLATE_VALUE_PATTERN,
-        description="Qualified default engine no-proxy list; compared in-template only.",
-    )
 
     @field_validator("client_path")
     @classmethod
@@ -86,65 +78,73 @@ class ExportBinding(BaseModel):
 
 
 class EngineFacts(BaseModel):
-    """Fixed-template ``docker info`` projection; proxy values never leave the template."""
+    """Exact Phase A ``docker info`` projection; proxies and driver status as booleans."""
 
     model_config = _CLOSED
 
     server_version: str = Field(max_length=64, description="Engine server version.")
-    os_type: str = Field(max_length=64, description="Engine OS type.")
+    os: str = Field(max_length=64, description="Engine OS type.")
     architecture: str = Field(max_length=64, description="Engine kernel architecture.")
-    driver: str = Field(max_length=64, description="Storage driver name.")
-    driver_status: tuple[tuple[str, str], ...] = Field(
-        max_length=32, description="Storage driver status pairs."
+    storage_driver: str = Field(max_length=64, description="Storage driver name.")
+    docker_desktop: bool = Field(description="OperatingSystem is Docker Desktop.")
+    containerd_snapshotter: bool = Field(
+        description="DriverStatus has the containerd snapshotter driver-type."
     )
-    http_proxy_expected: bool = Field(description="HTTP proxy equals the binding.")
-    https_proxy_expected: bool = Field(description="HTTPS proxy equals the binding.")
-    no_proxy_expected: bool = Field(description="No-proxy list equals the binding.")
-    mirrors: int = Field(ge=0, description="Number of configured registry mirrors.")
+    http_proxy_known: bool = Field(
+        description="HTTP proxy is a known default or empty."
+    )
+    https_proxy_known: bool = Field(
+        description="HTTPS proxy is a known default or empty."
+    )
+    no_proxy_known: bool = Field(description="No-proxy is a known default or empty.")
+    mirror_present: bool = Field(description="Any registry mirror is configured.")
 
     def qualified(self, binding: ExportBinding) -> bool:
-        """True only for the exact Phase-A engine with default proxy and no mirrors."""
+        """True only for the exact Phase A engine facts."""
         return (
             self.server_version == binding.server_version
-            and self.os_type == ENGINE_OS_TYPE
+            and self.os == ENGINE_OS_TYPE
             and self.architecture == ENGINE_ARCHITECTURE
-            and self.driver == STORAGE_DRIVER
-            and DRIVER_TYPE in self.driver_status
-            and self.http_proxy_expected
-            and self.https_proxy_expected
-            and self.no_proxy_expected
-            and self.mirrors == 0
+            and self.storage_driver == STORAGE_DRIVER
+            and self.docker_desktop
+            and self.containerd_snapshotter
+            and self.http_proxy_known
+            and self.https_proxy_known
+            and self.no_proxy_known
+            and not self.mirror_present
         )
 
 
 class ImageFacts(BaseModel):
-    """Fixed-template ``image inspect`` projection; digest membership is a boolean."""
+    """Exact Phase A ``image inspect`` projection; pinned membership is a boolean."""
 
     model_config = _CLOSED
 
     id: str = Field(max_length=80, description="Store-specific image Id.")
     os: str = Field(max_length=32, description="Image OS.")
     architecture: str = Field(max_length=32, description="Image architecture.")
-    layers: tuple[str, ...] = Field(
+    diff_ids: tuple[str, ...] = Field(
         max_length=256, description="Ordered RootFS.Layers."
     )
-    volumes: int = Field(ge=0, description="Number of Config.Volumes entries.")
-    pinned: bool = Field(description="A RepoDigests entry carries the pinned digest.")
+    volumes_present: bool = Field(description="Config.Volumes is non-empty.")
+    pinned_digest_present: bool = Field(
+        description="RepoDigests holds one of the three fixed public spellings."
+    )
 
     def bound(self, binding: ExportBinding) -> bool:
         """True only for the exact Id, linux/amd64, ordered diff IDs, no volumes, pinned."""
         return (
             self.id == binding.image_id
-            and self.os == "linux"
-            and self.architecture == "amd64"
-            and self.layers == binding.diff_ids
-            and self.volumes == 0
-            and self.pinned
+            and self.os == IMAGE_OS
+            and self.architecture == IMAGE_ARCHITECTURE
+            and self.diff_ids == binding.diff_ids
+            and not self.volumes_present
+            and self.pinned_digest_present
         )
 
 
 class ContainerFacts(BaseModel):
-    """Fixed-template ``container inspect`` projection; no env, labels or command."""
+    """Fixed ``container inspect`` projection; no env, labels or command values."""
 
     model_config = _CLOSED
 
@@ -155,12 +155,12 @@ class ContainerFacts(BaseModel):
     running: bool = Field(description="State.Running.")
     started_at: str = Field(max_length=64, description="State.StartedAt.")
     network: str = Field(max_length=64, description="HostConfig.NetworkMode.")
-    mounts: int = Field(ge=0, description="Number of mounts.")
-    binds: int = Field(ge=0, description="Number of bind specifications.")
-    tmpfs: int = Field(ge=0, description="Number of tmpfs mounts.")
-    ports: int = Field(ge=0, description="Number of port bindings.")
-    devices: int = Field(ge=0, description="Number of device mappings.")
-    cap_add: int = Field(ge=0, description="Number of added capabilities.")
+    mounts_present: bool = Field(description="Any mount exists.")
+    binds_present: bool = Field(description="Any bind specification exists.")
+    tmpfs_present: bool = Field(description="Any tmpfs mount exists.")
+    ports_present: bool = Field(description="Any port binding exists.")
+    devices_present: bool = Field(description="Any device mapping exists.")
+    cap_add_present: bool = Field(description="Any capability is added.")
     privileged: bool = Field(description="HostConfig.Privileged.")
     read_only: bool = Field(description="HostConfig.ReadonlyRootfs.")
     user: str = Field(max_length=64, description="Config.User.")
@@ -185,20 +185,20 @@ class ContainerFacts(BaseModel):
             self.image == binding.image_id
             and self.status == "created"
             and not self.running
-            and self.started_at == "0001-01-01T00:00:00Z"
+            and self.started_at == NEVER_STARTED
             and self.network == "none"
-            and self.mounts == 0
-            and self.binds == 0
-            and self.tmpfs == 0
-            and self.ports == 0
-            and self.devices == 0
-            and self.cap_add == 0
+            and not self.mounts_present
+            and not self.binds_present
+            and not self.tmpfs_present
+            and not self.ports_present
+            and not self.devices_present
+            and not self.cap_add_present
             and not self.privileged
             and self.read_only
-            and self.user == "65532:65532"
+            and self.user == CONTAINER_USER
             and self.cap_drop == ("ALL",)
             and self.security_opt == ("no-new-privileges",)
-            and self.entrypoint == ("/nonexistent",)
+            and self.entrypoint == (ENTRYPOINT,)
         )
 
 
@@ -212,7 +212,7 @@ class ExportReceipt(BaseModel):
     )
     outcome: Literal["exported", "failed"] = Field(description="Terminal outcome.")
     reason: str | None = Field(
-        default=None, pattern=r"^[a-z_]{1,64}$", description="Fixed failure reason."
+        default=None, description="Registered fixed failure reason, or None."
     )
     reference: Literal[REFERENCE] = Field(
         default=REFERENCE, description="Public reference used for create."
@@ -233,7 +233,9 @@ class ExportReceipt(BaseModel):
     )
     container_owned: bool = Field(description="Inspect proved Id, name and label.")
     container_hardened: bool = Field(description="Inspect proved the hardened state.")
-    archive_complete: bool = Field(description="Exit 0, full stream, renamed final.")
+    archive_complete: bool = Field(
+        description="Exit 0, explicit EOF, all bytes written, renamed final."
+    )
     archive_sha256: str | None = Field(
         default=None, pattern=SHA256_HEX_PATTERN, description="SHA-256 of rootfs.tar."
     )
@@ -244,15 +246,45 @@ class ExportReceipt(BaseModel):
         "not_created", "unresolved_candidate", "removed", "remove_failed"
     ] = Field(description="Owned-container cleanup outcome.")
 
+    @field_validator("reason")
+    @classmethod
+    def _registered(cls, value: str | None) -> str | None:
+        """Only a registered fixed failure reason is accepted."""
+        if value is not None and value not in BaseExportFailure.reasons:
+            raise ValueError("unregistered reason")
+        return value
+
     @model_validator(mode="after")
     def _consistent(self) -> "ExportReceipt":
-        """Exported iff no reason and a complete hashed archive."""
-        exported = self.outcome == "exported"
-        complete = (
-            self.archive_complete
-            and self.archive_sha256 is not None
-            and self.archive_bytes is not None
+        """Refuse impossible receipt shapes; success requires every proof and removal."""
+        has_archive = self.archive_sha256 is not None and self.archive_bytes is not None
+        either_archive = (
+            self.archive_sha256 is not None or self.archive_bytes is not None
         )
-        if exported != (self.reason is None) or exported != complete:
+        rules = (
+            self.archive_complete == has_archive,
+            has_archive or not either_archive,
+            not self.image_bound or self.engine_qualified,
+            not self.container_owned or self.container_id is not None,
+            not self.container_hardened or self.container_owned,
+            not self.archive_complete or self.container_hardened,
+            self.cleanup not in ("removed", "remove_failed") or self.container_owned,
+            self.cleanup != "unresolved_candidate" or not self.container_owned,
+            self.cleanup != "not_created" or self.container_id is None,
+            self.reason != "cleanup_failed"
+            or (self.cleanup == "remove_failed" and self.archive_complete),
+        )
+        if self.outcome == "exported":
+            rules += (
+                self.reason is None,
+                self.engine_qualified,
+                self.image_bound,
+                self.container_hardened,
+                self.archive_complete,
+                self.cleanup == "removed",
+            )
+        else:
+            rules += (self.reason is not None,)
+        if not all(rules):
             raise ValueError("inconsistent receipt")
         return self

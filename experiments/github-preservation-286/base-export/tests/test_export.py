@@ -19,9 +19,16 @@ from pydantic import ValidationError
 
 import export
 from errors import BaseExportFailure
-from export import BaseExport
+from export import ArchiveSink, BaseExport
 from models import ExportBinding, ExportReceipt
-from settings import DOCKER_HOST, IMAGE_ID, R0_DIFF_IDS, REFERENCE
+from settings import (
+    DOCKER_HOST,
+    ENGINE_TEMPLATE,
+    IMAGE_ID,
+    IMAGE_TEMPLATE,
+    R0_DIFF_IDS,
+    REFERENCE,
+)
 
 CONTAINER_ID = "ab" * 32
 NAME = "base-export-" + uuid.UUID(int=1).hex
@@ -31,12 +38,18 @@ ARCHIVE = b"synthetic-export-bytes-" * 512
 class Response:
     """Scripted outcome for one fake docker CLI invocation."""
 
-    def __init__(self, code=0, stdout=b"", block=False, fail=False):
-        """Exit code, stdout bytes, whether stdout blocks until kill, or read fails."""
+    def __init__(self, code=0, stdout=b"", block=False, fail=None, stuck=False):
+        """Exit code and stdout; or block until kill, raise ``fail``, or stay stuck.
+
+        ``stuck`` ignores the kill and stays blocked until ``release`` is set by
+        the test's cleanup, modelling a pump that cannot be confirmed stopped.
+        """
         self.code = code
         self.stdout = stdout
         self.block = block
         self.fail = fail
+        self.stuck = stuck
+        self.release = threading.Event()
 
 
 class FakeStream:
@@ -50,8 +63,11 @@ class FakeStream:
 
     def read(self, amount):
         """Return the next chunk, ``b""`` at end, or raise/block as scripted."""
-        if self.response.fail:
-            raise OSError("SYNTHETIC-READ-DETAIL")
+        if self.response.fail is not None:
+            raise self.response.fail
+        if self.response.stuck:
+            self.response.release.wait(10)
+            return b""
         if self.response.block:
             self.process.killed.wait(5)
             return b""
@@ -78,6 +94,31 @@ class FakeProcess:
         """Record the kill and release any blocked read."""
         self.kill_calls += 1
         self.killed.set()
+
+
+class ShortWriter:
+    """File stand-in whose ``write`` accepts at most ``step`` bytes per call.
+
+    ``step`` of 0 or ``None`` models invalid results. ``overreport`` explicitly
+    models a writer claiming more bytes than supplied; normal short writes
+    accept the smaller of the remaining bytes and the configured step.
+    """
+
+    def __init__(self, step, overreport=False):
+        """Start with no written data."""
+        self.step = step
+        self.overreport = overreport
+        self.data = bytearray()
+
+    def write(self, view):
+        """Append up to ``step`` bytes and return the scripted count."""
+        if self.step is None or self.step == 0:
+            return self.step
+        if self.overreport:
+            return self.step
+        accepted = min(self.step, len(view))
+        self.data += view[:accepted]
+        return accepted
 
 
 class FakeDocker:
@@ -133,35 +174,31 @@ class ExportFixture:
         self.client.write_bytes(b"synthetic-nonexecutable-client")
         # Test seam: the production Literal client hash cannot match a synthetic
         # file, so this copy substitutes the computed hash without other changes.
-        self.binding = ExportBinding(
-            client_path=str(self.client),
-            http_proxy="http.docker.internal:3128",
-            https_proxy="http.docker.internal:3128",
-            no_proxy="hubproxy.docker.internal",
-        ).model_copy(
+        self.binding = ExportBinding(client_path=str(self.client)).model_copy(
             update={
                 "client_sha256": hashlib.sha256(self.client.read_bytes()).hexdigest()
             }
         )
-        self.workspace = self.root / "run"
+        self.workspace = Path(self.root, "run")
         self.engine = {
             "server_version": "27.3.1",
-            "os_type": "linux",
+            "os": "linux",
             "architecture": "x86_64",
-            "driver": "overlayfs",
-            "driver_status": [["driver-type", "io.containerd.snapshotter.v1"]],
-            "http_proxy_expected": True,
-            "https_proxy_expected": True,
-            "no_proxy_expected": True,
-            "mirrors": 0,
+            "storage_driver": "overlayfs",
+            "docker_desktop": True,
+            "containerd_snapshotter": True,
+            "http_proxy_known": True,
+            "https_proxy_known": True,
+            "no_proxy_known": True,
+            "mirror_present": False,
         }
         self.image = {
             "id": IMAGE_ID,
             "os": "linux",
             "architecture": "amd64",
-            "layers": list(R0_DIFF_IDS),
-            "volumes": 0,
-            "pinned": True,
+            "diff_ids": list(R0_DIFF_IDS),
+            "volumes_present": False,
+            "pinned_digest_present": True,
         }
         self.container = {
             "id": CONTAINER_ID,
@@ -171,12 +208,12 @@ class ExportFixture:
             "running": False,
             "started_at": "0001-01-01T00:00:00Z",
             "network": "none",
-            "mounts": 0,
-            "binds": 0,
-            "tmpfs": 0,
-            "ports": 0,
-            "devices": 0,
-            "cap_add": 0,
+            "mounts_present": False,
+            "binds_present": False,
+            "tmpfs_present": False,
+            "ports_present": False,
+            "devices_present": False,
+            "cap_add_present": False,
             "privileged": False,
             "read_only": True,
             "user": "65532:65532",
@@ -289,6 +326,14 @@ class LifecycleTests(unittest.TestCase):
                     REFERENCE,
                 ],
             )
+            self.assertEqual(
+                docker.calls[0][0][5:], ["info", "--format", ENGINE_TEMPLATE]
+            )
+            self.assertEqual(
+                docker.calls[1][0][5:],
+                ["image", "inspect", "--format", IMAGE_TEMPLATE, REFERENCE],
+            )
+            self.assertIn(f'"{NAME}"', docker.calls[3][0][-2])
             self.assertEqual(docker.calls[3][0][-1], CONTAINER_ID)
             self.assertEqual(docker.calls[4][0][5:], ["export", CONTAINER_ID])
             self.assertEqual(docker.calls[5][0][5:], ["rm", CONTAINER_ID])
@@ -310,13 +355,17 @@ class LifecycleTests(unittest.TestCase):
 
     def test_trust_fact_mismatch_refuses_before_create(self):
         cases = (
-            ("engine", "http_proxy_expected", False, "engine_unqualified"),
-            ("engine", "mirrors", 1, "engine_unqualified"),
-            ("engine", "driver_status", [], "engine_unqualified"),
+            ("engine", "server_version", "27.3.2", "engine_unqualified"),
+            ("engine", "storage_driver", "overlay2", "engine_unqualified"),
+            ("engine", "docker_desktop", False, "engine_unqualified"),
+            ("engine", "containerd_snapshotter", False, "engine_unqualified"),
+            ("engine", "http_proxy_known", False, "engine_unqualified"),
+            ("engine", "no_proxy_known", False, "engine_unqualified"),
+            ("engine", "mirror_present", True, "engine_unqualified"),
             ("image", "id", "sha256:" + "0" * 64, "image_unbound"),
-            ("image", "layers", list(reversed(R0_DIFF_IDS)), "image_unbound"),
-            ("image", "pinned", False, "image_unbound"),
-            ("image", "volumes", 1, "image_unbound"),
+            ("image", "diff_ids", list(reversed(R0_DIFF_IDS)), "image_unbound"),
+            ("image", "pinned_digest_present", False, "image_unbound"),
+            ("image", "volumes_present", True, "image_unbound"),
         )
         for target, key, value, reason in cases:
             with self.subTest(key=key), ExportFixture() as fixture:
@@ -330,7 +379,8 @@ class LifecycleTests(unittest.TestCase):
     def test_duplicate_key_template_output_refuses(self):
         with ExportFixture() as fixture:
             fixture.overrides["info"] = Response(
-                stdout=json.dumps(fixture.engine).encode()[:-1] + b',"mirrors":0}'
+                stdout=json.dumps(fixture.engine).encode()[:-1]
+                + b',"mirror_present":false}'
             )
             receipt, _ = fixture.run()
             self.assertEqual(receipt.reason, "engine_unqualified")
@@ -341,7 +391,8 @@ class LifecycleTests(unittest.TestCase):
             ("running", True),
             ("started_at", "2026-12-06T00:00:00Z"),
             ("network", "bridge"),
-            ("mounts", 1),
+            ("mounts_present", True),
+            ("cap_add_present", True),
             ("read_only", False),
             ("entrypoint", ["/bin/sh"]),
         )
@@ -395,7 +446,24 @@ class ExportFailureTests(unittest.TestCase):
         cases = (
             ("nonzero", Response(code=1, stdout=ARCHIVE), "export_failed", False),
             ("empty", Response(stdout=b""), "export_failed", False),
-            ("read_error", Response(fail=True), "docker_output_failed", True),
+            (
+                "read_error",
+                Response(fail=OSError("SYNTHETIC-READ-DETAIL")),
+                "docker_output_failed",
+                True,
+            ),
+            (
+                "unexpected_read_exception",
+                Response(fail=RuntimeError("SYNTHETIC-READ-DETAIL")),
+                "docker_output_failed",
+                True,
+            ),
+            (
+                "non_bytes_read",
+                Response(stdout="synthetic-text"),
+                "docker_output_failed",
+                True,
+            ),
             ("timeout", Response(block=True), "docker_timeout", True),
             ("oversize", Response(stdout=ARCHIVE), "docker_output_too_large", True),
         )
@@ -422,6 +490,20 @@ class ExportFailureTests(unittest.TestCase):
                     "SYNTHETIC", (fixture.workspace / "receipt.json").read_text()
                 )
 
+    def test_unconfirmed_pump_after_kill_never_yields_an_archive(self):
+        with ExportFixture() as fixture, ExitStack() as patches:
+            response = Response(stuck=True)
+            self.addCleanup(response.release.set)
+            fixture.overrides["export"] = response
+            patches.enter_context(mock.patch("export.EXPORT_TIMEOUT_SECONDS", 0.2))
+            patches.enter_context(mock.patch("export.KILL_WAIT_SECONDS", 0.2))
+            receipt, docker = fixture.run()
+            self.assertEqual(receipt.reason, "stream_unconfirmed")
+            self.assertEqual(docker.processes["export"].kill_calls, 1)
+            self.assertFalse(receipt.archive_complete)
+            self.assertFalse((fixture.workspace / "rootfs.tar").exists())
+            self.assertEqual(receipt.cleanup, "removed")
+
     def test_cleanup_failure_never_replaces_original_failure(self):
         with ExportFixture() as fixture:
             fixture.overrides["export"] = Response(code=1)
@@ -429,6 +511,42 @@ class ExportFailureTests(unittest.TestCase):
             receipt, _ = fixture.run()
             self.assertEqual(receipt.reason, "export_failed")
             self.assertEqual(receipt.cleanup, "remove_failed")
+
+    def test_cleanup_failure_after_complete_export_fails_but_keeps_archive_facts(self):
+        for rm in (Response(code=1), Response(fail=RuntimeError("SYNTHETIC-RM"))):
+            with self.subTest(code=rm.code), ExportFixture() as fixture:
+                fixture.overrides["rm"] = rm
+                receipt, _ = fixture.run()
+                self.assertEqual(receipt.outcome, "failed")
+                self.assertEqual(receipt.reason, "cleanup_failed")
+                self.assertEqual(receipt.cleanup, "remove_failed")
+                self.assertTrue(receipt.archive_complete)
+                self.assertEqual(
+                    receipt.archive_sha256, hashlib.sha256(ARCHIVE).hexdigest()
+                )
+                self.assertEqual(receipt.archive_bytes, len(ARCHIVE))
+                self.assertEqual(
+                    Path(fixture.workspace, "rootfs.tar").read_bytes(), ARCHIVE
+                )
+
+
+class SinkTests(unittest.TestCase):
+    def test_short_writes_are_completed_before_hashing(self):
+        handle = ShortWriter(step=7)
+        sink = ArchiveSink(handle)
+        sink(ARCHIVE)
+        self.assertEqual(bytes(handle.data), ARCHIVE)
+        self.assertEqual(sink.digest.hexdigest(), hashlib.sha256(ARCHIVE).hexdigest())
+
+    def test_zero_or_invalid_write_refuses_without_hashing(self):
+        for step in (0, None, 10**9):
+            with self.subTest(step=step):
+                sink = ArchiveSink(ShortWriter(step=step, overreport=step == 10**9))
+                with self.assertRaises(OSError):
+                    sink(ARCHIVE)
+                self.assertEqual(
+                    sink.digest.hexdigest(), hashlib.sha256(b"").hexdigest()
+                )
 
 
 class BoundaryTests(unittest.TestCase):
@@ -463,26 +581,89 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(docker.calls, [])
             self.assertFalse(fixture.workspace.exists())
 
-    def test_binding_rejects_relative_client_reordered_layers_and_template_injection(
-        self,
-    ):
+    def test_relative_workspace_refuses_before_any_filesystem_effect(self):
         with ExportFixture() as fixture:
-            good = {
-                "client_path": str(fixture.client),
-                "http_proxy": "http.docker.internal:3128",
-                "https_proxy": "http.docker.internal:3128",
-                "no_proxy": "hubproxy.docker.internal",
-            }
+            docker = FakeDocker({})
+            exporter = BaseExport(
+                fixture.binding, Path("synthetic-relative-run"), popen=docker
+            )
+            with mock.patch.object(Path, "mkdir") as mkdir:
+                with self.assertRaises(BaseExportFailure) as caught:
+                    exporter.run()
+            self.assertEqual(caught.exception.reason, "workspace_unsafe")
+            mkdir.assert_not_called()
+            self.assertEqual(docker.calls, [])
+
+    def test_binding_accepts_only_client_path_and_fixed_facts(self):
+        with ExportFixture() as fixture:
+            good = {"client_path": str(fixture.client)}
+            ExportBinding(**good)
             for change in (
                 {"client_path": "docker.exe"},
                 {"diff_ids": tuple(reversed(R0_DIFF_IDS))},
-                {"http_proxy": 'x" }}{{.ServerVersion'},
+                {"http_proxy": "http.docker.internal:3128"},
                 {"client_sha256": "0" * 64},
                 {"image_id": "sha256:" + "0" * 64},
             ):
                 with self.subTest(change=sorted(change)):
                     with self.assertRaises(ValidationError):
                         ExportBinding(**{**good, **change})
+
+
+class ReceiptModelTests(unittest.TestCase):
+    """Impossible receipt shapes refuse in the canonical model."""
+
+    GOOD = {
+        "outcome": "exported",
+        "client_sha256": "0" * 64,
+        "engine_qualified": True,
+        "image_bound": True,
+        "container_name": NAME,
+        "container_id": CONTAINER_ID,
+        "container_owned": True,
+        "container_hardened": True,
+        "archive_complete": True,
+        "archive_sha256": "1" * 64,
+        "archive_bytes": 10,
+        "cleanup": "removed",
+    }
+
+    def test_success_requires_every_proof_and_removal(self):
+        ExportReceipt(**self.GOOD)
+        for change in (
+            {"cleanup": "remove_failed"},
+            {"reason": "export_failed"},
+            {"engine_qualified": False},
+            {"archive_complete": False, "archive_sha256": None, "archive_bytes": None},
+        ):
+            with self.subTest(change=sorted(change)):
+                with self.assertRaises(ValidationError):
+                    ExportReceipt(**{**self.GOOD, **change})
+
+    def test_failed_receipt_may_keep_archive_but_not_impossible_shapes(self):
+        failed = {**self.GOOD, "outcome": "failed"}
+        ExportReceipt(
+            **{**failed, "reason": "cleanup_failed", "cleanup": "remove_failed"}
+        )
+        for change in (
+            {},
+            {"reason": "not_a_registered_reason"},
+            {"reason": "cleanup_failed"},
+            {"reason": "export_failed", "archive_bytes": None},
+            {"reason": "export_failed", "container_owned": False},
+            {
+                "reason": "create_unresolved",
+                "cleanup": "not_created",
+                "container_owned": False,
+                "container_hardened": False,
+                "archive_complete": False,
+                "archive_sha256": None,
+                "archive_bytes": None,
+            },
+        ):
+            with self.subTest(change=sorted(change)):
+                with self.assertRaises(ValidationError):
+                    ExportReceipt(**{**failed, **change})
 
 
 if __name__ == "__main__":

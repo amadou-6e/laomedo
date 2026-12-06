@@ -39,19 +39,14 @@ acceptance.
 
 ## `ExportBinding` (trusted input, validated at construction)
 
-- **Caller-supplied fields:** `client_path` (an absolute path to the qualified
-  `docker.exe`), plus `http_proxy`, `https_proxy` and `no_proxy`. The proxy
-  values are the qualified Docker Desktop internal defaults.
-  - They are compared **inside the Go template** with `eq`, so their values are
-    never read back.
-  - They must be supplied from the Phase A qualification. I did not have the
-    Phase A source, and I don't guess them.
+- **The only caller-supplied field:** `client_path`, an absolute path to the
+  qualified `docker.exe`. It is trusted operator input, but its hash is fixed.
 - **Fields fixed to `settings` values** (`Literal` or an exact-equality
   validator): the client SHA-256, the `npipe:////./pipe/docker_engine` host, the
   reference, the image ID (the root digest, as the containerd-store rule
-  requires), the ordered R0 diff IDs, server version `27.3.1`, engine OS
-  `linux`, architecture `x86_64`, driver `overlayfs`, and driver type
-  `io.containerd.snapshotter.v1`.
+  requires), the ordered R0 diff IDs, and server version `27.3.1`.
+- **No proxy values are accepted from the caller.** The known default proxy sets
+  are fixed inside the reviewed Phase A template (CE1).
 - No ID or store rule is chosen at run time.
 
 ## `DockerClient`
@@ -74,13 +69,27 @@ acceptance.
   - `Popen` runs with `stdin=DEVNULL`, `stdout=PIPE`, `stderr=DEVNULL` (stderr
     is never read), `shell=False`, `close_fds=True`, `cwd=<owned tmp>`, and
     `CREATE_NO_WINDOW` on Windows.
-  - An `OutputPump` thread reads 1 MiB chunks, stops at the first byte beyond
-    `limit`, and passes each chunk to a consumer: an in-memory buffer, or the
-    file plus SHA-256. The caller waits only with finite deadlines and never
-    joins the thread.
-  - On timeout, overflow or a read or write failure, it kills **only** the owned
-    CLI process and waits up to 5 s. It then raises the fixed `docker_timeout`,
-    `docker_output_too_large` or `docker_output_failed`.
+  - An `OutputPump` thread reads 1 MiB chunks and stops at the first byte beyond
+    `limit`. It passes each chunk to a consumer: an in-memory buffer, or an
+    `ArchiveSink`. The caller waits only with finite deadlines and never joins
+    the thread.
+  - **Completion requires an explicit end of stream (`eof`)** (CE3).
+    - Any exception in the pump marks it `failed`, not only `OSError` or
+      `ValueError`. So does a non-`bytes` read result.
+    - A pump without `eof` is never treated as complete.
+  - **`ArchiveSink` writes all or refuses.** It loops on `handle.write`,
+    requiring an integer in `1..remaining`; anything else is a write failure.
+    It updates the SHA-256 only **after** the whole chunk is written, so
+    unwritten bytes are never hashed.
+  - **On timeout, overflow or a read or write failure,** it kills **only** the
+    owned CLI process, then waits up to 5 s for that process to exit. It then
+    waits up to 5 s more for the pump to finish.
+    - If the pump finished, it raises the fixed `docker_timeout`,
+      `docker_output_too_large` or `docker_output_failed`.
+    - If the pump did not finish, it raises `stream_unconfirmed`, and the
+      partial file is never treated as stable or verified.
+    - Kill and wait errors are suppressed, so the result is always the fixed
+      code.
   - The daemon may keep working after the client is killed. No rollback is
     claimed.
 
@@ -92,6 +101,9 @@ acceptance.
   retries.
 
   0. **`_prepare_workspace`.**
+     - A relative workspace refuses with `workspace_unsafe` before any
+       filesystem call; the current directory is never used implicitly (CE4).
+       Child paths are built with `Path(...)` constructors.
      - The workspace must **not** exist. Its parent must be an existing real
        directory, and no component may be a symlink or junction.
      - It creates the workspace exclusively, with `docker-config/` (empty) and
@@ -104,19 +116,32 @@ acceptance.
      with the binding (`client_unbound`). The executable is launched afterwards
      by path, so a same-user swap between hash and launch is a residual risk,
      not something this guards against.
-  2. **`_verify_engine`:** `info --format <fixed template>`. It requires all of
-     these, or refuses with `engine_unqualified`:
-     - the exact version, OS type, architecture and driver;
-     - a driver-type entry;
-     - all three proxy `eq` checks true;
-     - zero mirrors.
-  3. **`_verify_image`:** `image inspect --format <fixed template> <reference>`.
-     It requires the exact `Id`, `linux`/`amd64`, the exact ordered `RootFS.Layers`,
-     zero `Config.Volumes`, and digest membership as a **boolean only** (or
-     refuses with `image_unbound`).
-     - Membership compares the digest after `@` in each `RepoDigests` entry,
-       inside the template, so the list itself is never output. The repository
-       part is not compared there; the exact reference is the inspect argument.
+  2. **`_verify_engine`:** `info --format ENGINE_TEMPLATE`. The template is the
+     exact reviewed and executed Phase A `infoTemplate`, held in `settings.py`
+     (CE1). It requires all of these, or refuses with `engine_unqualified`:
+     - `server_version` `27.3.1`, OS `linux`, architecture `x86_64` and storage
+       driver `overlayfs`;
+     - `docker_desktop` true;
+     - `containerd_snapshotter` true. This is a boolean predicate over
+       `DriverStatus`; the raw pairs are never output.
+     - `http_proxy_known`, `https_proxy_known` and `no_proxy_known` all true.
+       These use the template's fixed sets of known Docker Desktop defaults, or
+       empty; no proxy value is ever output.
+     - `mirror_present` false.
+  3. **`_verify_image`:**
+     `image inspect --format IMAGE_TEMPLATE <reference>`. The template is the
+     exact Phase A `inspectTemplate`. It requires all of these, or refuses with
+     `image_unbound`:
+     - the exact `Id`;
+     - `linux`/`amd64`;
+     - the exact ordered `diff_ids`;
+     - `volumes_present` false;
+     - `pinned_digest_present` true.
+
+     Membership is true only if a `RepoDigests` entry equals one of the three
+     fixed public spellings, `python@…`, `library/python@…` or
+     `docker.io/library/python@…`. It is not a digest-only match, and the list
+     is never output.
   4. **`_create`:** exactly one create:
      ```
      create --platform linux/amd64 --pull never --network none --read-only
@@ -141,8 +166,10 @@ acceptance.
        - state `created`, not running, and a never-started `StartedAt` of
          `0001-01-01T00:00:00Z`;
        - network `none`;
-       - mounts, binds, tmpfs, port bindings and devices all absent; `CapAdd`
-         empty;
+       - mounts, binds, tmpfs, port bindings, devices and `CapAdd` all absent.
+         Each is a `{{if X}}true{{else}}false{{end}}` predicate, so a null or
+         empty collection is safe (CE5); a `len` is never taken of a possibly
+         null value. The own label also uses a guarded `if`.
        - not privileged, a read-only root filesystem and user `65532:65532`;
        - `CapDrop` `["ALL"]`, `SecurityOpt` `["no-new-privileges"]` and entry
          point `["/nonexistent"]`.
@@ -161,9 +188,14 @@ acceptance.
      - It runs `rm <ID>` **only** for a proven owned ID: no force, because the
        container never started, with a 30 s limit.
      - Exit 0 with output equal to the ID gives `removed`; anything else gives
-       `remove_failed`. A complete export whose removal then fails stays
-       `exported`, with `cleanup: remove_failed`; the owned container then
-       needs qualified recovery.
+       `remove_failed`. Any exception during removal also gives
+       `remove_failed`; `_cleanup` never raises.
+     - **Run outcome (CE2):** acquisition succeeds only with `removed`.
+       - If removal fails and no earlier failure exists, the run is `failed`
+         with reason `cleanup_failed`.
+       - An earlier failure reason is always kept.
+       - A complete archive's hash and size are still recorded accurately,
+         independent of cleanup, but the run is not labelled successful.
      - An unproven candidate gives `unresolved_candidate`; nothing created gives
        `not_created`. A cleanup failure never replaces the original failure.
      - It never removes the image or cache, and never enumerates containers.
@@ -189,15 +221,35 @@ It holds:
 It holds **no** host path, environment value, daemon JSON, label, stderr or
 container configuration.
 
+**Model rules (impossible shapes refuse):**
+- `reason` must be a registered `BaseExportFailure` reason.
+- `exported` requires no reason, a qualified engine, a bound image, the
+  container ID, ownership, hardening, a complete archive (hash and size) and
+  `cleanup: removed`.
+- `failed` requires a reason. It may carry a complete archive.
+- The archive fields are all-or-none: `archive_complete` if and only if both
+  the hash and size are present.
+- A complete archive requires a hardened, owned container with an ID.
+- Hardened implies owned; owned implies an ID; a bound image implies a
+  qualified engine.
+- `removed` or `remove_failed` implies owned. `unresolved_candidate` implies
+  not owned. `not_created` implies no ID.
+- `cleanup_failed` implies `remove_failed` and a complete archive.
+
 ## Limits and gaps (not claimed away)
 
 - **Trust roots:** the Docker client, Docker Desktop, the daemon and its proxy
   are trusted host components. Nothing proves whether bytes came from the
   cache or the network.
-- **Unverified template details:** the exact inspect fields (`DriverStatus`,
-  `x86_64`, `overlayfs`, the `StartedAt` zero value, `.Image` as the root ID)
-  are this author's reading of Docker 27.3.1 output. They must be reconciled
-  with the reviewed Phase A templates before any run. A mismatch fails closed.
+- **Templates:** the engine and image templates are the exact reviewed and
+  executed Phase A templates. The **container** template is new and
+  unqualified: its `StartedAt` zero value, `.Image` as the root ID, and
+  null-collection behaviour are this author's reading of Docker 27.3.1. Fakes
+  do not prove Go template behaviour (CE5). A real mismatch refuses and holds;
+  checks are never weakened to pass.
+- **Same-user adversary:** the workspace and link checks assume a non-malicious
+  same-user host. Nothing is claimed against a malicious same-user process
+  (CE4).
 - **Unresolved containers:** an ambiguous create or unproven ownership can leave
   an owned candidate for later qualified recovery. That is an explicit gap.
 - **Not done here:** no archive content is checked, and M6, G3 and G8 stay open.
@@ -208,10 +260,12 @@ acceptance.
 
 ## Coordinator checkpoint
 
-The coordinator ran all 12 fake-only unit tests: PASS, no skips. Black 26.10.1
-format and no-cache check pass on six owned Python files. No real Docker
-workflow ran. Source remains **fully unreviewed — reviewer pending**.
-Before independent source review, the coordinator identified required corrections
-to preserve exact Phase A qualification predicates, represent cleanup failure
-as a failed run, and harden stream completion/short-write handling. These gaps
-remain open in this initial checkpoint; passing fixtures do not settle them.
+The correction batch preserves the exact Phase A engine/image templates, marks
+cleanup failures as failed runs without discarding completed archive facts, and
+requires explicit EOF and full writes. The coordinator corrected the fake short
+writer's final-chunk behavior; production stream checks were preserved.
+
+All 19 fake-only tests pass with no skips (1.160 s). Pinned Black 26.10.1 format
+and no-cache check pass on six owned Python files; diff checks pass. These are
+supporting checks only. Source remains **fully unreviewed — reviewer pending**;
+no real create, export, container execution or archive parsing has run.

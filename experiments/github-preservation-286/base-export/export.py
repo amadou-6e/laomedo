@@ -20,15 +20,19 @@ from models import ContainerFacts, EngineFacts, ExportBinding, ExportReceipt, Im
 from settings import (
     CHUNK_BYTES,
     CONTAINER_ID_PATTERN,
+    CONTAINER_NAME_PATTERN,
+    CONTAINER_TEMPLATE,
     CONTAINER_USER,
     CREATE_TIMEOUT_SECONDS,
+    ENGINE_TEMPLATE,
     ENTRYPOINT,
     EXPORT_BYTES_MAX,
     EXPORT_TIMEOUT_SECONDS,
+    IMAGE_TEMPLATE,
     KILL_WAIT_SECONDS,
     LABEL_KEY,
     NAME_PREFIX,
-    PINNED_DIGEST,
+    NAME_TOKEN,
     PLATFORM,
     QUERY_OUTPUT_MAX,
     QUERY_TIMEOUT_SECONDS,
@@ -41,8 +45,9 @@ from settings import (
 class OutputPump:
     """Reads one owned process's stdout in chunks into a consumer, within a byte bound.
 
-    Runs on a daemon thread; ``finished`` is set on end of stream, overflow or a
-    read/consumer failure. The caller only waits on ``finished`` with a deadline.
+    Runs on a daemon thread. ``finished`` is set on end of stream, overflow or
+    any failure; only ``eof`` marks a complete stream. The caller waits on
+    ``finished`` with finite deadlines and never joins the thread.
     """
 
     def __init__(self, stream, limit: int, consume: Callable[[bytes], None]) -> None:
@@ -51,30 +56,34 @@ class OutputPump:
         self.limit = limit
         self.consume = consume
         self.total = 0
+        self.eof = False
         self.overflow = False
         self.failed = False
         self.finished = threading.Event()
 
     def pump(self) -> None:
-        """Read until end of stream; stop at the first byte beyond ``limit``."""
+        """Read until explicit EOF; any exception or non-bytes read is a failure."""
         try:
             while True:
                 chunk = self.stream.read(CHUNK_BYTES)
+                if type(chunk) is not bytes:
+                    raise TypeError("non-bytes read")
                 if not chunk:
+                    self.eof = True
                     break
                 if self.total + len(chunk) > self.limit:
                     self.overflow = True
                     break
                 self.consume(chunk)
                 self.total += len(chunk)
-        except (OSError, ValueError):
+        except Exception:
             self.failed = True
         finally:
             self.finished.set()
 
 
 class ArchiveSink:
-    """Chunk consumer writing to the owned partial file while hashing the same bytes."""
+    """Chunk consumer that writes every byte to the partial file, then hashes it."""
 
     def __init__(self, handle) -> None:
         """Bind the exclusive output handle; start an empty SHA-256."""
@@ -82,8 +91,13 @@ class ArchiveSink:
         self.digest = hashlib.sha256()
 
     def __call__(self, chunk: bytes) -> None:
-        """Write the chunk fully, then hash it; write errors surface as ``OSError``."""
-        self.handle.write(chunk)
+        """Write all of ``chunk`` or raise ``OSError``; hash only after a full write."""
+        view = memoryview(chunk)
+        while view:
+            written = self.handle.write(view)
+            if type(written) is not int or not 0 < written <= len(view):
+                raise OSError("short or invalid write")
+            view = view[written:]
         self.digest.update(chunk)
 
 
@@ -155,7 +169,12 @@ class DockerClient:
         limit: int,
         consume: Callable[[bytes], None],
     ) -> tuple[int, int]:
-        """Start one owned CLI; bounded stream and deadline; kill only it on failure."""
+        """Start one owned CLI; bounded stream and deadline; kill only it on failure.
+
+        Returns ``(exit code, bytes consumed)`` only after explicit EOF. Every
+        failure is a fixed ``BaseExportFailure``; if the pump cannot be shown to
+        have stopped after the kill, the reason is ``stream_unconfirmed``.
+        """
         environment = self.environment()
         deadline = self.clock() + timeout
         try:
@@ -175,29 +194,35 @@ class DockerClient:
         pump = OutputPump(process.stdout, limit, consume)
         threading.Thread(target=pump.pump, daemon=True).start()
         if not pump.finished.wait(max(0.0, deadline - self.clock())):
-            self._terminate(process)
-            raise BaseExportFailure("docker_timeout")
+            self._stop(process, pump, "docker_timeout")
         if pump.overflow:
-            self._terminate(process)
-            raise BaseExportFailure("docker_output_too_large")
-        if pump.failed:
-            self._terminate(process)
-            raise BaseExportFailure("docker_output_failed")
+            self._stop(process, pump, "docker_output_too_large")
+        if pump.failed or not pump.eof:
+            self._stop(process, pump, "docker_output_failed")
         try:
             code = process.wait(timeout=max(0.0, deadline - self.clock()))
         except subprocess.TimeoutExpired:
-            self._terminate(process)
-            raise BaseExportFailure("docker_timeout") from None
+            self._stop(process, pump, "docker_timeout")
+        except Exception:
+            self._stop(process, pump, "docker_output_failed")
+        if type(code) is not int:
+            self._stop(process, pump, "docker_output_failed")
         return code, pump.total
 
     @classmethod
-    def _terminate(cls, process) -> None:
-        """Kill only this owned CLI process; bounded wait; the outcome stays a failure."""
+    def _stop(cls, process, pump: OutputPump, reason: str) -> None:
+        """Kill only this CLI, wait bounded for it and the pump; always raise fixed."""
         try:
             process.kill()
-            process.wait(timeout=KILL_WAIT_SECONDS)
-        except (OSError, subprocess.TimeoutExpired):
+        except Exception:
             pass
+        try:
+            process.wait(timeout=KILL_WAIT_SECONDS)
+        except Exception:
+            pass
+        if not pump.finished.wait(KILL_WAIT_SECONDS):
+            raise BaseExportFailure("stream_unconfirmed")
+        raise BaseExportFailure(reason)
 
 
 class BaseExport:
@@ -213,10 +238,14 @@ class BaseExport:
     ) -> None:
         """Bind inputs and derive the generated name; no I/O."""
         self.binding = binding
-        self.workspace = workspace
+        self.workspace = Path(workspace)
         self.name = NAME_PREFIX + identifier().hex
         self.docker = DockerClient(
-            binding, workspace / "docker-config", workspace / "tmp", popen, clock
+            binding,
+            Path(self.workspace, "docker-config"),
+            Path(self.workspace, "tmp"),
+            popen,
+            clock,
         )
         self.create_attempted = False
         self.container_id: str | None = None
@@ -228,7 +257,12 @@ class BaseExport:
         self.archive_bytes: int | None = None
 
     def run(self) -> ExportReceipt:
-        """Run once and persist the receipt last; returns it, or raises if unpersisted."""
+        """Run once and persist the receipt last; returns it, or raises if unpersisted.
+
+        Success requires every proof, a complete archive and ``removed``. A
+        cleanup failure after an otherwise complete run is ``cleanup_failed``;
+        an earlier reason is always retained. Archive facts are kept as observed.
+        """
         self._prepare_workspace()
         reason: str | None = None
         try:
@@ -245,21 +279,27 @@ class BaseExport:
                 reason = "unexpected_failure"
         finally:
             cleanup = self._cleanup()
-        receipt = ExportReceipt(
-            outcome="exported" if reason is None else "failed",
-            reason=reason,
-            client_sha256=self.binding.client_sha256,
-            engine_qualified=self.engine_qualified,
-            image_bound=self.image_bound,
-            container_name=self.name,
-            container_id=self.container_id,
-            container_owned=self.owned,
-            container_hardened=self.hardened,
-            archive_complete=reason is None,
-            archive_sha256=self.archive_sha256 if reason is None else None,
-            archive_bytes=self.archive_bytes if reason is None else None,
-            cleanup=cleanup,
-        )
+        if reason is None and cleanup != "removed":
+            reason = "cleanup_failed"
+        complete = self.archive_sha256 is not None
+        try:
+            receipt = ExportReceipt(
+                outcome="exported" if reason is None else "failed",
+                reason=reason,
+                client_sha256=self.binding.client_sha256,
+                engine_qualified=self.engine_qualified,
+                image_bound=self.image_bound,
+                container_name=self.name,
+                container_id=self.container_id,
+                container_owned=self.owned,
+                container_hardened=self.hardened,
+                archive_complete=complete,
+                archive_sha256=self.archive_sha256,
+                archive_bytes=self.archive_bytes,
+                cleanup=cleanup,
+            )
+        except ValueError:
+            raise BaseExportFailure("receipt_invalid") from None
         self._write_receipt(receipt)
         return receipt
 
@@ -290,7 +330,9 @@ class BaseExport:
         ]
 
     def _prepare_workspace(self) -> None:
-        """Create the fresh workspace and exclusive scope marker before any Docker call."""
+        """Refuse relative/linked/existing paths; create workspace and marker first."""
+        if not self.workspace.is_absolute():
+            raise BaseExportFailure("workspace_unsafe")
         parent = self.workspace.parent
         try:
             for path in (parent, *parent.parents):
@@ -314,9 +356,9 @@ class BaseExport:
             "container_name": self.name,
         }
         try:
-            (self.workspace / "docker-config").mkdir()
-            (self.workspace / "tmp").mkdir()
-            with open(self.workspace / "scope.json", "xb") as handle:
+            Path(self.workspace, "docker-config").mkdir()
+            Path(self.workspace, "tmp").mkdir()
+            with open(Path(self.workspace, "scope.json"), "xb") as handle:
                 handle.write(json.dumps(scope, sort_keys=True).encode("ascii"))
         except OSError:
             raise BaseExportFailure("workspace_unsafe") from None
@@ -334,36 +376,18 @@ class BaseExport:
             raise BaseExportFailure("client_unbound")
 
     def _verify_engine(self) -> None:
-        """Fixed ``docker info`` template; exact engine, default proxy, no mirrors."""
-        binding = self.binding
-        template = (
-            '{"server_version":{{json .ServerVersion}},"os_type":{{json .OSType}},'
-            '"architecture":{{json .Architecture}},"driver":{{json .Driver}},'
-            '"driver_status":{{json .DriverStatus}},'
-            f'"http_proxy_expected":{{{{eq .HTTPProxy "{binding.http_proxy}"}}}},'
-            f'"https_proxy_expected":{{{{eq .HTTPSProxy "{binding.https_proxy}"}}}},'
-            f'"no_proxy_expected":{{{{eq .NoProxy "{binding.no_proxy}"}}}},'
-            '"mirrors":{{len .RegistryConfig.Mirrors}}}'
-        )
+        """Exact Phase A ``docker info`` template; Desktop, snapshotter, known proxies."""
         facts = self._query(
-            ["info", "--format", template], EngineFacts, "engine_unqualified"
+            ["info", "--format", ENGINE_TEMPLATE], EngineFacts, "engine_unqualified"
         )
-        if not facts.qualified(binding):
+        if not facts.qualified(self.binding):
             raise BaseExportFailure("engine_unqualified")
         self.engine_qualified = True
 
     def _verify_image(self) -> None:
-        """Fixed ``image inspect`` template; exact Id, platform, diff IDs, membership."""
-        template = (
-            '{"id":{{json .Id}},"os":{{json .Os}},'
-            '"architecture":{{json .Architecture}},"layers":{{json .RootFS.Layers}},'
-            '"volumes":{{len .Config.Volumes}},"pinned":{{$p := false}}'
-            "{{range .RepoDigests}}"
-            f'{{{{if eq (index (split . "@") 1) "{PINNED_DIGEST}"}}}}{{{{$p = true}}}}{{{{end}}}}'
-            "{{end}}{{$p}}}"
-        )
+        """Exact Phase A ``image inspect`` template; Id, platform, diff IDs, membership."""
         facts = self._query(
-            ["image", "inspect", "--format", template, self.binding.reference],
+            ["image", "inspect", "--format", IMAGE_TEMPLATE, self.binding.reference],
             ImageFacts,
             "image_unbound",
         )
@@ -387,21 +411,9 @@ class BaseExport:
 
     def _inspect_owned(self) -> None:
         """Inspect only the returned ID; prove ownership, then the hardened state."""
-        template = (
-            '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
-            '"status":{{json .State.Status}},"running":{{json .State.Running}},'
-            '"started_at":{{json .State.StartedAt}},'
-            '"network":{{json .HostConfig.NetworkMode}},"mounts":{{len .Mounts}},'
-            '"binds":{{len .HostConfig.Binds}},"tmpfs":{{len .HostConfig.Tmpfs}},'
-            '"ports":{{len .HostConfig.PortBindings}},'
-            '"devices":{{len .HostConfig.Devices}},"cap_add":{{len .HostConfig.CapAdd}},'
-            '"privileged":{{json .HostConfig.Privileged}},'
-            '"read_only":{{json .HostConfig.ReadonlyRootfs}},"user":{{json .Config.User}},'
-            '"cap_drop":{{json .HostConfig.CapDrop}},'
-            '"security_opt":{{json .HostConfig.SecurityOpt}},'
-            '"entrypoint":{{json .Config.Entrypoint}},'
-            f'"own_label":{{{{eq (index .Config.Labels "{LABEL_KEY}") "{self.name}"}}}}}}'
-        )
+        if re.fullmatch(CONTAINER_NAME_PATTERN, self.name) is None:
+            raise BaseExportFailure("container_unowned")
+        template = CONTAINER_TEMPLATE.replace(NAME_TOKEN, self.name)
         facts = self._query(
             ["container", "inspect", "--format", template, self.container_id],
             ContainerFacts,
@@ -416,8 +428,8 @@ class BaseExport:
 
     def _export(self) -> None:
         """Stream ``export <owned ID>`` into a new partial file; finalize only if complete."""
-        partial = self.workspace / "rootfs.tar.partial"
-        final = self.workspace / "rootfs.tar"
+        partial = Path(self.workspace, "rootfs.tar.partial")
+        final = Path(self.workspace, "rootfs.tar")
         try:
             handle = open(partial, "xb")
         except OSError:
@@ -431,12 +443,15 @@ class BaseExport:
             )
             if code != 0 or size <= 0:
                 raise BaseExportFailure("export_failed")
-            handle.flush()
-            os.fsync(handle.fileno())
+            try:
+                handle.flush()
+                os.fsync(handle.fileno())
+            except (OSError, ValueError):
+                raise BaseExportFailure("export_failed") from None
         finally:
             try:
                 handle.close()
-            except OSError:
+            except Exception:
                 pass
         try:
             if os.path.lexists(final):
@@ -456,11 +471,10 @@ class BaseExport:
             code, output = self.docker.capture(
                 ["rm", self.container_id], REMOVE_TIMEOUT_SECONDS
             )
-        except BaseExportFailure:
+            removed = code == 0 and self._single_line(output) == self.container_id
+        except Exception:
             return "remove_failed"
-        if code == 0 and self._single_line(output) == self.container_id:
-            return "removed"
-        return "remove_failed"
+        return "removed" if removed else "remove_failed"
 
     def _query(self, arguments: list[str], model: type, reason: str) -> object:
         """Run one fixed-template query; strict JSON with no duplicate keys, then model."""
@@ -497,7 +511,7 @@ class BaseExport:
     def _write_receipt(self, receipt: ExportReceipt) -> None:
         """Write ``receipt.json`` exclusively; failure means success is never reported."""
         try:
-            with open(self.workspace / "receipt.json", "xb") as handle:
+            with open(Path(self.workspace, "receipt.json"), "xb") as handle:
                 handle.write(receipt.model_dump_json().encode("utf-8"))
         except OSError:
             raise BaseExportFailure("receipt_write_failed") from None
