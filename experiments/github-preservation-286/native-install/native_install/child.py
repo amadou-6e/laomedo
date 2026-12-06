@@ -238,7 +238,7 @@ json.dump(result, sys.stdout, sort_keys=True)
                     raise InstallChildStop("tree_unexpected")
                 try:
                     tarfile.TarInfo("root/" + relative).tobuf(
-                        tarfile.USTAR_FORMAT, "utf-8", "strict"
+                        tarfile.PAX_FORMAT, "utf-8", "strict"
                     )
                 except (ValueError, UnicodeError):
                     raise InstallChildStop("tree_unexpected") from None
@@ -280,7 +280,7 @@ json.dump(result, sys.stdout, sort_keys=True)
         self.section(json.dumps(logs, sort_keys=True).encode("utf-8"))
         if installed:
             with tarfile.open(
-                fileobj=out, mode="w|", format=tarfile.USTAR_FORMAT
+                fileobj=out, mode="w|", format=tarfile.PAX_FORMAT
             ) as archive:
                 self.member(archive, "report.json", self.REPORT, 0o644)
                 for relative in self.files:

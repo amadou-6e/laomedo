@@ -147,13 +147,13 @@ Steps: `select` = `pip install --dry-run --report /out/report.json A`;
 `install` = `pip install A`; `schemes` = pip's own
 `pip._internal.locations.get_scheme(name)` per wheel name, prefix-relative to
 `/usr/local`. No custom dependency check. Tree: only regular files under
-`/out/root/usr/local`, USTAR-encodable names, no symlinks/specials, pyc or
+`/out/root/usr/local`, PAX (local path only)-encodable names, no symlinks/specials, pyc or
 `direct_url.json` (`tree_unexpected`). Output frame as above; logs keep a
 64 KiB tail. A stop does not roll back tmpfs work.
 
 ## Gaps (not claimed)
 
-- Nothing run. The pip report field set, `get_scheme` headers value and USTAR
+- Nothing run. The pip report field set, `get_scheme` headers value and PAX (local path only)
   name lengths of 335 real wheels are unobserved.
 - Whether every real wheel passes `WheelArchive` bounds is unobserved.
 - Host memory: the whole output (â‰¤ 2 GiB) is read once for `BuildTransfer`.

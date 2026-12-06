@@ -428,3 +428,6 @@ Evidence: `evidence/20261206-m6-parsed.json`. Nothing was extracted or executed.
 This establishes this parser observation, not runtime/migration acceptance.
 Independent review is deferred until the isolated test/results are complete,
 by explicit human instruction. Source remains fully unreviewed.
+
+Install transfer now reuses the pinned restricted RootfsTarInfo reader for local PAX path records. Native locked ElevenLabs/Langwatch filenames exceed USTAR. Only path records are admitted for install members; links, GNU/global/nested headers, unknown keys, duplicate paths and nonzero tails remain refused. Wheel-transfer USTAR grammar is unchanged. Intermediate review is deferred by explicit human instruction until the complete isolated test has results.
+

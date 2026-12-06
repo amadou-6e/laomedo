@@ -427,7 +427,7 @@ class TestBuildTransfer(RefusalAssertions):
 
     def test_extended_headers_and_compression_refused(self):
         long_name = "root/usr/local/" + "a" * 130
-        for fmt in (tarfile.GNU_FORMAT, tarfile.PAX_FORMAT):
+        for fmt in (tarfile.GNU_FORMAT,):
             with self.subTest(fmt=fmt):
                 data = Synthetic.tar([(long_name, b"1")], fmt=fmt)
                 self.assert_code(
@@ -435,6 +435,29 @@ class TestBuildTransfer(RefusalAssertions):
                 )
         compressed = Synthetic.tar([(WHEEL_NAME, b"w")], mode="w:gz")
         self.assert_code("transfer_entry_unsafe", BuildTransfer, compressed, "wheels")
+
+    def test_install_local_pax_path_uses_restricted_reader(self):
+        name = "root/usr/local/lib/python3.12/site-packages/pkg/" + "a" * 130 + ".py"
+        data = Synthetic.tar([(name, b"1")], fmt=tarfile.PAX_FORMAT)
+        transfer = BuildTransfer(data, "install")
+        self.assertEqual(transfer.files, {name[len("root/usr/local/") :]: b"1"})
+        self.assert_code(
+            "transfer_entry_unsafe",
+            BuildTransfer,
+            Synthetic.tar([(name, b"1"), (name, b"2")], fmt=tarfile.PAX_FORMAT),
+            "install",
+        )
+        for key in ("mtime", "linkpath", "GNU.sparse.name"):
+            buffer = io.BytesIO()
+            with tarfile.open(
+                fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT
+            ) as archive:
+                info = tarfile.TarInfo("root/usr/local/demo")
+                info.pax_headers = {key: "unexpected"}
+                archive.addfile(info)
+            self.assert_code(
+                "transfer_entry_unsafe", BuildTransfer, buffer.getvalue(), "install"
+            )
 
     def test_ustar_prefix_name_without_extended_header_accepted(self):
         name = "root/usr/local/" + "d" * 90 + "/" + "f" * 90

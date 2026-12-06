@@ -397,7 +397,26 @@ class BuildTransfer:
         self.regular: set[str] = set()
         names: set[str] = set()
         try:
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+            strict = StrictPaxMap() if kind == "install" else None
+            options = {}
+            if strict is not None:
+                if (
+                    sys.implementation.name,
+                    tuple(sys.version_info[:3]),
+                ) != BASE_TARFILE_PYTHON:
+                    self.refuse("transfer_entry_unsafe")
+                options = dict(
+                    format=tarfile.PAX_FORMAT,
+                    tarinfo=RootfsTarInfo,
+                    pax_headers=strict,
+                    encoding="utf-8",
+                    errors="strict",
+                )
+            with tarfile.open(
+                fileobj=io.BytesIO(data), mode="r:", **options
+            ) as archive:
+                if strict is not None and archive.pax_headers is not strict:
+                    self.refuse("transfer_entry_unsafe")
                 if archive.pax_headers:
                     self.refuse("transfer_entry_unsafe")
                 for count, member in enumerate(archive, start=1):
@@ -408,7 +427,11 @@ class BuildTransfer:
                     names.add(member.name)
                     self.accept(archive, member)
                 self.require_end(data, archive.offset)
-        except (tarfile.TarError, EOFError, OSError):
+        except CatalogFailure as failure:
+            if failure.code.startswith("base_"):
+                self.refuse("transfer_entry_unsafe")
+            raise
+        except (tarfile.TarError, EOFError, OSError, UnicodeError):
             self.refuse("transfer_entry_unsafe")
         if (
             not self.files
@@ -458,9 +481,15 @@ class BuildTransfer:
         consumed extended header and refuses.
         """
         name = member.name
+        extension = member.extension_bytes if type(member) is RootfsTarInfo else 0
+        expected_data = member.offset + tarfile.BLOCKSIZE
+        if extension:
+            expected_data += extension + tarfile.BLOCKSIZE
         if (
-            member.pax_headers
-            or member.offset_data != member.offset + tarfile.BLOCKSIZE
+            (self.kind == "wheels" and member.pax_headers)
+            or set(member.pax_headers) - {"path"}
+            or bool(member.pax_headers) != bool(extension)
+            or member.offset_data != expected_data
             or not WheelArchive.safe(name)
         ):
             self.refuse("transfer_entry_unsafe")
