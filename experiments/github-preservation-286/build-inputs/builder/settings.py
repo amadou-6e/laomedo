@@ -205,10 +205,10 @@ raise SystemExit(BuilderChild().run())
 COMMAND = ("-I", "-B", "-c", BOOTSTRAP)
 
 # Container inspect projection; NAME_TOKEN is replaced by the generated name.
-# `.ID` is the typed Go field (Docker 27); `.Id` is only the JSON key.
+# `container inspect` uses the JSON-map `.Id` on the observed Docker 27 client.
 NAME_TOKEN = "@NAME@"
 CONTAINER_TEMPLATE = (
-    '{"id":{{json .ID}},"name":{{json .Name}},"image":{{json .Image}},'
+    '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
     '"status":{{json .State.Status}},"running":{{json .State.Running}},'
     '"started_at":{{json .State.StartedAt}},'
     '"network":{{json .HostConfig.NetworkMode}},'
