@@ -1,0 +1,53 @@
+{
+  "source_commit": "d1703e7421d968567096bf66807769f059ab6e67",
+  "first_attempt": {
+    "schema_version": 1,
+    "outcome": "failed",
+    "reason": "container_unowned",
+    "reference": "library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "image_id": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "client_sha256": "f5de6066365d0d94ef6d92a044f93d96f20e247430707334ae603eb89f23aae1",
+    "engine_qualified": true,
+    "image_bound": true,
+    "container_name": "base-export-be296b0a06a64d8cbc8654503f031b09",
+    "container_id": "59c8b501b090e3e8cf9cef24ed26b71da170165150542bb457751c9e39cd494b",
+    "container_owned": false,
+    "container_hardened": false,
+    "archive_complete": false,
+    "archive_sha256": null,
+    "archive_bytes": null,
+    "cleanup": "unresolved_candidate"
+  },
+  "recovery": {
+    "phase": "owned_recovery_cleanup",
+    "container_id": "59c8b501b090e3e8cf9cef24ed26b71da170165150542bb457751c9e39cd494b",
+    "ownership_revalidated": true,
+    "removed": true,
+    "never_started_observed": true,
+    "no_export_or_execution": true
+  },
+  "differential": {
+    "phase": "container_template_qualification",
+    "never_started": true,
+    "exported": false,
+    "variants": {
+      "json_spelling": {
+        "exit_zero": false
+      },
+      "typed_spelling": {
+        "exit_zero": true,
+        "owned": true,
+        "hardened": true
+      }
+    },
+    "ownership_proven": true,
+    "cleanup_removed": true
+  },
+  "correction": "Only container template .Id -> typed .ID; all predicates unchanged",
+  "limits": [
+    "Reported coordinator observations, not reviewer reproduction",
+    "No export, archive parsing, container start or native execution",
+    "Matching public source explains typed-field fallback; raw error text was not captured",
+    "Both created candidates were removed after fixed ownership proof"
+  ]
+}

@@ -51,11 +51,11 @@ IMAGE_TEMPLATE = (
     '(eq . "docker.io/library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301")}}'
     "{{$matched = true}}{{end}}{{end}}{{$matched}}}"
 )
-# New, unqualified container projection; collections use null-safe if predicates.
+# Fixed-engine container projection; collections use null-safe if predicates.
 # NAME_TOKEN is replaced by the validated generated container name only.
 NAME_TOKEN = "@NAME@"
 CONTAINER_TEMPLATE = (
-    '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
+    '{"id":{{json .ID}},"name":{{json .Name}},"image":{{json .Image}},'
     '"status":{{json .State.Status}},"running":{{json .State.Running}},'
     '"started_at":{{json .State.StartedAt}},'
     '"network":{{json .HostConfig.NetworkMode}},'

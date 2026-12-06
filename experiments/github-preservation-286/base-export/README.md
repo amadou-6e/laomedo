@@ -1,6 +1,6 @@
 # R1 phase B: bounded rootfs export from one owned, never-started container
 
-**Status: fully unreviewed source. Review is pending, and the real workflow has
+**Status: source reviewed at d1703e74; typed-ID correction recheck pending. The complete export workflow has
 NOT been executed.** The author wrote this source only. At initial author handoff nothing was run,
 imported, tested or formatted, and no Docker command was issued. Writing or
 reviewing this source grants no resource use. The coordinator inspects, tests
@@ -242,8 +242,8 @@ container configuration.
   are trusted host components. Nothing proves whether bytes came from the
   cache or the network.
 - **Templates:** the engine and image templates are the exact reviewed and
-  executed Phase A templates. The **container** template is new and
-  unqualified: its `StartedAt` zero value, `.Image` as the root ID, and
+  executed Phase A templates. The **container** template has been checked only against the fixed engine
+  in the differential probe below: its `StartedAt` zero value, `.Image` as the root ID, and
   null-collection behaviour are this author's reading of Docker 27.3.1. Fakes
   do not prove Go template behaviour (CE5). A real mismatch refuses and holds;
   checks are never weakened to pass.
@@ -267,5 +267,25 @@ writer's final-chunk behavior; production stream checks were preserved.
 
 All 19 fake-only tests pass with no skips (1.160 s). Pinned Black 26.10.1 format
 and no-cache check pass on six owned Python files; diff checks pass. These are
-supporting checks only. Source remains **fully unreviewed — reviewer pending**;
-no real create, export, container execution or archive parsing has run.
+supporting checks only. Full source review covers d1703e74; the subsequent typed-ID correction is **recheck pending**. No export, container execution or archive parsing has run.
+## Real template qualification and correction
+
+Review `0fe80b8c` approves the complete source/design/security through `d1703e74`,
+plus A1/M1/D1/L1/T1. G1/E1/R1 document coverage remains incomplete. The subsequent
+container-template correction needs a focused recheck.
+
+The first real workflow refused at container inspection before export. Minimal
+fixed checks proved ID, name, label, pinned image and created/not-running state;
+the coordinator then removed that candidate. A second bounded, never-started
+candidate compared the original `.Id` spelling with `.ID`: the original template
+failed, while the typed spelling validated ownership and every hardening predicate.
+That candidate was also removed. No predicate was weakened and no container ran.
+The maintained container template now uses `.ID`; engine/image templates stay
+unchanged. Evidence: `evidence-20261206-template.json`.
+
+Matching Moby v27.3.1 `api/types/types.go` declares the Go field `ID` with JSON
+name `Id`. Docker CLI v27.3.1 `cli/command/inspect/inspector.go` first renders the
+typed value and, on failure, tries raw JSON with missing-key errors. HostConfig
+`Tmpfs` is omitted when empty. These public source observations explain the
+failure path; the exact stderr text was not collected. They are not local binary
+attestation. The complete export and mandatory M6/archive review remain undone.
