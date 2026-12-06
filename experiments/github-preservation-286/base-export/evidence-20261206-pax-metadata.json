@@ -1,0 +1,194 @@
+{
+  "purpose": "Public rootfs header metadata; no acceptance",
+  "source_revision": "448094e01aab1609848640985f311bad4f345df4",
+  "artifact_sha256": "5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e",
+  "artifact_bytes": 125586944,
+  "pax_observation": {
+    "acceptance_granted": false,
+    "artifact_sha256": "5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e",
+    "candidate_matching": "exact-name occurrences; zero means not matched, not absent; metadata is from last match; mode/uid/gid are observations, not acceptance predicates",
+    "candidate_metadata": {
+      ".dockerenv": {
+        "gid": 0,
+        "kind": "regular",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "dev": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "dev/console": {
+        "gid": 0,
+        "kind": "regular",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "dev/pts": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "dev/shm": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "etc": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "etc/hostname": {
+        "gid": 0,
+        "kind": "regular",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "etc/hosts": {
+        "gid": 0,
+        "kind": "regular",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "etc/mtab": {
+        "gid": 0,
+        "kind": "symlink",
+        "mode": 511,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "etc/resolv.conf": {
+        "gid": 0,
+        "kind": "regular",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "proc": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      },
+      "sys": {
+        "gid": 0,
+        "kind": "directory",
+        "mode": 493,
+        "occurrences": 1,
+        "size": 0,
+        "uid": 0
+      }
+    },
+    "interpretation": "CPython tarfile effective names and targets; raw USTAR name/prefix/linkname were not observed or compared",
+    "members": [],
+    "no_file_contents_or_archive_execution": true,
+    "phase": "public_pax_metadata_observation",
+    "refused_members": [
+      {
+        "code": "non_printable",
+        "data_offset": 365056,
+        "header_offset": 363520
+      },
+      {
+        "code": "non_printable",
+        "data_offset": 413184,
+        "header_offset": 411648
+      },
+      {
+        "code": "non_printable",
+        "data_offset": 115208704,
+        "header_offset": 115207168
+      }
+    ],
+    "status": {
+      "expected_three_extension_members": true,
+      "header_count": 6581,
+      "outcome": "observed_with_refusals"
+    }
+  },
+  "escaped_metadata": {
+    "acceptance_granted": false,
+    "members": [
+      {
+        "kind": "symlink",
+        "name_ascii_literal": "'etc/ssl/certs/988a38cb.0'",
+        "name_controls": 0,
+        "name_non_ascii": 0,
+        "offset": 363520,
+        "pax_keys": [
+          "linkpath"
+        ],
+        "target_ascii_literal": "'NetLock_Arany_=Class_Gold=_F\\u0151tan\\xfas\\xedtv\\xe1ny.pem'",
+        "target_controls": 0,
+        "target_non_ascii": 4
+      },
+      {
+        "kind": "symlink",
+        "name_ascii_literal": "'etc/ssl/certs/NetLock_Arany_=Class_Gold=_F\\u0151tan\\xfas\\xedtv\\xe1ny.pem'",
+        "name_controls": 0,
+        "name_non_ascii": 4,
+        "offset": 411648,
+        "pax_keys": [
+          "linkpath",
+          "path"
+        ],
+        "target_ascii_literal": "'/usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_F\\u0151tan\\xfas\\xedtv\\xe1ny.crt'",
+        "target_controls": 0,
+        "target_non_ascii": 4
+      },
+      {
+        "kind": "regular",
+        "name_ascii_literal": "'usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_F\\u0151tan\\xfas\\xedtv\\xe1ny.crt'",
+        "name_controls": 0,
+        "name_non_ascii": 4,
+        "offset": 115207168,
+        "pax_keys": [
+          "path"
+        ],
+        "target_ascii_literal": "''",
+        "target_controls": 0,
+        "target_non_ascii": 0
+      }
+    ],
+    "purpose": "escaped public header metadata only"
+  },
+  "public_config": {
+    "public_config_sha256": "9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a",
+    "working_dir_present": false,
+    "working_dir_empty": false,
+    "volumes_empty": true,
+    "projection_only": true,
+    "no_env_or_label_values_emitted": true
+  },
+  "limits": [
+    "Observations only; no extraction, execution, or acceptance",
+    "Escaped metadata inspection is coordinator evidence, not an independently reviewed command",
+    "WorkingDir absent in public image config; effective empty is source-based inference, not live projection"
+  ]
+}

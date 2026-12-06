@@ -347,3 +347,24 @@ evidence-20261206-archive-observation.json.
 No new allowance, parser change, rootfs/runtime acceptance or native execution
 follows. M6 and the PAX/link-interpretation gate remain open for independent
 review and a separately proposed source change. Existing records are immutable.
+## Public PAX metadata and interpretation
+
+Review 1db30547 approved the first archive observation as recorded. Review
+9940adda approved the corrected bounded metadata observer; its actual run found
+all twelve fixed candidate/parent paths once. The parents dev and etc were
+root-owned directories. Candidate modes were 0755 except the 0777 etc/mtab link;
+all numeric owners were zero. These observations are not acceptance predicates.
+
+The three extension members exceeded that observer's ASCII output filter. A
+separate read-only coordinator inspection retained only ASCII-escaped public
+names/targets, not contents. They are the NetLock Hungarian certificate filename
+and its two links; four Unicode letters occur in the name, with no control
+characters. This later inspection was not independently pre-reviewed. Safe
+combined evidence: evidence-20261206-pax-metadata.json. No parser allowance or
+runtime acceptance follows. Existing ASCII-only path and extension refusal remain.
+
+The SHA-bound public image config lacks WorkingDir. Matching Docker CLI source
+uses an empty default and projects it into the container config; matching Moby
+merge source inherits the image value when empty, and SetupWorkingDirectory
+returns immediately for an empty value. Effective empty is a source-based
+inference under the qualified engine, not a live container-config observation.
