@@ -1,0 +1,47 @@
+{
+  "source_commit": "90cc3efef6f3376cfae176b16537784b56d102ca",
+  "result": {
+    "acceptance_granted": false,
+    "artifact_bytes": 125586944,
+    "artifact_sha256": "5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e",
+    "code": "base_entry_unsafe",
+    "no_extraction_or_archive_execution": true,
+    "outcome": "refused",
+    "public_member_diagnostic": [
+      {
+        "line": 50,
+        "method": "<module>"
+      },
+      {
+        "extension_bytes": 0,
+        "line": 679,
+        "method": "__init__",
+        "name": "'usr/bin/['",
+        "offset": 724480,
+        "offset_data": 724992,
+        "pax_keys": [],
+        "size": 68496,
+        "type": "b'0'"
+      },
+      {
+        "extension_bytes": 0,
+        "line": 742,
+        "method": "accept",
+        "name": "'usr/bin/['",
+        "offset": 724480,
+        "offset_data": 724992,
+        "pax_keys": [],
+        "size": 68496,
+        "type": "b'0'"
+      },
+      {
+        "line": 689,
+        "method": "refuse"
+      }
+    ]
+  },
+  "diagnosis": "Normal Debian usr/bin/[ filename refused by package-oriented ASCII character policy; no extraction or archive code execution",
+  "correction": "Rootfs-only printable ASCII excluding backslash; structural and Unicode checks preserved; FileDigest unchanged",
+  "test_status": "140 synthetic tests pass; no final real-archive success yet",
+  "review_status": "Deferred by explicit human instruction until tests complete"
+}

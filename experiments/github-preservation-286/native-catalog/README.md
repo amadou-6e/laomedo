@@ -287,7 +287,7 @@ apply is allowed.
 **Status:** the design was approved for authoring by focused recheck `b6c66dec`,
 conditional on M6-4. The source below is **fully unreviewed — reviewer pending**.
 The source author reached its subscription limit after leaving the candidate;
-the coordinator inspected it and ran the complete 139-test synthetic suite:
+the coordinator inspected it and ran the complete 140-test synthetic suite:
 all pass, with no skips, on the pinned CPython 3.12.10 host toolchain.
 Pinned Black formatting passes on the four owned Python files. Full source
 review is still pending. No real public archive has been parsed with this
@@ -322,7 +322,7 @@ implementation.
   - A plain member needs `offset_data == offset + 512`.
   - A member after a local PAX header needs `offset_data == offset + 512 + extension_bytes + 512`, where `extension_bytes` is the padded size of that PAX header. A non-empty map must come with an extension, and an extension must yield a non-empty map.
 - **Names:**
-  - The structural rule is `WheelArchive.safe`, plus `RuntimeEntry.canonical_rootfs_path`: the `FileDigest` ASCII set **or** Unicode categories L/M/N, strict UTF-8 of at most 1024 bytes, exact spelling and no normalization.
+  - The structural rule is `WheelArchive.safe`, plus `RuntimeEntry.canonical_rootfs_path`: printable ASCII (space through `~`, excluding backslash) **or** Unicode categories L/M/N, strict UTF-8 of at most 1024 bytes, exact spelling and no normalization.
   - USTAR directory trailing slashes are still stripped by `tarfile`.
   - Duplicates, whiteouts, and a non-directory ancestor all refuse.
   - **`FileDigest` is unchanged and still ASCII-only.** A future bridge from runtime entries to `FileSet` would refuse Unicode; that bridge is an unimplemented gate.
@@ -347,7 +347,7 @@ implementation.
 - **Not done:** no extraction, path opens, Docker, `FileSet`/`InventoryAttribution` binding, collector extension or orchestration. The bounds in `settings.py` (a 1 GiB total, among others) are proposals, not proven by sizing.
 
 Tests: `tests/test_base_view.py`, synthetic in-memory stdlib tars only, included
-in the 139 passing concern checks. The M6 tests exercise the real pinned stdlib
+in the 140 passing concern checks. The M6 tests exercise the real pinned stdlib
 hooks, malformed and repeated metadata, Unicode boundaries, default refusal and
 exact engine-effect separation. The coordinator also fixed parser/model
 exception rendering: refusals suppress diagnostic context in public tracebacks.
@@ -408,3 +408,12 @@ permission to acquire artifacts, create containers, build or run native code.
 Its qualified-engine and archive-format premises remain open gates.
 
 BV-1 was not reproduced: the existing Pydantic string validation already refuses a surrogate-escaped non-UTF-8 symlink target with the fixed base refusal. The regression retains this current invariant. BV-2/BV-3 refinements add no payload/schema changes, new acceptance or resource authority.
+
+M6 real-data correction: the first actual parse at `90cc3ef` refused the normal
+Debian file `usr/bin/[` because the rootfs validator still reused the package
+filename ASCII set. Rootfs names now allow printable ASCII except backslash,
+while retaining relative POSIX segments, control/NUL exclusion, strict UTF-8,
+byte bounds and exact spelling. Names are data only; no shell or file extraction
+uses them. Wheel and `FileDigest` rules remain unchanged. Review is deferred by
+explicit human instruction until the isolated tests and results are complete.
+The original refusal receipt is retained; no success is claimed for that run.

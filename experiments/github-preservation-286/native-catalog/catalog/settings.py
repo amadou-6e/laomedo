@@ -150,6 +150,9 @@ BASE_ENGINE_PATHS = frozenset(record[0] for record in BASE_ENGINE_PROFILE)
 BASE_TARFILE_PYTHON = ("cpython", (3, 12, 10))
 MAX_BASE_PAX_BYTES = 64 * 1024
 MAX_BASE_PATH_BYTES = 1024
+BASE_PATH_ASCII_CHARACTERS = frozenset(chr(value) for value in range(0x20, 0x7F)) - {
+    "\\"
+}
 MAX_BASE_LINK_TARGET_BYTES = 4096
 BASE_PAX_KEYS = frozenset({"path", "linkpath"})
 

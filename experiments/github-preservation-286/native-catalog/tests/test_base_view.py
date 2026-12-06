@@ -204,7 +204,7 @@ class TestBaseView(BaseViewAssertions):
             self.assertEqual(entries[0].sha256, hashlib.sha256(b"x").hexdigest())
 
     def test_symlink_targets_are_data_not_followed(self):
-        for target in ("../../etc/passwd", "/proc/self", "missing", "a b"):
+        for target in ("../../etc/passwd", "/proc/self", "missing", "a\tb"):
             with self.subTest(target=target):
                 entries = BaseView(
                     Synthetic.tar([("f", b"1"), BaseArchive.link("l", target)])
@@ -225,7 +225,7 @@ class TestBaseView(BaseViewAssertions):
             ("a", "hardlink", sha, "a"),
             ("/a", "regular", sha, None),
             ("a/./b", "regular", sha, None),
-            ("a b", "regular", sha, None),
+            ("a\tb", "regular", sha, None),
         ):
             path, kind, digest, target = arguments
             with self.subTest(arguments=arguments), self.assertRaises(ValidationError):
@@ -263,7 +263,7 @@ class TestBaseViewRefusals(BaseViewAssertions):
         for entries in (
             [("./a", b"1")],
             [("a/../b", b"1")],
-            [("a b", b"1")],
+            [("a\tb", b"1")],
             [("a\\b", b"1")],
             [("a", b"1"), ("a", b"2")],
             [("a", None), ("a", b"1")],
@@ -498,6 +498,14 @@ class TestRestrictedPax(BaseViewAssertions):
                 RuntimeEntry(path=path, kind="regular", sha256=sha, link_target=None)
         with self.assertRaises(ValidationError):
             RuntimeEntry(path="l", kind="symlink", sha256=None, link_target="é" * 2049)
+
+    def test_posix_rootfs_names_are_data_not_package_identifiers(self):
+        names = ("usr/bin/[", "usr/share/doc/example (1): notes.txt")
+        view = BaseView(Synthetic.tar([(name, b"public bytes") for name in names]))
+        self.assertEqual([entry.path for entry in view.entries], sorted(names))
+        for name in names:
+            with self.subTest(name=name), self.assertRaises(ValidationError):
+                FileDigest(path=name, sha256="a" * 64)
 
 
 class TestEngineEffects(BaseViewAssertions):

@@ -15,6 +15,7 @@ from catalog.errors import CatalogFailure, CatalogPhase
 from catalog.settings import (
     BASE_ENGINE_PATHS,
     BASE_ENGINE_PROFILE,
+    BASE_PATH_ASCII_CHARACTERS,
     MAX_BASE_LINK_TARGET_BYTES,
     MAX_BASE_PATH_BYTES,
     NATIVE_FAILURE_CODES,
@@ -374,7 +375,7 @@ class RuntimeEntry(BaseModel):
 
     @staticmethod
     def canonical_rootfs_path(path: object) -> bool:
-        """Relative POSIX rootfs path: FileDigest ASCII set or Unicode L/M/N.
+        """Relative POSIX rootfs path: printable ASCII or Unicode L/M/N.
 
         No leading `/`, no empty, `.` or `..` segment, no backslash or NUL,
         strict UTF-8 (no surrogates) of at most 1024 bytes, exact spelling with
@@ -390,7 +391,7 @@ class RuntimeEntry(BaseModel):
             len(encoded) <= MAX_BASE_PATH_BYTES
             and all(part not in ("", ".", "..") for part in path.split("/"))
             and all(
-                character in SAFE_PATH_CHARACTERS
+                character in BASE_PATH_ASCII_CHARACTERS
                 or (not character.isascii() and category(character)[0] in "LMN")
                 for character in path
             )
