@@ -1,0 +1,11 @@
+{
+  "source_commit": "a9e123a42d0ebae9e4005630dea4ebffc94ff343",
+  "status": "acquired_hash_verified",
+  "mode": "NativeWheels",
+  "lock_sha256": "05a1b07666e3342047587c8bf0badb42ac46ec2680b56da9ca9a65da03b941f8",
+  "plan_sha256": "c11350b24c15869e87a45564e93d76e8b96c87caa0df03daede4b20df6be7f8f",
+  "receipt_sha256": "6a527e5502752c7c00ef5c9321e7ed3060c445f38f844d7442b32670413900bc",
+  "artifact_count": 327,
+  "artifact_bytes": 360925460.0,
+  "package_execution": false
+}

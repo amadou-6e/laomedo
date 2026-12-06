@@ -1,0 +1,11 @@
+{
+  "package_execution": false,
+  "verified": 335,
+  "total": 335,
+  "expanded_bytes": 1175167195.0,
+  "members": 40583.0,
+  "result_sha256": "380f50095078aa76664eca0422f18e075db9cb0ef9ba2329d006170e93535203",
+  "manifest_source_sha256": "d9d9da27d8e141cdc5fce852bd9566396c45751527bb2502e7be0ff73a8ded07",
+  "settings_source_sha256": "e4e32ff9bb8723d6136f5352781f4257ecd797acbd1f41de6574ad8305ea4562",
+  "test_result": "141 synthetic catalog tests pass; public wheels verified as data only"
+}

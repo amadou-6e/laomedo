@@ -326,6 +326,11 @@ class WheelArchive:
                         self.refuse("wheel_member_too_large")
                     digest.update(chunk)
                     if kept is not None:
+                        if size == len(chunk) and not chunk.startswith(b"#!python"):
+                            # Binary or other verbatim scripts need only their digest.
+                            # Retain bytes solely for pip's Python shebang rewrite.
+                            kept = None
+                            continue
                         kept += chunk
                         if len(kept) > MAX_SCRIPT_BYTES:
                             self.refuse("wheel_member_too_large")
@@ -964,7 +969,9 @@ class InventoryAttribution:
         if digest == wheel.members[member][0]:
             return "wheel"
         if kind == "script":
-            original = wheel.scripts[member]
+            original = wheel.scripts.get(member)
+            if original is None:
+                self.refuse("wheel_member_mismatch")
             first, _, rest = original.partition(b"\n")
             new_first, separator, new_rest = data.partition(b"\n")
             if (

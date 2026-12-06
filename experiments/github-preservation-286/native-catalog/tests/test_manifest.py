@@ -358,6 +358,26 @@ class TestWheelArchive(RefusalAssertions):
                 "wheel_too_many_members", Synthetic.archive, Synthetic.wheel()
             )
 
+    def test_binary_script_is_streamed_without_python_rewrite_buffer(self):
+        path = f"{DATA}/scripts/tool"
+        content = b"\x7fELF\x02\x01binary executable payload"
+        files = dict(Synthetic.FILES, **{path: content})
+        with mock.patch("catalog.manifest.MAX_SCRIPT_BYTES", 4):
+            wheel = Synthetic.archive(Synthetic.wheel(files))
+        self.assertNotIn(path, wheel.scripts)
+        attribution = InventoryAttribution(
+            {WHEEL_NAME: Synthetic.SCHEME}, Synthetic.base(), Synthetic.harness()
+        )
+        self.assertEqual(attribution.classify(wheel, "script", path, content), "wheel")
+        self.assert_code(
+            "wheel_member_mismatch",
+            attribution.classify,
+            wheel,
+            "script",
+            path,
+            content + b"changed",
+        )
+
 
 class TestBuildTransfer(RefusalAssertions):
     """Builder protocol names, entry types and bounds; nothing written to disk."""
