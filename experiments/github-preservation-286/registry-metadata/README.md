@@ -27,6 +27,23 @@ It is metadata only. It is not trust in rootfs bytes, an OCI archive parser,
 image acquisition, a runtime closure or a catalogue admission. The R1 and R2
 gates, and the package acquisition, native and build gates, all stay open.
 
+## Real public-only acceptance
+
+Source review `e154a8bb` approves the Windows ROOT-only TLS change at `1affd610`.
+A new invocation bound to those exact reviewed bytes passed with exit 0 and zero
+stderr. The original failed scope and receipt remain unchanged in their checkout.
+The pinned root is already the OCI Linux/amd64 platform manifest (1,752 bytes),
+so no separate manifest file exists. Its config is 5,676 bytes; the verifier and
+coordinator independently matched both public files to their expected SHA-256.
+The receipt has four stored-layer descriptors and four separate uncompressed
+diff IDs; no layer bytes were acquired or verified.
+
+Safe actual receipt and independent hashes:
+[`20261206-r0-verified.json`](evidence/20261206-r0-verified.json).
+This establishes the R0 metadata path for this pin, not R1/R2, native provenance,
+Windows preservation, private GitHub acceptance or whole-PR readiness.
+Independent review of this new real-workflow evidence is pending.
+
 ## What it verifies
 
 There is exactly one input, which is fixed:
@@ -154,8 +171,8 @@ suppressed context.
     The context is not cached, and the constructor does no I/O.
   - Coordinator checks: 65 synthetic tests pass, zero skips; pinned Black 26.10.1
     format and check pass on eight Python files. These are supporting checks.
-  - **`_tls_context()`** (private classmethod; source **unreviewed**, focused
-    review pending):
+  - **`_tls_context()`** (private classmethod; source review `e154a8bb` approves
+    through `1affd610`):
     - It builds `PROTOCOL_TLS_CLIENT` with a minimum of TLS 1.2.
       `CERT_REQUIRED` and hostname checking keep their enabled defaults.
     - **Windows (`sys.platform == "win32"`):** it reads
@@ -196,9 +213,9 @@ suppressed context.
       on the machine.
     - The coordinator subsequently checked all three fixed hosts with the same
       ROOT-only policy: each token-free TLS handshake passed with verification
-      enabled. The changed client still needs source review and its own real
-      metadata invocation; the handshake preflight is not that acceptance.
-      R0 descriptor-chain acceptance remains incomplete. Diagnostic evidence:
+      enabled. The changed client subsequently passed its source review and a new real
+      metadata invocation (see real acceptance above). The earlier handshake
+      preflight alone was not that acceptance. Diagnostic evidence:
       [`20261206-windows-root-tls.json`](evidence/20261206-windows-root-tls.json).
   - It does not use `create_default_context`, which would honour
     `SSLKEYLOGFILE`.
@@ -236,24 +253,27 @@ suppressed context.
   rules above. Every integer from a schema is bound-checked and rejects bool.
   Annotations stay allowed (an object of strings) but are not interpreted.
 
-## Outer probe (`probe.py`): synthetic checks only, source review pending
+## Outer probe (`probe.py`): reviewed source and real public metadata check
 
 **Status:** full source review `20105beb` approves the original invoker;
 `37a20b8f` verifies PR-1 at `5b4419bf`, and `e394cd39` verifies ST-1/ST-2 at
 `1270194b`. Implementation, security, specification, design, tests and selected
-standards are source-approved through that revision. Sixty synthetic checks pass
-with no skips; pinned Black 26.10.1 format and check pass on eight Python files.
+standards are source-approved through that revision. The later TLS source repair
+is approved by `e154a8bb` through `1affd610`; 65 synthetic checks pass with no
+skips, and pinned Black 26.10.1 format and check pass on eight Python files.
 
 One real public-only invocation at `1270194b` reached the verified-copy child and
 returned `registry_transport_refused / connection_failed`, with no stderr or
 receipt. A separate token-free TCP/TLS diagnostic to `auth.docker.io:443` reached
 TLS and returned `certificate_verification_failed` with platform-default trust.
-No verification was bypassed, no hosts added, and no registry retry performed.
+No verification was bypassed or hosts added. That attempt was not automatically
+retried; a later source-reviewed repair and separately scoped invocation passed.
 The safe record and limited conclusions are in
 [`evidence/20261206-r0-refusal.json`](evidence/20261206-r0-refusal.json).
 This proves startup and refusal paths, **not successful registry acceptance**.
-The successful descriptor/config chain and public-byte persistence remain open.
-Trust configuration needs diagnosis before another separately scoped invocation.
+The later corrected invocation established the descriptor/config chain and
+public-byte persistence; see real public-only acceptance above. The original
+refusal remains separate historical evidence.
 
 ### Dependency direction
 
@@ -449,13 +469,13 @@ there may be no completion marker. Diagnostic exception text is not emitted.
 This assumes stdout itself remains writable; a broken output channel cannot
 guarantee delivery of the fixed result.
 
-### Outstanding real-invocation acceptance (PR-2)
+### Additional real failure-path coverage (PR-2)
 
 The real refusal established the `main` flag gate, successful verified-copy
-imports and child origin checks. Deliberate real import refusal, a successful
-verified child payload and public artifact persistence remain untested. The
-synthetic protocol tests do not establish those paths. Source review establishes
-no real network success or Windows custody.
+imports and child origin checks. The corrected invocation additionally verified
+the real successful child payload and public-artifact persistence. A deliberate
+real child-import refusal has not been exercised. The source review and
+synthetic tests alone establish neither network success nor Windows custody.
 
 ### Trust limits (explicit, not claimed away)
 

@@ -1,0 +1,96 @@
+{
+  "purpose": "One corrected real public-only R0 metadata invocation after reviewed Windows ROOT-only TLS repair.",
+  "record": {
+    "schema_version": 1,
+    "reference_label": "python:3.12.12-slim-bookworm@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+    "source_commit": "1affd6102decacd8a7c54fb744add57860387acc",
+    "source_sha256": {
+      "settings.py": "e3a30b164907d51feaf6998c451d6a9b77c4ae878ac6b1998b84bdb3401b6d16",
+      "errors.py": "61680b67a4cce4f27a4395dfeb7ba15edc851e483a4165428e699370abe3ee01",
+      "models.py": "b584320512a4da0f00ad671b71757624b928886c01bbc6dc413ca260944ac53b",
+      "metadata.py": "7055b357d94260eef046dece9f68ffdd15b3ed0741027a92708bde1376122c2e",
+      "probe.py": "28d9f50beb07c50189b77db3b2d043420bdc738fd81241426e4fc50a8cb81f5c"
+    },
+    "interpreter_sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+    "outcome": "verified",
+    "code": null,
+    "reason": null,
+    "receipt": {
+      "repository": "library/python",
+      "reference_label": "python:3.12.12-slim-bookworm@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+      "root_digest": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+      "root_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "manifest": {
+        "media_type": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+        "size": 1752
+      },
+      "config": {
+        "media_type": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a",
+        "size": 5676
+      },
+      "os": "linux",
+      "architecture": "amd64",
+      "layers": [
+        {
+          "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:84a2afebaf4de2e8eb885634a69abd0087b79c947c53fa4f0481235d6dfadc6c",
+          "size": 28236279
+        },
+        {
+          "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:2e8ff2a71e9573673dd17ca594722bd27eed7eb917debc0fb74ff9eb5d522ad1",
+          "size": 3517403
+        },
+        {
+          "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:f9f25941dc135427be9d16894ce71a921adff16e2d43060139ed05c33fcd668e",
+          "size": 13667814
+        },
+        {
+          "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:dbeb2af0e7bd53c2dff6896f9bde583874dc48fbb85d8cda0e9040dec5424ca8",
+          "size": 249
+        }
+      ],
+      "diff_ids": [
+        "sha256:9eb9a78eeb101ab215acf43ffb2a709d5fca9ca2a22178564c7ee5cc30774c60",
+        "sha256:9a0912b10e7336b5032c96abfaaad92f0fba6c03cbb315ea5f9ff37442520911",
+        "sha256:78a4eeeff9630145665d0439c75b49eb0fb4ae92de07a5fa541365d8587ac5aa",
+        "sha256:1f6b48d1b8f31d448ca0c4f981b51eaec48e38809d015e7d941534aa12c452b6"
+      ]
+    },
+    "stdout_bytes": 11611,
+    "stderr_bytes": 0,
+    "completed_utc": "2026-12-06T08:45:25Z"
+  },
+  "independent_artifact_hashes": {
+    "root": {
+      "digest": "sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+      "bytes": 1752
+    },
+    "config": {
+      "digest": "sha256:9cb180cb36bd45dc786105b834d3cb5f3b1d69a6a63c79ca10fc64f108aa649a",
+      "bytes": 5676
+    }
+  },
+  "manifest_form": "The pinned root is already the OCI platform manifest; no separate manifest document exists.",
+  "proven_paths": [
+    "main required flags accepted",
+    "exact reviewed source buffers and real verified-copy imports",
+    "child origin checks and real verifier",
+    "typed verified payload and exit pairing",
+    "fixed pinned root hash before parsing",
+    "config descriptor hash and size",
+    "linux/amd64 config proof",
+    "public artifact hashing and record-last persistence"
+  ],
+  "limits": [
+    "No image layers downloaded or verified.",
+    "Stored-layer descriptors and uncompressed diff_ids remain separate unverified byte-chain claims.",
+    "No index branch was needed for this pin.",
+    "No native schema/runtime, Windows custody, private-account, migration or whole-PR acceptance."
+  ],
+  "privacy": "Anonymous pull token remained child-local. No saved credentials, app session, private files, raw stderr, header or signed URL are in this record. No machine trust changes or TLS bypass."
+}
