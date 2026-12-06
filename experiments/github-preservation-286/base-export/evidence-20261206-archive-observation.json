@@ -1,0 +1,117 @@
+{
+  "acquisition_source": "9009802057d9cd10a34a7ebe0e0f7ff6c5495520",
+  "reader_source": "e7299f7f",
+  "operator_sha256": "53625565490ae3bc39f7f535b354d0a27099c8c6b0a294bce14021b11806824c",
+  "host_interpreter_version": "3.12.10",
+  "observer_review": "f662ddd5",
+  "caller_review": "36a9e535",
+  "observation": {
+    "acceptance_granted": false,
+    "archive_bytes": 125586944,
+    "archive_sha256": "5a6ec7135ddab8298eca6bcb370b4304d03591415c705afa41872d9ef53ad10e",
+    "artifact_bound": true,
+    "global_pax_count": 0,
+    "headers": {
+      "candidate_matching": "exact_name_occurrences; zero means not matched, not absent; metadata is from last match",
+      "count": 6581,
+      "extension_members": 3,
+      "kinds": {
+        "directory": 706,
+        "hardlink": 2,
+        "other": 0,
+        "regular": 5045,
+        "symlink": 828
+      },
+      "known_engine_candidates": {
+        ".dockerenv": {
+          "empty_regular": true,
+          "kind": "regular",
+          "occurrences": 1,
+          "size": 0
+        },
+        "dev/console": {
+          "empty_regular": true,
+          "kind": "regular",
+          "occurrences": 1,
+          "size": 0
+        },
+        "dev/pts": {
+          "empty_regular": false,
+          "kind": "directory",
+          "occurrences": 1,
+          "size": 0
+        },
+        "dev/shm": {
+          "empty_regular": false,
+          "kind": "directory",
+          "occurrences": 1,
+          "size": 0
+        },
+        "etc/hostname": {
+          "empty_regular": true,
+          "kind": "regular",
+          "occurrences": 1,
+          "size": 0
+        },
+        "etc/hosts": {
+          "empty_regular": true,
+          "kind": "regular",
+          "occurrences": 1,
+          "size": 0
+        },
+        "etc/mtab": {
+          "empty_regular": false,
+          "expected_proc_mounts_target": true,
+          "kind": "symlink",
+          "occurrences": 1,
+          "size": 0
+        },
+        "etc/resolv.conf": {
+          "empty_regular": true,
+          "kind": "regular",
+          "occurrences": 1,
+          "size": 0
+        },
+        "proc": {
+          "empty_regular": false,
+          "kind": "directory",
+          "occurrences": 1,
+          "size": 0
+        },
+        "sys": {
+          "empty_regular": false,
+          "kind": "directory",
+          "occurrences": 1,
+          "size": 0
+        }
+      },
+      "known_pax_key_counts": {
+        "SCHILY.xattr.security.capability": 0,
+        "atime": 0,
+        "ctime": 0,
+        "linkpath": 2,
+        "mtime": 0,
+        "path": 2
+      },
+      "not_structural_acceptance": true,
+      "sparse_members": 0,
+      "status": {
+        "iteration_finished": true,
+        "outcome": "observed"
+      },
+      "unknown_pax_key_occurrences": 0
+    },
+    "no_extraction_or_execution": true,
+    "phase": "read_only_archive_observation",
+    "reviewed_reader": {
+      "code": "base_injected_path_unexplained",
+      "outcome": "refused"
+    }
+  },
+  "limits": [
+    "Reported coordinator observation, not reviewer reproduction",
+    "Reader refusal preserved; no parser or engine-path allowance changed",
+    "No archive extraction, filesystem following or code from archive executed",
+    "Header iteration is not structural, layer, runtime or preservation acceptance"
+  ]
+}

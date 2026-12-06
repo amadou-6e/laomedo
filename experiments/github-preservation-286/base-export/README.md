@@ -326,3 +326,24 @@ E1-2 and R1-1; E1-Q1 is closed. All eight selected standards are now covered.
 That source review does not cover this subsequent actual result. No archive
 parsing or extraction has run, and the M6/archive-evidence hold remains in place.
 The receipt reports owned removal; absence was not independently checked.
+## Read-only archive observations (evidence review pending)
+
+The approved observer (f662ddd5) and exclusive-record caller (36a9e535) ran
+once with the bound public archive. The unchanged strict BaseView refused it
+with base_injected_path_unexplained; that refusal is retained. The diagnostic
+header pass finished: 6,581 entries (5,045 regular files, 706 directories,
+828 symlinks and two hardlinks), no other types or sparse members, three members
+with extended headers. Only path and linkpath PAX keys were reported, two
+occurrences each; no unknown keys were reported. This is not structural acceptance.
+
+Each of the ten predeclared candidate paths matched exactly once. .dockerenv,
+dev/console, etc/hosts, etc/hostname and etc/resolv.conf were empty regular
+files; dev/pts, dev/shm, proc and sys were directories; etc/mtab was a
+symlink whose target matched /proc/mounts. Exact-name occurrence matching does
+not prove absence of differently spelled paths. No file contents, PAX values,
+unknown names or arbitrary link targets were printed. Evidence:
+evidence-20261206-archive-observation.json.
+
+No new allowance, parser change, rootfs/runtime acceptance or native execution
+follows. M6 and the PAX/link-interpretation gate remain open for independent
+review and a separately proposed source change. Existing records are immutable.
