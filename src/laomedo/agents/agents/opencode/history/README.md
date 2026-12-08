@@ -9,6 +9,9 @@ resulting evidence. Neither submits model work. Exact methods are listed below.
 Read limits belong to `settings.py`. Export jobs must not receive
 the live credential store. Parent/child attribution, usage equality, capture
 completeness and exact cleanup are separate checks; no missing fact is invented.
+`NativeHistory.record_fields` uses the shared activity redactor on provider tool
+observations and answer text before the run record is saved. Attempt identity,
+native usage and the private input used to interpret the history stay separate.
 
 ## Current object interface inventory
 

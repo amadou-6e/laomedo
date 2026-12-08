@@ -1,23 +1,19 @@
-"""Redact known credential fields before persisting provider observations."""
+"""Project retained provider observations through the shared diagnostic redactor."""
 
-import re
+from anvil_safe_errors.redaction import redact_payload
+from pydantic import JsonValue
 
-from laomedo.agents.activity.redaction.settings import SECRET_KEYS
 
+def sanitized(value: object) -> JsonValue:
+    """Copy retained data with the activity marker and native object shapes.
 
-def sanitized(value):
-    """Return a JSON-shaped copy with credential keys and bearer values removed.
-
-    This removes recognized credentials; launch-specific capability secrets still
-    require the owning runner's exact-value redactor before reaching this layer.
+    The provider must first apply any launch-specific exact-value redactor.
+    OpenCode session metadata and tool-state objects retain their structure;
+    nested fields still pass through shared redaction.
     """
-    if isinstance(value, dict):
-        return {
-            key: "[redacted]" if key.lower() in SECRET_KEYS else sanitized(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [sanitized(item) for item in value]
-    if isinstance(value, str):
-        return re.sub(r"(?i)Bearer\s+[A-Za-z0-9._~+/-]+", "Bearer [redacted]", value)
-    return value
+    return redact_payload(
+        value,
+        marker="[redacted]",
+        preserve_public_urls=True,
+        preserve_object_fields={"session", "state"},
+    )

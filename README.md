@@ -22,6 +22,12 @@ The [examples index](examples/README.md) leads to the maintained Skill workflow.
 ## Source layout
 
 Install this checkout with `python -m pip install -e .` (or install its wheel).
+The shared diagnostic package is pinned to an Agent Anvil Git commit in
+[pyproject.toml](pyproject.toml) and [uv.lock](uv.lock).
+Use Git credentials with read access to that source when installing with pip
+or `uv sync --locked`. Git-backed installers may also initialize the linked
+submodules. Use the existing Git credential helper in CI and keep credentials
+out of dependency URLs.
 For Codex Docker runners (normal and split), install `python -m pip install -e '.[runner]'`
 in the Python environment used by its launcher, or use `uv sync --extra runner`.
 The optional extra currently pins the py-docker jobs feature revision for the

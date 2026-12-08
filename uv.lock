@@ -28,6 +28,14 @@ wheels = [
 ]
 
 [[package]]
+name = "anvil-safe-errors"
+version = "0.2.0"
+source = { git = "https://github.com/amadou-6e/agent-anvil.git?subdirectory=tools%2Fagents%2Fsafe-errors&rev=a0e6c0eae30ec759534983fb29cbb24ece8e675f#a0e6c0eae30ec759534983fb29cbb24ece8e675f" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "black"
 version = "26.10.1"
 source = { registry = "https://pypi.org/simple" }
@@ -482,6 +490,7 @@ name = "laomedo"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anvil-safe-errors" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -505,6 +514,7 @@ runner = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anvil-safe-errors", git = "https://github.com/amadou-6e/agent-anvil.git?subdirectory=tools%2Fagents%2Fsafe-errors&rev=a0e6c0eae30ec759534983fb29cbb24ece8e675f" },
     { name = "agent-client-protocol", marker = "extra == 'runner'", specifier = "==0.12.1" },
     { name = "black", marker = "extra == 'dev'", specifier = "==26.10.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'observability'", specifier = "==1.45.1" },

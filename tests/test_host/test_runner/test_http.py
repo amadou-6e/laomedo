@@ -1,5 +1,6 @@
 """Registry failures keep their public machine category across the HTTP boundary."""
 
+import io
 import json
 from types import SimpleNamespace
 import unittest
@@ -7,7 +8,10 @@ from contextlib import nullcontext
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from uuid import UUID
 
+from laomedo.agents.connections.controllers import SavedRunnerRequestHandler
+from laomedo.host.credentials.siwc.errors import AuthError
 from laomedo.host.runner.http.server import RunnerServer
 from laomedo.agents.errors import RunnerError
 from laomedo.skills.registry.errors import SkillStoreError
@@ -27,6 +31,10 @@ class RunnerHTTPErrorTests(unittest.TestCase):
             for failure, expected in (
                 (RunnerError("future_runner_failure_v2"), "future_runner_failure_v2"),
                 (RunnerError("invalid_runner_api_token"), "invalid_runner_api_token"),
+                (
+                    RunnerError("codex_credential_update_unconfirmed"),
+                    "codex_credential_update_unconfirmed",
+                ),
                 (
                     PermissionError(13, "private credential /private/file"),
                     "runner_unclassified_failure",
@@ -57,6 +65,7 @@ class RunnerHTTPErrorTests(unittest.TestCase):
                     with response.exception as error_response:
                         payload = json.load(error_response)
                     diagnostics = payload["runner_diagnostics"]
+                self.assertEqual(payload["error_category"], expected)
                 text = " ".join(captured.output)
                 self.assertIn('"http_status": 400', text)
                 self.assertEqual(diagnostics["http_status"], 400)
@@ -77,6 +86,91 @@ class RunnerHTTPErrorTests(unittest.TestCase):
                     self.assertEqual(diagnostics["errno"], 13)
                 elif isinstance(failure, RunnerError):
                     self.assertEqual(diagnostics["failure_kind"], "domain_error")
+
+    def test_runner_and_auth_failures_keep_safe_categories_without_raw_access_logs(
+        self,
+    ):
+        """Keep existing reconciliation and auth codes without exposing the request target."""
+        runner = Mock(api_token="x" * 32)
+        with patch(
+            "laomedo.host.runner.http.server.Settings",
+            return_value=SimpleNamespace(startup_gate=""),
+        ):
+            server = RunnerServer(runner, port=0)
+        with (
+            RunningHTTPServer(server) as running,
+            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            for failure in (
+                RunnerError("claude_mediation_outcome_unknown"),
+                AuthError("auth_account_mismatch"),
+            ):
+                runner.status.side_effect = failure
+                request = Request(
+                    f"http://127.0.0.1:{running.server_port}/v1/runs/lookup-sentinel?code=query-sentinel",
+                    headers={"Authorization": "Bearer " + "x" * 32},
+                )
+                with self.assertLogs(
+                    "laomedo.host.runner.http.handler", level="DEBUG"
+                ) as captured:
+                    with self.assertRaises(HTTPError) as response:
+                        urlopen(request, timeout=5)
+                    with response.exception as error_response:
+                        payload = json.load(error_response)
+                self.assertEqual(payload["error_category"], failure.code)
+                self.assertEqual(
+                    payload["runner_diagnostics"]["runner_code"], failure.code
+                )
+                self.assertEqual(
+                    payload["runner_diagnostics"]["failure_kind"], "domain_error"
+                )
+                rendered = json.dumps(payload) + "\n".join(captured.output)
+                self.assertNotIn("retry", rendered.lower())
+                self.assertNotIn("lookup-sentinel", rendered)
+                self.assertNotIn("query-sentinel", rendered)
+            self.assertNotIn("sentinel", stderr.getvalue())
+        runner.start.assert_not_called()
+
+    def test_saved_connection_mapping_preserves_original_runner_code(self):
+        """Keep a mapped refusal distinct from its typed original diagnostic."""
+        runner = Mock(api_token="x" * 32)
+        with patch(
+            "laomedo.host.runner.http.server.Settings",
+            return_value=SimpleNamespace(startup_gate=""),
+        ):
+            server = RunnerServer(runner, port=0)
+        server.RequestHandlerClass = SavedRunnerRequestHandler
+        server.manager = Mock()
+        server.manager.admit_operation.side_effect = RunnerError(
+            "resume_journal_unavailable"
+        )
+        server.slot = object()
+        diagnostic_id = UUID("560f3921-1234-5678-9876-2bceb56a209c")
+        with (
+            RunningHTTPServer(server) as running,
+            patch("laomedo.host.runner.http.handler.uuid4", return_value=diagnostic_id),
+        ):
+            request = Request(
+                f"http://127.0.0.1:{running.server_port}/v1/runs/async",
+                method="POST",
+                headers={
+                    "Authorization": "Bearer " + "x" * 32,
+                    "Content-Type": "application/json",
+                },
+            )
+            with self.assertRaises(HTTPError) as failure:
+                urlopen(request, timeout=5)
+            with failure.exception as response:
+                self.assertEqual(response.code, 409)
+                payload = json.load(response)
+        self.assertEqual(payload["error_category"], "provider_runner_unavailable")
+        self.assertEqual(
+            payload["runner_diagnostics"]["runner_code"], "resume_journal_unavailable"
+        )
+        self.assertEqual(
+            payload["runner_diagnostics"]["diagnostic_id"], str(diagnostic_id)
+        )
+        runner.start_async.assert_not_called()
 
     def test_refused_resume_does_not_release_another_attempts_mcp_grant(self):
         """A failed binding owns no capability and must not revoke an active run."""

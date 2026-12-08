@@ -28,6 +28,7 @@ class RunnerDiagnostics(BaseModel):
             "opencode_console_token_refresh_required",
             "opencode_credential_binding_key_invalid",
             "credential_constraints_unsupported",
+            "codex_credential_update_unconfirmed",
             "opencode_history_credentials_present",
             "opencode_history_credentials_unverified",
         }

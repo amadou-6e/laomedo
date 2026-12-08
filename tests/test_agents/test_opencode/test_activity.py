@@ -1,6 +1,16 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from laomedo.agents.agents.opencode.activity.projection import project
 from laomedo.agents.agents.opencode.activity.projection import estimate_native
+from laomedo.agents.activity.acp.capture import AcpCapture
+from laomedo.agents.agents.opencode.history.models import (
+    HistorySource,
+    NativeExport,
+    NativeHistory,
+)
+from laomedo.agents.agents.opencode.history.reader import HistoryReader
 
 
 def message(identity, role, text, **changes):
@@ -27,6 +37,77 @@ def event(messages):
 
 
 class OpenCodeActivityTests(unittest.TestCase):
+    def test_retained_export_keeps_safe_session_and_tool_projection(self):
+        """Use the actual native-export and ACP writers without opening a native client."""
+        answer = message("answer", "assistant", "Done", parentID="user")
+        answer["parts"].insert(
+            0,
+            {
+                "id": "tool",
+                "type": "tool",
+                "tool": "laomedo_exec",
+                "callID": "call",
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "command": "head -n 6 README.md",
+                        "api_key": "tool-sentinel",
+                    },
+                    "output": "Use https://example.invalid/callback?code=output-sentinel",
+                    "metadata": {"exit": 0},
+                },
+            },
+        )
+        with TemporaryDirectory() as private:
+            root = Path(private)
+            capture = AcpCapture(root, "attempt")
+            capture.begin("ses_root", "Inspect the repository")
+            capture.finish("ses_root", "completed")
+            source = HistorySource(
+                store=root,
+                image_id="sha256:" + "a" * 64,
+                endpoint="npipe://unused",
+                receipts=root,
+            )
+            history = NativeHistory(
+                root_id="ses_root",
+                sessions={
+                    "ses_root": NativeExport(
+                        info={
+                            "id": "ses_root",
+                            "title": "Observed title",
+                            "device_code": "metadata-sentinel",
+                        },
+                        messages=[answer],
+                    )
+                },
+            )
+            HistoryReader(source, root).retain(history, None, capture, [])
+            run_fields = history.record_fields(None)
+            journal = (root / "activity-events.jsonl").read_text(encoding="utf-8")
+            exported = next((root / "native-exports").glob("*.json")).read_text(
+                encoding="utf-8"
+            )
+        self.assertNotIn("sentinel", journal)
+        self.assertNotIn("sentinel", exported)
+        self.assertNotIn("sentinel", json.dumps(run_fields))
+        self.assertEqual(
+            run_fields["tools"][0]["input"]["command"], "head -n 6 README.md"
+        )
+        records = [
+            {"raw": row["event"], "received_at": row["received_at"]}
+            for row in map(json.loads, journal.splitlines())
+        ]
+        projected = project(records, root_thread="ses_root")
+        self.assertEqual(projected["threads"][0]["title"], "Observed title")
+        command = next(
+            row["item"]
+            for row in projected["items"]
+            if row["item"]["type"] == "commandExecution"
+        )
+        self.assertEqual(command["command"], "head -n 6 README.md")
+        self.assertEqual(command["exitCode"], 0)
+
     def test_native_abort_is_cancelled_and_default_zero_usage_is_unknown(self):
         aborted = message(
             "aborted",

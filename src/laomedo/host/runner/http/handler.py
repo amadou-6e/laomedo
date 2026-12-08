@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from http.server import BaseHTTPRequestHandler
 import json
 import logging
 import secrets
 import threading
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+from anvil_safe_errors.models import SafeError
 
 from laomedo.agents.artifacts.errors import ArtifactError
 from laomedo.agents.agents.base.settings import MAX_BODY
+from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.errors import RunnerError
 from laomedo.skills.registry.errors import SkillStoreError
 from laomedo.agents.interface.models import RunnerDiagnostics
+from laomedo.host.credentials.siwc.errors import AuthError
 
 if TYPE_CHECKING:
     from .server import RunnerServer
@@ -24,6 +28,13 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
     """Handle the existing wire protocol through this server's explicit owner."""
 
     server: "RunnerServer"
+    _domain_errors = (
+        RunnerError,
+        SkillStoreError,
+        ArtifactError,
+        AuthError,
+        ProviderConnectionError,
+    )
 
     def do_GET(self):
         """Authenticate and serve the existing metadata and retained-run read routes."""
@@ -92,16 +103,8 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
             else:
                 raise RunnerError("unknown_endpoint")
             self._reply(200, result)
-        except (RunnerError, ValueError, OSError) as exc:
-            category = str(exc)
-            code = (
-                409
-                if category == "request_identity_conflict"
-                else 400 if category == "invalid_request_id" else 404
-            )
-            self._reply(
-                code, {"status": "failed", "error_category": category}, failure=exc
-            )
+        except (ValueError, OSError) as exc:
+            self._reply_exception(exc, lookup=True)
 
     def do_POST(self):
         """Authenticate and handle the existing request protocol, preserving wire errors."""
@@ -205,79 +208,46 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
                 )
             )
             self._reply(code, result)
-        except (
-            RunnerError,
-            SkillStoreError,
-            ArtifactError,
-            KeyError,
-            ValueError,
-            OSError,
-        ) as exc:
-            self._reply(
-                409 if str(exc) == "request_identity_conflict" else 400,
-                {"status": "failed", "error_category": str(exc)},
-                failure=exc,
-            )
+        except (KeyError, ValueError, OSError) as exc:
+            self._reply_exception(exc)
         finally:
             if mcp_access is not None:
                 self.server.runner.release_mcp(parts[2], expected=mcp_access)
             if response_gate is not None:
                 response_gate.set()
 
+    def log_request(self, code="-", size="-"):
+        """Log access status without a request line, path, query, or headers."""
+        method = self.command if self.command in ("GET", "POST") else "other"
+        logging.getLogger(__name__).debug(
+            "Runner access: method=%s status=%s", method, code
+        )
+
+    def send_error(self, code, message=None, explain=None):
+        """Use standard HTTP parser errors without echoing the supplied input."""
+        super().send_error(code)
+
+    def _reply_exception(self, failure, *, lookup=False):
+        """Keep known lookup and conflict statuses while projecting typed codes only."""
+        category = (
+            RunnerDiagnostics.safe_code(failure.code, RunnerDiagnostics.known_codes)
+            if isinstance(failure, self._domain_errors)
+            else None
+        )
+        if category == "request_identity_conflict":
+            code = 409
+        elif lookup and category != "invalid_request_id":
+            code = 404
+        else:
+            code = 400
+        self._reply(
+            code, {"status": "failed", "error_category": category}, failure=failure
+        )
+
     def _reply(self, code: int, value: dict, *, failure=None):
         """Serialize the response using the existing JSON status and content length."""
         if code >= 400:
-            category = (
-                RunnerDiagnostics.safe_code(
-                    value.get("error_category"), RunnerDiagnostics.known_codes
-                )
-                or "runner_unclassified_failure"
-            )
-            family = (
-                "os_error"
-                if isinstance(failure, OSError)
-                else (
-                    "missing_field"
-                    if isinstance(failure, KeyError)
-                    else (
-                        "domain_error"
-                        if isinstance(
-                            failure, (RunnerError, SkillStoreError, ArtifactError)
-                        )
-                        else (
-                            "validation_error"
-                            if isinstance(failure, ValueError)
-                            else "protocol_failure"
-                        )
-                    )
-                )
-            )
-            number = getattr(failure, "errno", None)
-            diagnostics = RunnerDiagnostics.from_payload(
-                {
-                    "diagnostic_id": str(uuid4()),
-                    "stage": (
-                        (
-                            "runner_lookup"
-                            if self.path.startswith(("/v1/requests/", "/v1/runs/"))
-                            else "runner_http"
-                        )
-                        if self.command == "GET"
-                        else (
-                            "runner_request"
-                            if failure is not None or code < 500
-                            else "runner_execution"
-                        )
-                    ),
-                    "failure_kind": family,
-                    "errno": number,
-                    "runner_code": RunnerDiagnostics.safe_code(
-                        getattr(failure, "code", None), RunnerDiagnostics.known_codes
-                    )
-                    or category,
-                },
-                http_status=code,
-            ).to_payload()
+            error = self._public_failure(code, value.get("error_category"), failure)
             # Expected lookup misses during cancellation polling are not warnings.
             logger = logging.getLogger(__name__)
             emit = (
@@ -285,14 +255,74 @@ class RunnerRequestHandler(BaseHTTPRequestHandler):
                 if self.command == "GET" and code == 404
                 else logger.warning
             )
-            emit("Runner failure: %s", json.dumps(diagnostics, sort_keys=True))
-            value = {**value, "runner_diagnostics": diagnostics}
+            emit(
+                "Runner failure: %s (%s)",
+                json.dumps(error.diagnostics, sort_keys=True),
+                error.description,
+            )
+            value = {
+                **value,
+                "error_category": error.code,
+                "runner_diagnostics": error.diagnostics,
+            }
         data = json.dumps(value).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _public_failure(self, code: int, category, failure) -> SafeError:
+        """Share a public error without serializing exception text or inferring dispatch."""
+        category = (
+            RunnerDiagnostics.safe_code(category, RunnerDiagnostics.known_codes)
+            or "runner_unclassified_failure"
+        )
+        if isinstance(failure, self._domain_errors):
+            family = "domain_error"
+        elif isinstance(failure, OSError):
+            family = "os_error"
+        elif isinstance(failure, KeyError):
+            family = "missing_field"
+        elif isinstance(failure, ValueError):
+            family = "validation_error"
+        else:
+            family = "protocol_failure"
+
+        if self.command == "GET":
+            stage = (
+                "runner_lookup"
+                if self.path.startswith(("/v1/requests/", "/v1/runs/"))
+                else "runner_http"
+            )
+        else:
+            stage = (
+                "runner_request"
+                if failure is not None or code < 500
+                else "runner_execution"
+            )
+        diagnostics = RunnerDiagnostics.from_payload(
+            {
+                "diagnostic_id": str(uuid4()),
+                "stage": stage,
+                "failure_kind": family,
+                "errno": getattr(failure, "errno", None),
+                "runner_code": (
+                    RunnerDiagnostics.safe_code(
+                        failure.code, RunnerDiagnostics.known_codes
+                    )
+                    if isinstance(failure, self._domain_errors)
+                    else None
+                )
+                or category,
+            },
+            http_status=code,
+        ).to_payload()
+        return SafeError(
+            code=category,
+            description="The runner reported a failure.",
+            diagnostics=diagnostics,
+        )
 
     def _body(self):
         """Read a bounded JSON body after validating its media type and declared size."""
