@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from laomedo.agents.activity.redaction.utils import sanitized
 from laomedo.agents.agents.opencode.activity.models import OpenCodeTokenUsage
 
 
@@ -152,10 +154,10 @@ class NativeHistory(BaseModel):
         ]
 
     def record_fields(self, baseline: "NativeHistory | None") -> dict:
-        """Preserve the provider's public record fields from this attempt's native data."""
+        """Project safe observations from native data for the persisted public run."""
         messages = self.attempt_messages(self.root_id, baseline)
         recent = NativeExport(info=self.sessions[self.root_id].info, messages=messages)
-        fields = {"tools": recent.tool_calls()}
+        fields = {"tools": sanitized(recent.tool_calls())}
         message = next(
             (
                 message
@@ -170,10 +172,13 @@ class NativeHistory(BaseModel):
                 native_turn_id=terminal["id"], usage=self.attempt_usage(baseline)
             )
             fields["answer"] = (
-                "\n".join(
-                    part["text"]
-                    for part in message["parts"]
-                    if part.get("type") == "text" and isinstance(part.get("text"), str)
+                sanitized(
+                    "\n".join(
+                        part["text"]
+                        for part in message["parts"]
+                        if part.get("type") == "text"
+                        and isinstance(part.get("text"), str)
+                    )
                 )
                 if not terminal.get("error")
                 and terminal.get("time", {}).get("completed")

@@ -75,6 +75,18 @@ Literal projector input/output cases live in
 check their exact projections and serialization. These are internal compatibility
 controls, not a working graph demonstration or live provider acceptance.
 
+## Retained provider diagnostics
+
+`redaction/utils.py` projects provider observations through the shared Agent
+Anvil redactor before serialization. Activity receipts keep the app's lowercase
+marker and public content links. The OpenCode session and tool-state objects
+remain traversable so projection can recover their identities and metadata.
+Scalar OAuth state, credential values and recognized authentication URLs are
+redacted. Provider-specific exact-value launch capability masking remains with
+the runner and happens before shared redaction. The compatibility settings module
+remains available to historical ownership mappings. Current writers use the shared
+package for credential key recognition.
+
 ## Normalized provider read boundary
 
 BaseAgent.read_activity returns ActivityPage and append-only ActivityRecord values.

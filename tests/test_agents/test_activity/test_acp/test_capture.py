@@ -10,6 +10,56 @@ from laomedo.agents.agents.codex.activity.projection import project
 
 
 class AcpCaptureTests(unittest.TestCase):
+    def test_persisted_receipts_exclude_auth_sentinels_and_keep_projected_output(self):
+        """Exercise the actual receipt sink and its display projection."""
+        with tempfile.TemporaryDirectory() as private:
+            root = Path(private)
+            capture = AcpCapture(root, "attempt")
+            capture.begin("session", "Inspect the repository")
+            capture.update(
+                "session",
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {
+                        "type": "text",
+                        "text": "Result: https://example.invalid/report "
+                        "callback=https://example.invalid/callback?code=callback-sentinel "
+                        "device_code=device-sentinel",
+                    },
+                    "metadata": {
+                        "cookie": "cookie-sentinel",
+                        "state": "oauth-state-sentinel",
+                        "status": 429,
+                    },
+                },
+            )
+            capture.finish("session", "completed")
+            journal = (root / "activity-events.jsonl").read_text(encoding="utf-8")
+            self.assertNotIn("sentinel", journal)
+            receipts = [json.loads(line) for line in journal.splitlines()]
+            update = next(
+                row["event"]["params"]["update"]
+                for row in receipts
+                if row["event"]["method"] == "acp/sessionUpdate"
+            )
+            self.assertEqual(
+                update["metadata"],
+                {"cookie": "[redacted]", "state": "[redacted]", "status": 429},
+            )
+            records = [
+                {"raw": row["event"], "received_at": row["received_at"]}
+                for row in receipts
+            ]
+            projected = project(records, root_thread="session").to_payload()
+            items = [
+                row["item"]["text"]
+                for row in projected["items"]
+                if row["item"].get("type") == "agentMessage"
+            ]
+            self.assertEqual(len(items), 1)
+            self.assertIn("Result: https://example.invalid/report", items[0])
+            self.assertNotIn("sentinel", json.dumps(projected))
+
     def test_long_text_and_reasoning_retain_raw_chunks_with_linear_display_storage(
         self,
     ):

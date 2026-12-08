@@ -21,17 +21,21 @@ resume, status, cancel and request-lookup meanings. Extraction is not a protocol
 Readiness, execution outcome and cleanup are distinct. Async acknowledgement is
 not completion; uncertain transport must be reconciled by existing identity.
 
-Failed responses add an optional `runner_diagnostics` envelope, without changing
-status or existing response fields. It contains HTTP status, a safe category,
-fixed stage/failure kind and numeric OS errno when available. A fresh diagnostic
-UUID correlates the response with its structured host log, even before a run
-exists. Expected GET lookup 404s log at debug; other failures log warnings.
-Paths, request bodies, credentials, raw exception text and tracebacks are excluded
-from diagnostics. Existing raw wire exception fields are not newly copied into
-graph diagnostics. Log records say failure, not refusal, because an execution
-failure need not imply that nothing ran.
+Failed responses carry the existing `runner_diagnostics` envelope and HTTP
+status. `RunnerRequestHandler` owns the boundary and translates admitted machine
+codes and structured observations through Agent Anvil's `SafeError`. The app's
+`RunnerDiagnostics` still owns the wire schema and category rules. Known and
+bounded future typed domain codes remain available. Unclassified exceptions use
+`runner_unclassified_failure`.
 
-Wrappers pass the exception as private context to `_reply()`. A safe original
-domain `code` and numeric errno survive even when the public error category is
-mapped to a more general service error. Domain errors are classified before
-their generic `ValueError` base; raw exception messages remain excluded.
+The envelope holds a host-generated diagnostic UUID, HTTP status, safe category,
+fixed stage and failure kind, and numeric OS errno when available. The response
+and its structured host log share the diagnostic UUID. Expected GET lookup
+404s log at debug. Other failures log warnings. Access logs report the request
+method and status without request targets. Private exception observations,
+untyped exception text, paths, request bodies and credentials stay outside the
+failure projection.
+
+The shared error represents an unknown execution outcome unless the caller
+has authoritative evidence. Existing application recovery uses the retained
+run or operation identity. The HTTP handler does not initiate a new attempt.
