@@ -92,6 +92,16 @@ def apply_profiles(checkout: Path, source: Path):
     auth_text = auth_text.replace(
         auth_anchor, "      <ProfileSessionSync />\n" + auth_anchor
     )
+    app_init = frontend / "pages/AppInitPage/index.tsx"
+    app_init_text = app_init.read_text(encoding="utf-8")
+    session_user_anchor = "      setUserData(sessionData.user);\n"
+    if app_init_text.count(session_user_anchor) != 1:
+        raise SystemExit("profile_app_init_session_anchor_missing")
+    app_init_text = app_init_text.replace(
+        session_user_anchor,
+        session_user_anchor
+        + "      useAuthStore.getState().setUserData(sessionData.user);\n",
+    )
     password_gate = (
         frontend / "customization/components/custom-settings-password-form-gate.tsx"
     )
@@ -151,6 +161,7 @@ def apply_profiles(checkout: Path, source: Path):
         (header, header_text),
         (logout, logout_text),
         (auth_context, auth_text),
+        (app_init, app_init_text),
         (password_gate, gate_text),
         (general, general_text),
         (empty_page, empty_text),

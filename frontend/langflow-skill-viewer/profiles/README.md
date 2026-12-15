@@ -6,6 +6,9 @@ call it before dispatch; GETs, other services and ordinary backends retain their
 existing behavior. A profile change, missing lease or uncertain capability
 refuses dispatch without replaying a mutation. Proofs remain request-local;
 neither native cookies nor provider credentials are read by this helper.
+The app initializer publishes the validated session user to the native auth
+store before marking the browser authenticated. The graph adapters can then
+bind requests to that profile after a full navigation, including a GitHub return.
 The same guard covers workflow preparation. For actual workflow POSTs, both
 native transports then call the GitHub-owned run approval adapter with the exact
 body and request-local admission. Preparation cannot recursively prepare itself.

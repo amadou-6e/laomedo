@@ -33,10 +33,23 @@ class ProfileOverlayTests(unittest.TestCase):
             "components/core/appHeaderComponent/components/HeaderMenu/index.tsx": 'export const HeaderMenuItemButton = ({ icon = "", onClick, children }) => (\n    onClick={onClick}\n',
             "controllers/API/queries/auth/use-post-logout.ts": 'console.error(error);\n    if (autoLogin) {\napi.post(`${getURL("LOGOUT")}`)\n',
             "contexts/authContext.tsx": "      {children}\n",
+            "pages/AppInitPage/index.tsx": "      setUserData(sessionData.user);\n      setIsAuthenticated(true);\n",
             "customization/components/custom-settings-password-form-gate.tsx": "  return <>{children}</>;\n",
             "pages/SettingsPage/pages/GeneralPage/index.tsx": "          <ProfilePictureFormComponent\n            userData={userData}\n          />\n",
             "pages/MainPage/pages/empty-page.tsx": "  const handleUserTrack = (key: string) => () => {\n",
-            "controllers/API/api.tsx": 'import * as fetchIntercept from "fetch-intercept";\n      request: (url, config) => {\n        if (!isExternalURL(url)) {\n          if (customShouldSkipAuthRefresh(error)) {\n          checkDuplicateRequestAndStoreRequest(config);\n        const currentOrigin = window.location.origin;\n',
+            "controllers/API/api.tsx": (
+                'import * as fetchIntercept from "fetch-intercept";\n'
+                "      request: (url, config) => {\n"
+                "        if (!isExternalURL(url)) {\n"
+                "        return [url, config];\n      },\n    });\n"
+                "        const controller = new AbortController();\n"
+                "          checkDuplicateRequestAndStoreRequest(config);\n"
+                "        const currentOrigin = window.location.origin;\n"
+                "          signal: controller.signal,\n"
+                "        setHealthCheckTimeout(null);\n"
+                "      async (error: AxiosError) => {\n"
+                "          if (customShouldSkipAuthRefresh(error)) {\n"
+            ),
             "controllers/API/services/request-processor.ts": "  if (!axios.isAxiosError(error) || axios.isCancel(error)) return false;\n",
         }
         for relative, text in self.inputs.items():
@@ -47,6 +60,7 @@ class ProfileOverlayTests(unittest.TestCase):
     def test_missing_late_anchor_preserves_every_file_and_adds_no_profile_assets(self):
         for relative, code in (
             ("contexts/authContext.tsx", "profile_auth_context_anchor_missing"),
+            ("pages/AppInitPage/index.tsx", "profile_app_init_session_anchor_missing"),
             (
                 "customization/components/custom-settings-password-form-gate.tsx",
                 "profile_password_gate_anchor_missing",
@@ -100,6 +114,12 @@ class ProfileOverlayTests(unittest.TestCase):
         self.assertIn(
             "<ProfileSessionSync />",
             (self.frontend / "contexts/authContext.tsx").read_text(),
+        )
+        self.assertIn(
+            "setUserData(sessionData.user);\n"
+            "      useAuthStore.getState().setUserData(sessionData.user);\n"
+            "      setIsAuthenticated(true);",
+            (self.frontend / "pages/AppInitPage/index.tsx").read_text(),
         )
         self.assertEqual(
             (self.frontend / "components/laomedoProfiles/Profile.tsx").read_bytes(),
