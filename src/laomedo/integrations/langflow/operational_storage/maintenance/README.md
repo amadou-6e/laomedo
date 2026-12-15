@@ -67,12 +67,29 @@ migration, real-account acceptance, service exclusion or power-loss durability.
 
 ## Installation inspection core (injected catalog)
 
-Read-only admission of one SQLite installation against a trusted, injected
-catalog. It serves the later concrete preservation report. It is not apply code
-and changes no journal, marker or startup behavior. There is **no** production
-catalog, catalog builder or loader, caller, CLI or personal run in this block. A
-reviewed pinned-native bootstrap artifact (catalog) and an explicit secret/config
-classification are prerequisites before any admitted result is relied on.
+Read-only admission of one SQLite installation against a trusted catalog.
+`NativeInstallationInspection` in `native.py` opens the packaged public
+`native_catalog.json` metadata and verifies its SHA-256, native revision, and
+store ownership. The catalog is the schema-only projection of the two sealed
+native Linux bootstrap observations. It contains no installation rows.
+The native inspector's policy names every field in each classified table and
+verifies those names against the already matched schema. SQL returns only
+aggregate counts when checking structured configuration. In particular,
+passwords, API keys, and provider credentials in known identity fields remain
+opaque in the identity database. A table without a policy still refuses when
+populated. There is no migration CLI or activation from startup in this block.
+
+The identity policies cover native user opt-ins, API keys, credential and generic
+variables, deployment provider accounts, the native role and provider policy
+tables, and the SSO policy singleton. The native model declarations at
+`NATIVE_SOURCE_REVISION` define these field names and JSON types. Known profile
+and provider credentials are retained without decryption or retrieval.
+The operational rules currently cover folders with empty authentication, empty
+private workflows, trace summaries, and plain messages with no structured
+properties, content blocks or session metadata. Message text remains opaque
+history. Saved nodes, resumable checkpoints, and richer history payloads still
+require their own policies. Retained
+declared and semantic incoming references still refuse before field checks.
 
 ### Objects (`models.py`)
 

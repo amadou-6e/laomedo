@@ -81,7 +81,7 @@ class InstallationInspection:
         }
         populated = {name for name, rows in counts.items() if rows}
         stores = self.catalog.operational_tables | self.catalog.identity_tables
-        if populated & (stores - self.catalog.classified_tables):
+        if not self._configuration_classified(connection, populated & stores):
             return InspectionReport.refused(
                 InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
             )
@@ -91,6 +91,10 @@ class InstallationInspection:
                 InspectionRefusal.UNSUPPORTED_POPULATED_TABLE
             )
         return InspectionReport.admitted(counts)
+
+    def _configuration_classified(self, connection, tables: set[str]) -> bool:
+        """Check the populated store tables against the caller's classification."""
+        return tables <= self.catalog.classified_tables
 
     def _inventory(self, connection) -> InspectionRefusal | None:
         """Check schema rows and grouped foreign keys against the pinned catalog."""

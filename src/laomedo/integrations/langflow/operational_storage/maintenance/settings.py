@@ -10,6 +10,10 @@ SNAPSHOT_SCHEMA = "source_snapshot"
 # Installation inspection: pinned native source and its single migration head.
 NATIVE_SOURCE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"
 NATIVE_MIGRATION_HEAD = "386662af02e9"
+NATIVE_CATALOG_SHA256 = (
+    "4b26598da1dbbe3515e52ab367a06999bd4bded7912be3f8365d9242de2676d5"
+)
+NATIVE_CATALOG_BYTES = 69091
 VERSION_TABLE = "alembic_version"
 VERSION_COLUMN = "version_num"
 PROJECT_TABLE = "folder"
