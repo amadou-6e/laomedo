@@ -150,6 +150,93 @@ class DatabasePreparationTests(unittest.TestCase):
         self.assertEqual(sidecar.read_bytes(), b"fixture")
         self.assertEqual(database.read_bytes(), before)
 
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance cutover")
+    def test_operator_completes_new_cutover_without_releasing_startup(self):
+        database = self._install_legacy_fixture()
+        original_info = database.stat()
+        key = database.with_name("secret_key")
+        key_bytes = key.read_bytes()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "INSERT INTO user(id,username,password,store_api_key,is_active,"
+                "is_superuser,create_at,updated_at) VALUES (?,?,?,?,1,0,?,?)",
+                (
+                    "owner",
+                    "fixture",
+                    "profile hash",
+                    "fixture key",
+                    "2026-01-01",
+                    "2026-01-01",
+                ),
+            )
+            connection.execute(
+                "INSERT INTO flow(id,name,data,user_id) VALUES (?,?,?,?)",
+                ("flow", "Fixture flow", "{}", "owner"),
+            )
+            connection.execute(
+                "INSERT INTO message(id,timestamp,sender,sender_name,session_id,text,flow_id,user_id) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    "message",
+                    "2026-01-01",
+                    "Machine",
+                    "Fixture",
+                    "run",
+                    "Fixture history",
+                    "flow",
+                    "owner",
+                ),
+            )
+        original = database.read_bytes()
+        operator = MaintenanceInspection(self.root)
+        prepare = DatabasePreparation.prepare
+
+        def verify_exclusion(preparation, *args, **kwargs):
+            report = prepare(preparation, *args, **kwargs)
+            with self.assertRaises(OSError):
+                database.read_bytes()
+            return report
+
+        with patch.object(
+            DatabasePreparation, "prepare", autospec=True, side_effect=verify_exclusion
+        ):
+            self.assertEqual(operator.run_cutover(self.operation_id).status, "admitted")
+        self.assertTrue(os.path.samestat(original_info, database.stat()))
+        self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), original)
+        self.assertEqual(key.read_bytes(), key_bytes)
+        self.assertIs(operator.status(self.operation_id), MaintenancePhase.COMPLETED)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.root)
+        with self.assertRaises(MaintenanceError):
+            operator.run_cutover(self.operation_id)
+        with (
+            closing(
+                sqlite3.connect(database.as_uri() + "?immutable=1", uri=True)
+            ) as identity,
+            closing(
+                sqlite3.connect(
+                    (self.root / "operations" / "flow.db").as_uri() + "?immutable=1",
+                    uri=True,
+                )
+            ) as operations,
+        ):
+            self.assertEqual(
+                identity.execute(
+                    "SELECT id,password,store_api_key FROM user"
+                ).fetchall(),
+                [("owner", "profile hash", "fixture key")],
+            )
+            self.assertEqual(identity.execute("SELECT id FROM flow").fetchall(), [])
+            self.assertEqual(identity.execute("SELECT id FROM message").fetchall(), [])
+            self.assertEqual(
+                operations.execute("SELECT id,user_id FROM flow").fetchall(),
+                [("flow", "owner")],
+            )
+            self.assertEqual(
+                operations.execute("SELECT id,flow_id,text FROM message").fetchall(),
+                [("message", "flow", "Fixture history")],
+            )
+
     @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
     def test_operator_stages_backup_without_replacing_installed_state(self):
         database = self._install_legacy_fixture()

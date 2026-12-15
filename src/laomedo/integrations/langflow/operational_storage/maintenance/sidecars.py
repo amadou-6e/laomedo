@@ -59,13 +59,14 @@ class SidecarCustody:
     def __init__(self, journal: MaintenanceJournal) -> None:
         self.journal = journal
 
-    def bind(self, operation_id: UUID) -> None:
+    def bind(self, operation_id: UUID, *, require_absent: bool = False) -> None:
         """Record existing sidecars and privately staged empty guards once.
 
         The caller has stopped both stores and excludes writers, mapping
         changes and name changes throughout. The caller creates and flushes each empty
         staged file privately before binding. No installed name is moved by
-        this step.
+        this step. A fresh cold preparation requires every installed name to
+        remain vacant.
         """
         try:
             record, directory = self._operation(operation_id)
@@ -83,6 +84,10 @@ class SidecarCustody:
                     self._bind_slot(directory, slot) for slot in SidecarSlot
                 ),
             )
+            if require_absent and any(
+                binding.original is not None for binding in manifest.bindings
+            ):
+                raise MaintenanceError()
             if self.journal.read(operation_id) != record:
                 raise MaintenanceError()
             fence.require_published(operation_id)

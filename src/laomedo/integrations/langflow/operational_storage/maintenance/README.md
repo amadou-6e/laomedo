@@ -87,6 +87,15 @@ maintenance intent.
 
 ## Observation after publication stops
 
+`MaintenanceInspection.run_cutover` assembles a fresh preparation and cutover
+under one broker lock and native Windows file-custody scope. It accepts a
+previously admitted cold installation and a new operation ID. It refuses an
+already pending operation and never adopts an auxiliary file that appears
+after preparation. A successful call records `COMPLETED` with startup still
+blocked. A separate recovery path is required for an earlier preparation or
+interruption. This entry is exercised on disposable installations and is not
+wired to the installed CLI.
+
 `DatabaseCutover` publishes the held operations stage without replacement and
 rewrites the held original identity file using the verified truncate-and-copy
 method. The caller must keep both database handles and the affected directories

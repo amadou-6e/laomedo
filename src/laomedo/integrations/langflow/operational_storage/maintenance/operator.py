@@ -11,6 +11,7 @@ from uuid import UUID
 
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
 from laomedo.host.private_state.utils import (
+    prepare_private_directory,
     validate_private_path,
     verify_private_directory,
 )
@@ -20,6 +21,9 @@ from laomedo.integrations.langflow.local_profiles.settings import (
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
     ColdDatabaseBackup,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.cutover import (
+    DatabaseCutover,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
@@ -42,6 +46,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.native import
 from laomedo.integrations.langflow.operational_storage.maintenance.preparation import (
     DatabasePreparation,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.recovery import (
     DatabaseRecovery,
 )
@@ -60,6 +67,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarObservation,
     SidecarSlot,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -146,6 +156,88 @@ class MaintenanceInspection:
             checked_file(marker_path, marker)
             checked_file(key_path, key)
             self._verify_legacy_layout()
+        return report
+
+    def run_cutover(self, operation_id: UUID) -> InspectionReport:
+        """Run a new cutover under continuous custody of an admitted cold root.
+
+        This entry requires a stopped installation with independent mapping
+        exclusion. It does not resume a standalone preparation or permit startup.
+        """
+        policy = self._permission_policy()
+        verify_private_directory(self.root, policy=policy)
+        journal = MaintenanceJournal(self.root, policy)
+        identity_path = self.root / "langflow" / "flow.db"
+        marker_path = self.root / PROFILE_RUNTIME_MARKER_NAME
+        key_path = identity_path.with_name("secret_key")
+        with (
+            self._broker_lock(),
+            WindowsFileAccess.hold_directory(self.root),
+            WindowsFileAccess.hold_directory(identity_path.parent),
+            WindowsFileAccess.open(identity_path, writable=True) as identity,
+            WindowsFileAccess.open(key_path, allow_readers=True) as key,
+            ExitStack() as held,
+        ):
+            expected_marker = self._legacy_marker()
+            with (
+                WindowsFileAccess.open(marker_path, allow_readers=True) as marker,
+                WindowsFileAccess.readonly_view(identity) as source,
+            ):
+                if marker.read(MAX_RECORD_BYTES + 1) != expected_marker:
+                    raise MaintenanceError()
+                report = DatabasePreparation(journal).prepare(
+                    operation_id,
+                    source,
+                    identity_rewrite_method=IdentityRewriteMethod.TRUNCATE_AND_COPY,
+                    profile_files=(marker, key),
+                )
+                if report.status == "refused":
+                    return report
+
+            self._verify_legacy_layout()
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            operations_root = self.root / "operations"
+            prepare_private_directory(operations_root, policy=policy)
+            for path in (directory.parent, directory, operations_root):
+                held.enter_context(WindowsFileAccess.hold_directory(path))
+            operations = held.enter_context(
+                WindowsFileAccess.open(
+                    directory / OPERATIONS_STAGE_NAME, allow_rename=True
+                )
+            )
+            ProfileMarkerTransition(journal).publish(operation_id)
+            held.enter_context(WindowsFileAccess.open(marker_path, allow_readers=True))
+            guards = {}
+            for slot in SidecarSlot:
+                guard = held.enter_context(
+                    WindowsFileAccess.open(
+                        slot.staged(directory),
+                        writable=True,
+                        allow_rename=True,
+                        create=True,
+                    )
+                )
+                os.fsync(guard.fileno())
+                guards[slot] = guard
+            custody = SidecarCustody(journal)
+            custody.bind(operation_id, require_absent=True)
+            record = journal.read(operation_id)
+            for slot in (
+                SidecarSlot.OPERATIONS_WAL,
+                SidecarSlot.OPERATIONS_SHM,
+                SidecarSlot.OPERATIONS_JOURNAL,
+            ):
+                record = custody.publish_guard(record, slot, guards[slot])
+            cutover = DatabaseCutover(journal)
+            record = cutover.publish_operations(record, identity, operations)
+            for slot in (
+                SidecarSlot.IDENTITY_WAL,
+                SidecarSlot.IDENTITY_SHM,
+                SidecarSlot.IDENTITY_JOURNAL,
+            ):
+                record = custody.publish_guard(record, slot, guards[slot])
+            record = cutover.rewrite_identity(record, identity, operations)
+            cutover.finish(record, identity, operations, guards)
         return report
 
     def abandon_preparation(self, operation_id: UUID) -> MaintenancePhase:

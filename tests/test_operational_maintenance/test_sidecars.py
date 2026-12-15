@@ -130,6 +130,17 @@ class SidecarCustodyTests(unittest.TestCase):
             publish_record(path, "unexpected", replace=False)
         self.assertEqual(path.read_bytes(), content)
 
+    def test_fresh_binding_refuses_a_sidecar_that_appears_after_preparation(self):
+        live = SidecarSlot.OPERATIONS_WAL.installed(self.fixture.root)
+        live.write_bytes(b"late fixture WAL")
+        with self.assertRaises(MaintenanceError):
+            self.custody.bind(self.fixture.operation_id, require_absent=True)
+        self.assertEqual(live.read_bytes(), b"late fixture WAL")
+        self.assertFalse((self.directory / SIDECAR_MANIFEST_NAME).exists())
+        self.assertEqual(
+            self.fixture.journal.read(self.fixture.operation_id), self.fixture.record
+        )
+
     @unittest.skipUnless(os.name == "nt", "Windows held-file publication")
     def test_native_publication_archives_original_and_moves_the_exact_guard(self):
         slot = SidecarSlot.OPERATIONS_WAL
