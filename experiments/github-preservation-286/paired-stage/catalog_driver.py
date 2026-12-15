@@ -57,7 +57,12 @@ class PairedStageFixture:
         case = "invalid"
         try:
             guard.install()
-            if len(sys.argv) != 2 or sys.argv[1] not in ("paired", "incoming"):
+            if len(sys.argv) != 2 or sys.argv[1] not in (
+                "paired",
+                "incoming",
+                "share-flow",
+                "share-project",
+            ):
                 raise ValueError()
             case = sys.argv[1]
             phase = "bootstrap"
@@ -70,7 +75,7 @@ class PairedStageFixture:
             backup = overlay["backup"]
             stage = overlay["stage"]
             phase = "seed"
-            cls.seed(case == "incoming")
+            cls.seed(case)
             phase = "admission"
             supported = frozenset(expected.seeded_tables) | {
                 "user",
@@ -92,7 +97,7 @@ class PairedStageFixture:
             )
             with closing(cls.connect(cls.ORIGINAL, "ro")) as original:
                 admission = InstallationInspection(catalog).inspect(original)
-            if case == "incoming":
+            if case != "paired":
                 if (
                     admission.refusal
                     is not InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
@@ -188,7 +193,7 @@ class PairedStageFixture:
             backup.copy(original, output)
 
     @classmethod
-    def seed(cls, incoming: bool) -> None:
+    def seed(cls, case: str) -> None:
         """Seed exactly the public test records and cold-close before the backup."""
         with closing(cls.connect(cls.ORIGINAL, "rw")) as conn:
             if conn.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
@@ -227,11 +232,20 @@ class PairedStageFixture:
                 "flow_id) VALUES (?,?, 'OK', ?,42,3,?)",
                 (cls.TRACE, "fixture-run", cls.STAMP, cls.FLOW),
             )
-            if incoming:
+            if case == "incoming":
                 conn.execute(
                     "INSERT INTO flow_version(id,flow_id,user_id,data,version_number) "
                     "VALUES (?,?,?,?,1)",
                     (cls.VERSION, cls.FLOW, cls.USER, cls.FLOW_DATA),
+                )
+            if case.startswith("share-"):
+                resource = case.removeprefix("share-")
+                resource_id = cls.FLOW if resource == "flow" else cls.FOLDER
+                conn.execute(
+                    "INSERT INTO authz_share(id,resource_type,resource_id,scope,"
+                    "permission_level,created_by,created_at) VALUES (?,?,?,'private',"
+                    "'read',?,?)",
+                    (cls.VERSION, resource, resource_id, cls.USER, cls.STAMP),
                 )
             if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ValueError()
