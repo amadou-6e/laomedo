@@ -140,7 +140,11 @@ class MaintenanceTests(unittest.TestCase):
             self.journal.read(uuid4())
         path = self.root / DIRECTORY_NAME / str(self.operation_id) / JOURNAL_NAME
         original = path.read_bytes()
-        for contents in (b"{}", b'{"version":2}', b"x" * (MAX_RECORD_BYTES + 1)):
+        fields = json.loads(original)
+        future_record = json.dumps({**fields, "version": 999}).encode()
+        del fields["version"]
+        missing_version = json.dumps(fields).encode()
+        for contents in (missing_version, future_record, b"x" * (MAX_RECORD_BYTES + 1)):
             path.write_bytes(contents)
             with self.assertRaises(MaintenanceError):
                 self.journal.read(self.operation_id)
@@ -150,6 +154,49 @@ class MaintenanceTests(unittest.TestCase):
             MaintenanceRecord.model_validate_json(
                 original[:-1] + b',"token":"forbidden"}'
             )
+
+    def test_publication_requires_rollback_custody_and_a_pending_checkpoint(self):
+        record = self.journal.begin(self.operation_id)
+        for phase in (
+            MaintenancePhase.BACKED_UP,
+            MaintenancePhase.STAGED,
+            MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+            MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+        ):
+            record = self.journal.advance(record, phase)
+        for archived, pending, applied in (
+            (
+                MaintenancePhase.OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED,
+                MaintenancePhase.OPERATIONS_PUBLICATION_PENDING,
+                MaintenancePhase.OPERATIONS_PUBLISHED,
+            ),
+            (
+                MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED,
+                MaintenancePhase.IDENTITY_REWRITE_PENDING,
+                MaintenancePhase.IDENTITY_REWRITTEN,
+            ),
+        ):
+            with self.assertRaises(MaintenanceError):
+                self.journal.advance(record, pending)
+            record = self.journal.advance(record, archived)
+            with self.assertRaises(MaintenanceError):
+                self.journal.advance(record, applied)
+            record = self.journal.advance(record, pending)
+            self.assertEqual(self.journal.read(self.operation_id), record)
+            with self.assertRaises(MaintenanceError):
+                assert_startable(self.root)
+            record = self.journal.advance(record, applied)
+            if applied is MaintenancePhase.OPERATIONS_PUBLISHED:
+                record = self.journal.advance(
+                    record, MaintenancePhase.IDENTITY_WAL_ARCHIVED
+                )
+                record = self.journal.advance(
+                    record, MaintenancePhase.IDENTITY_SHM_ARCHIVED
+                )
+        self.assertEqual(
+            self.journal.advance(record, MaintenancePhase.VERIFIED).phase,
+            MaintenancePhase.VERIFIED,
+        )
 
     def test_missing_journal_directory_is_not_recreated_by_read(self):
         self.journal.begin(self.operation_id)

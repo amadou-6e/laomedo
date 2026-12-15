@@ -46,7 +46,7 @@ class MaintenanceJournal:
     def begin(self, operation_id: UUID) -> MaintenanceRecord:
         """Flush exclusive intent first; never clear it after partial preparation."""
         try:
-            intent = MaintenanceIntent(operation_id=operation_id)
+            intent = MaintenanceIntent(version=2, operation_id=operation_id)
             self._admit_root()
             with (self.root / PENDING_NAME).open("xb") as handle:
                 handle.write(intent.model_dump_json().encode("utf-8"))
@@ -62,7 +62,9 @@ class MaintenanceJournal:
                     raise MaintenanceError()
                 prepare_private_directory(operation, policy=self.permission_policy)
                 record = MaintenanceRecord(
-                    operation_id=operation_id, phase=MaintenancePhase.INTENT
+                    version=intent.version,
+                    operation_id=operation_id,
+                    phase=MaintenancePhase.INTENT,
                 )
                 publish_record(operation / JOURNAL_NAME, record.model_dump_json())
                 return record

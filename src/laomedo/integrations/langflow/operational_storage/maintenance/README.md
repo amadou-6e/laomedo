@@ -8,10 +8,18 @@ approve an operation. There is no maintenance HTTP route or CLI in this block.
 ## Objects and outcomes (design before implementation)
 
 - `models.py`: `MaintenanceIntent` carries only protocol version and operation
-  UUID. `MaintenancePhase` names each ordered checkpoint, including separate WAL
-  and shared-memory archival before each main-file publication. `MaintenanceRecord`
+  UUID. `MaintenancePhase` names each ordered checkpoint, including custody of
+  WAL, shared memory, and rollback journals before each main-file effect. The
+  caller first records `operations_publication_pending`, then records
+  `operations_published` after publication. The identity database is rewritten
+  in place. Its `identity_rewrite_pending` phase precedes any in-place write and
+  `identity_rewritten` follows a verified rewrite. A pending phase can survive
+  an interruption with old, complete new, or unrecognized file contents. The
+  phase alone never determines which contents are present. `MaintenanceRecord`
   extends intent with one phase; `advance` accepts only its immediate successor.
   Records contain no paths, credentials, profile names, hashes or row contents.
+  Protocol version 2 defines these checkpoints. An unsupported protocol leaves
+  the startup refusal marker in place.
 - `settings.py`: fixed marker/directory/journal names and record byte ceiling.
   These are protocol values, not environment configuration or execution budgets.
 - `errors.py`: `MaintenanceError` has a stable safe code and no native diagnostic

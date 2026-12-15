@@ -32,10 +32,14 @@ class MaintenancePhase(str, Enum):
     STAGED = "staged"
     OPERATIONS_WAL_ARCHIVED = "operations_wal_archived"
     OPERATIONS_SHM_ARCHIVED = "operations_shm_archived"
+    OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED = "operations_rollback_journal_archived"
+    OPERATIONS_PUBLICATION_PENDING = "operations_publication_pending"
     OPERATIONS_PUBLISHED = "operations_published"
     IDENTITY_WAL_ARCHIVED = "identity_wal_archived"
     IDENTITY_SHM_ARCHIVED = "identity_shm_archived"
-    IDENTITY_PUBLISHED = "identity_published"
+    IDENTITY_ROLLBACK_JOURNAL_ARCHIVED = "identity_rollback_journal_archived"
+    IDENTITY_REWRITE_PENDING = "identity_rewrite_pending"
+    IDENTITY_REWRITTEN = "identity_rewritten"
     VERIFIED = "verified"
     COMPLETED = "completed"
 
@@ -47,9 +51,7 @@ class MaintenanceIntent(BaseModel):
         frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
     )
 
-    version: Literal[1] = Field(
-        default=1, description="Fixed journal protocol version."
-    )
+    version: Literal[2] = Field(description="Explicit in-place preservation protocol.")
     operation_id: UUID = Field(
         description="Exact offline operation UUID, never a user ID."
     )
@@ -68,7 +70,9 @@ class MaintenanceRecord(MaintenanceIntent):
         index = phases.index(self.phase) + 1
         if index == len(phases) or phases[index] != phase:
             raise MaintenanceError()
-        return MaintenanceRecord(operation_id=self.operation_id, phase=phase)
+        return MaintenanceRecord(
+            version=self.version, operation_id=self.operation_id, phase=phase
+        )
 
 
 class CatalogObjectType(str, Enum):
