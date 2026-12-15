@@ -86,10 +86,16 @@ class GuardRelease:
         identity: BinaryIO,
         operations: BinaryIO,
         *,
-        completed: bool = False,
+        phase: MaintenancePhase = MaintenancePhase.IDENTITY_REWRITTEN,
     ) -> SidecarObservation:
         """Read a partial release without granting authority, replaying, or clearing intent."""
         try:
+            if phase not in (
+                MaintenancePhase.IDENTITY_REWRITTEN,
+                MaintenancePhase.VERIFIED,
+                MaintenancePhase.COMPLETED,
+            ):
+                raise MaintenanceError()
             self.journal.read(operation_id)
             path = self._directory(operation_id) / GUARD_RELEASE_INTENT_NAME
             payload = read_record(path)
@@ -98,11 +104,7 @@ class GuardRelease:
                 operation_id,
                 identity,
                 operations,
-                phase=(
-                    MaintenancePhase.COMPLETED
-                    if completed
-                    else MaintenancePhase.IDENTITY_REWRITTEN
-                ),
+                phase=phase,
             )
             if recorded != current or read_record(path) != payload:
                 raise MaintenanceError()
@@ -116,8 +118,10 @@ class GuardRelease:
         identity: BinaryIO,
         operations: BinaryIO,
         guards: Mapping[SidecarSlot, BinaryIO],
+        *,
+        resume: bool = False,
     ) -> None:
-        """Release one fresh, fully held set; leave any interruption for reconciliation."""
+        """Release a fresh set or resume only an explicitly selected, recorded release."""
         try:
             operation = expected.operation_id
             if (
@@ -130,22 +134,33 @@ class GuardRelease:
             manifest_path = directory / SIDECAR_MANIFEST_NAME
             manifest_bytes = read_record(manifest_path)
             manifest = SidecarManifest.model_validate_json(manifest_bytes)
-            for binding in manifest.bindings:
-                slot = binding.slot
-                SidecarCustody.require_held(
-                    slot.installed(self.journal.root), guards[slot], binding.guard
-                )
-            self.record(operation, identity, operations)
             intent_path = directory / GUARD_RELEASE_INTENT_NAME
+            if not resume:
+                for binding in manifest.bindings:
+                    slot = binding.slot
+                    SidecarCustody.require_held(
+                        slot.installed(self.journal.root), guards[slot], binding.guard
+                    )
+                self.record(operation, identity, operations)
             with WindowsFileAccess.open(intent_path, allow_readers=True):
                 first = self.observe(operation, identity, operations)
                 if (
-                    set(first.placements.values()) != {SidecarPlacement.GUARD_LIVE}
-                    or read_record(manifest_path) != manifest_bytes
-                ):
+                    not resume
+                    and set(first.placements.values()) != {SidecarPlacement.GUARD_LIVE}
+                ) or read_record(manifest_path) != manifest_bytes:
                     raise MaintenanceError()
                 for binding in manifest.bindings:
                     slot = binding.slot
+                    path = (
+                        slot.released(directory)
+                        if first.placements[slot] is SidecarPlacement.GUARD_RELEASED
+                        else slot.installed(self.journal.root)
+                    )
+                    SidecarCustody.require_held(path, guards[slot], binding.guard)
+                for binding in manifest.bindings:
+                    slot = binding.slot
+                    if first.placements[slot] is SidecarPlacement.GUARD_RELEASED:
+                        continue
                     handle = guards[slot]
                     live = slot.installed(self.journal.root)
                     destination = slot.released(directory)

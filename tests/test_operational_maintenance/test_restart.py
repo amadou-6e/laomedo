@@ -21,6 +21,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.operator impo
     MaintenanceInspection,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    GUARD_RELEASE_INTENT_NAME,
     PENDING_NAME,
     RELEASED_INTENT_NAME,
 )
@@ -104,7 +105,7 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
 
         return CatalogAppLauncher(self.settings)
 
-    def _complete_fixture(self, *, release=True):
+    def _complete_fixture(self, *, release=True, stop_at_verified=False):
         fixture = self.fixture
         fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
         inspection = MaintenanceInspection(fixture.root)
@@ -131,7 +132,8 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
             self.assertFalse(any(fixture.manifest.parent.glob("verification-*")))
             with self.assertRaises(PermissionError), fixture.destination.open("rb"):
                 self.fail("The operations store lost its exclusive handle")
-            fixture._advance(MaintenancePhase.COMPLETED)
+            if not stop_at_verified:
+                fixture._advance(MaintenancePhase.COMPLETED)
             with self.assertRaises(MaintenanceError):
                 assert_startable(fixture.root)
         if release:
@@ -158,6 +160,63 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
             database.execute("INSERT INTO flow VALUES (1)")
         launcher.admit_state()
         self.assertEqual(launcher.catalog_marker.port, 17867)
+
+    def test_explicit_recovery_preserves_released_guard_and_pending_marker(self):
+        fixture = self.fixture
+        directory = fixture.manifest.parent
+        inspection = MaintenanceInspection(fixture.root)
+        first = SidecarSlot.OPERATIONS_WAL
+        moved = first.released(directory)
+        fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
+        with (
+            inspection._read_store("langflow") as identity,
+            inspection._read_store("operations") as operations,
+        ):
+            GuardRelease(fixture.journal).record(
+                fixture.operation_id, identity, operations
+            )
+        first.installed(fixture.root).rename(moved)
+        original_info = moved.stat()
+        intent = (directory / GUARD_RELEASE_INTENT_NAME).read_bytes()
+        self.assertIs(
+            inspection.recover_release(fixture.operation_id), MaintenancePhase.COMPLETED
+        )
+        self.assertTrue(os.path.samestat(original_info, moved.stat()))
+        self.assertEqual((directory / GUARD_RELEASE_INTENT_NAME).read_bytes(), intent)
+        for slot in SidecarSlot:
+            self.assertFalse(slot.installed(fixture.root).exists())
+            self.assertEqual(slot.released(directory).read_bytes(), b"")
+        with self.assertRaises(MaintenanceError):
+            assert_startable(fixture.root)
+        with self.assertRaises(MaintenanceError):
+            inspection.recover_release(fixture.operation_id)
+
+    def test_explicit_recovery_rechecks_verified_pair(self):
+        self._complete_fixture(release=False, stop_at_verified=True)
+        fixture = self.fixture
+        inspection = MaintenanceInspection(fixture.root)
+        content = fixture.destination.read_bytes()
+        fixture.destination.write_bytes(b"fixture unknown database")
+        with self.assertRaises(MaintenanceError):
+            inspection.recover_release(fixture.operation_id)
+        self.assertIs(
+            inspection.status(fixture.operation_id), MaintenancePhase.VERIFIED
+        )
+        fixture.destination.write_bytes(content)
+        self.assertIs(
+            inspection.recover_release(fixture.operation_id), MaintenancePhase.COMPLETED
+        )
+        with self.assertRaises(MaintenanceError):
+            assert_startable(fixture.root)
+
+    def test_recovery_refuses_missing_intent(self):
+        fixture = self.fixture
+        fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
+        with self.assertRaises(MaintenanceError):
+            MaintenanceInspection(fixture.root).recover_release(fixture.operation_id)
+        for slot in SidecarSlot:
+            self.assertTrue(slot.installed(fixture.root).is_file())
+            self.assertFalse(slot.released(fixture.manifest.parent).exists())
 
     def test_pending_or_unfinished_operation_refuses(self):
         with self.assertRaises(MaintenanceError):

@@ -266,8 +266,7 @@ class MaintenanceJournal:
         directory = self.root / DIRECTORY_NAME / str(operation)
         manifest = directory / PREPARATION_MANIFEST_NAME
         release = GuardRelease(self)
-        completed = expected.phase is MaintenancePhase.COMPLETED
-        first = release.observe(operation, identity, operations, completed=completed)
+        first = release.observe(operation, identity, operations, phase=expected.phase)
         if (
             first.phase is not expected.phase
             or first.version != expected.version
@@ -278,11 +277,23 @@ class MaintenanceJournal:
         prepared = PreparedDatabases.model_validate_json(payload)
         self._verify_released_stores(directory, prepared, operations)
         if (
-            release.observe(operation, identity, operations, completed=completed)
+            release.observe(operation, identity, operations, phase=expected.phase)
             != first
             or read_record(manifest) != payload
         ):
             raise MaintenanceError()
+
+    def complete_verified(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenanceRecord:
+        """Reverify a cutover interrupted between verification and completion."""
+        try:
+            if expected.phase is not MaintenancePhase.VERIFIED:
+                raise MaintenanceError()
+            self._verify_released_evidence(expected, identity, operations)
+            return self.advance(expected, MaintenancePhase.COMPLETED)
+        except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
+            raise MaintenanceError() from None
 
     def _verify_released_stores(
         self, directory: Path, prepared: PreparedDatabases, operations: BinaryIO

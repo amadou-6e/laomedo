@@ -141,6 +141,8 @@ class DatabaseCutover:
         identity: BinaryIO,
         operations: BinaryIO,
         guards: Mapping[SidecarSlot, BinaryIO],
+        *,
+        resume: bool = False,
     ) -> MaintenanceRecord:
         """Release only this cutover's guards and verify the pair before completion."""
         operation = expected.operation_id
@@ -150,12 +152,16 @@ class DatabaseCutover:
             WindowsFileAccess.readonly_view(identity) as rewritten,
             WindowsFileAccess.readonly_view(operations) as published,
         ):
+            intent = directory / GUARD_RELEASE_INTENT_NAME
+            if resume and expected.phase is MaintenancePhase.VERIFIED:
+                with WindowsFileAccess.open(intent, allow_readers=True):
+                    return self.journal.complete_verified(
+                        expected, rewritten, published
+                    )
             GuardRelease(self.journal).release_all(
-                expected, rewritten, published, guards
+                expected, rewritten, published, guards, resume=resume
             )
-            with WindowsFileAccess.open(
-                directory / GUARD_RELEASE_INTENT_NAME, allow_readers=True
-            ):
+            with WindowsFileAccess.open(intent, allow_readers=True):
                 verified = self.journal.verify_released(expected, rewritten, published)
                 return self.journal.advance(verified, MaintenancePhase.COMPLETED)
 

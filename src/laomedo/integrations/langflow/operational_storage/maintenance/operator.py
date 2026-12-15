@@ -66,6 +66,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarObservation,
+    SidecarPlacement,
     SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
@@ -306,18 +307,53 @@ class MaintenanceInspection:
             ExitStack() as held,
         ):
             directory = self.root / DIRECTORY_NAME / str(operation_id)
-            for path in (
-                self.root,
-                directory.parent,
-                directory,
-                self.root / "langflow",
-                self.root / "operations",
-            ):
-                held.enter_context(WindowsFileAccess.hold_directory(path))
+            self._hold_cutover_directories(held, directory)
             identity = held.enter_context(self._read_store("langflow"))
             operations = held.enter_context(self._read_store("operations"))
             record = journal.read(operation_id)
             return journal.release_startup(record, identity, operations)
+
+    def recover_release(self, operation_id: UUID) -> MaintenancePhase:
+        """Complete an interrupted, recorded release while retaining startup intent."""
+        with (
+            self._stopped_journal(operation_id) as journal,
+            ExitStack() as held,
+        ):
+            record = journal.read(operation_id)
+            if record.phase not in (
+                MaintenancePhase.IDENTITY_REWRITTEN,
+                MaintenancePhase.VERIFIED,
+            ):
+                raise MaintenanceError()
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            self._hold_cutover_directories(held, directory)
+            identity = held.enter_context(self._read_store("langflow"))
+            operations = held.enter_context(self._read_store("operations"))
+            observation = GuardRelease(journal).observe(
+                operation_id, identity, operations, phase=record.phase
+            )
+            guards = {}
+            for slot, placement in observation.placements.items():
+                live = placement is SidecarPlacement.GUARD_LIVE
+                path = slot.installed(self.root) if live else slot.released(directory)
+                guards[slot] = held.enter_context(
+                    WindowsFileAccess.open(path, allow_rename=live)
+                )
+            return (
+                DatabaseCutover(journal)
+                .finish(record, identity, operations, guards, resume=True)
+                .phase
+            )
+
+    def _hold_cutover_directories(self, held: ExitStack, directory: Path) -> None:
+        for path in (
+            self.root,
+            directory.parent,
+            directory,
+            self.root / "langflow",
+            self.root / "operations",
+        ):
+            held.enter_context(WindowsFileAccess.hold_directory(path))
 
     def check_rewrite(self, operation_id: UUID) -> RecoveryObservation:
         """Observe the held database pair while all six live guards remain fenced."""
@@ -335,14 +371,7 @@ class MaintenanceInspection:
             ExitStack() as held,
         ):
             directory = self.root / DIRECTORY_NAME / str(operation_id)
-            for path in (
-                self.root,
-                directory.parent,
-                directory,
-                self.root / "langflow",
-                self.root / "operations",
-            ):
-                held.enter_context(WindowsFileAccess.hold_directory(path))
+            self._hold_cutover_directories(held, directory)
             identity = held.enter_context(self._read_store("langflow"))
             operations = None
             if publication and not os.path.lexists(

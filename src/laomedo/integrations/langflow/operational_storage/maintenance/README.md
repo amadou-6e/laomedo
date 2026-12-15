@@ -180,6 +180,14 @@ while a guard remains at an installed name.
 
 ## Interrupted guard release
 
+`laomedo-maintenance recover-release --state <absolute-profile-root>
+--operation <operation-uuid>` resumes an existing guard-release intent. It
+holds and verifies the exact database pair and all guard objects. It keeps
+already released guards at their receipt names, moves only guards still
+installed, and refuses unexpected files or evidence. If the operation reached
+`VERIFIED` before it stopped, it reverifies the released pair before recording
+`COMPLETED`. Startup stays blocked until a separate `release-startup` succeeds.
+
 `laomedo-maintenance release-startup --state <absolute-profile-root>
 --operation <operation-uuid>` is a separate operator action after
 `COMPLETED`. With both installed stores protected against writes or
