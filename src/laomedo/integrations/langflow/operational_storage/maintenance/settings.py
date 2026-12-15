@@ -6,6 +6,10 @@ JOURNAL_NAME = "journal.json"
 MAX_RECORD_BYTES = 4096
 BACKUP_CHUNK_BYTES = 1024 * 1024
 SNAPSHOT_SCHEMA = "source_snapshot"
+BACKUP_NAME = "backup.db"
+IDENTITY_STAGE_NAME = "identity-stage.db"
+OPERATIONS_STAGE_NAME = "operations-stage.db"
+PREPARATION_MANIFEST_NAME = "prepared.json"
 
 # Installation inspection: pinned native source and its single migration head.
 NATIVE_SOURCE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"

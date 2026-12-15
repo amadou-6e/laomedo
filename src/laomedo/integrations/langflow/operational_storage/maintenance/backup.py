@@ -2,10 +2,14 @@
 
 import os
 import stat
+from hashlib import sha256
 from typing import BinaryIO
 
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    ArtifactMeasurement,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_CHUNK_BYTES,
@@ -69,6 +73,32 @@ class ColdDatabaseBackup:
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise MaintenanceError()
         return metadata
+
+    @classmethod
+    def measure(cls, handle: BinaryIO) -> ArtifactMeasurement:
+        """Privately bind byte contents and file identity at a held handle."""
+        before = cls._metadata(handle)
+        handle.seek(0)
+        digest = sha256()
+        size = 0
+        for chunk in iter(lambda: handle.read(BACKUP_CHUNK_BYTES), b""):
+            digest.update(chunk)
+            size += len(chunk)
+        after = cls._metadata(handle)
+        if (
+            not os.path.samestat(before, after)
+            or before.st_size != size
+            or after.st_size != size
+            or not size
+            or before.st_mtime_ns != after.st_mtime_ns
+        ):
+            raise MaintenanceError()
+        return ArtifactMeasurement(
+            device=after.st_dev,
+            inode=after.st_ino,
+            size=size,
+            sha256=digest.hexdigest(),
+        )
 
     @staticmethod
     def _verify_bytes(source: BinaryIO, destination: BinaryIO, size: int) -> None:

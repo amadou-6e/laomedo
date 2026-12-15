@@ -1,5 +1,29 @@
 # Offline preservation journal
 
+## Preparation from a held cold source
+
+`DatabasePreparation` in `preparation.py` couples the existing maintenance
+journal, backup, native inspection, and stage verifiers. It accepts a read-only
+main-file handle whose caller already proved cold, excluded writers and
+accounted for SQLite sidecars. Its caller owns that proof and keeps it held
+through preparation. It checks the rollback-mode header before beginning,
+verifies an existing owner-only root and available space, and exclusively
+creates artifacts in the new journal operation directory. Inspection runs
+against the exact verified read-only backup and returns safe aggregate
+results. A refused backup is retained under the pending marker.
+
+An admitted backup feeds the canonical operations schema and the opaque
+identity copy. Both existing stage verifiers compare complete rows inside
+SQLite. The original source is measured before and after preparation. The
+owner-only preparation manifest binds the source, backup, and staged files by
+file identity, byte count, and SHA-256. It is published before `STAGED`. If
+interrupted, a caller can inspect the last journal phase and retained files
+without treating a partial copy as a completed pair. The manifest is private
+maintenance state and is omitted from the inspection report.
+
+This preparation API is exercised with disposable data. Launcher exclusion
+and recovery of the installed pair still require their own verified path.
+
 This owner records offline maintenance intent and ordered progress. It also owns
 the read-only startup refusal used by both maintained launch modes. It does not
 copy, replace, delete or restore a database, open a vault, execute a graph, or

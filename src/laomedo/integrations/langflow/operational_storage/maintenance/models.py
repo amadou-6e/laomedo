@@ -90,6 +90,39 @@ class MaintenanceRecord(MaintenanceIntent):
         )
 
 
+class ArtifactMeasurement(BaseModel):
+    """Private measurement of one held, unaliased file."""
+
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
+    )
+
+    device: int = Field(ge=0, repr=False)
+    inode: int = Field(gt=0, repr=False)
+    size: int = Field(gt=0, le=MAX_ROW_COUNT)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+
+
+class PreparedDatabases(MaintenanceIntent):
+    """Bind the exact preparation artifacts before the staged checkpoint."""
+
+    source: ArtifactMeasurement = Field(repr=False)
+    backup: ArtifactMeasurement = Field(repr=False)
+    identity: ArtifactMeasurement = Field(repr=False)
+    operations: ArtifactMeasurement = Field(repr=False)
+
+    @model_validator(mode="after")
+    def verify_distinct_artifacts(self) -> "PreparedDatabases":
+        artifacts = (self.source, self.backup, self.identity, self.operations)
+        if (
+            len({(artifact.device, artifact.inode) for artifact in artifacts}) != 4
+            or self.source.size != self.backup.size
+            or self.source.sha256 != self.backup.sha256
+        ):
+            raise ValueError("maintenance_artifacts_invalid")
+        return self
+
+
 class CatalogObjectType(str, Enum):
     """`sqlite_schema` object types a trusted catalog may list."""
 
