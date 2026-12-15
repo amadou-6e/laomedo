@@ -50,3 +50,8 @@ without running a graph, discovering GitHub resources, or accepting saved
 component code. This inventory is input to a future saved-graph field policy.
 The separate `agent` inventory renders fixed shipped Codex, Claude, OpenCode,
 and local Skill nodes. It only records their public declarations and defaults.
+
+`message_history.py` observes SQLite storage classes and JSON written through
+the native message conversion and persistence models for three synthetic
+messages. The plain reply, grouped text/reasoning/usage reply, and inert tool
+history have separate fixture identities. It runs in a fresh offline container.
