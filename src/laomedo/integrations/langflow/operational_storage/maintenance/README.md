@@ -54,6 +54,24 @@ matching file identities, verified retained artifacts, and the rewrite-pending
 phase or later. These observations describe contents and cannot prove which
 process wrote them. No rewrite or replay is enabled by selecting the method.
 
+## Sidecar custody record
+
+`SidecarCustody.bind` in `sidecars.py` records all six SQLite auxiliary
+names while both stores are stopped at `STAGED`. Each guard is created first
+under its fixed private staged name. The record binds that empty file's
+identity and the exact existing sidecar, or its absence, to the operation.
+It is published without replacement before changing any installed sidecar
+name. The caller holds storage custody throughout. A competing writer,
+active WAL or unproven installation must be refused before binding.
+
+`SidecarCustody.observe` verifies the pending operation and the fixed live,
+original archive, staged guard, and released guard names. It returns only
+which names contain recognized objects and refuses a missing or substituted
+object, a populated guard, or an unexpected file. It can recognize guards
+left at their installed names after a process exit. The observation does not
+move, remove, or adopt any sidecar, and the database observer still refuses
+while a guard remains at an installed name.
+
 ## Profile launcher fence
 
 `ProfileMarkerTransition` in `profile_marker.py` records the exact original

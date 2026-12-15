@@ -121,8 +121,8 @@ def flush_directory(path: Path) -> None:
             os.close(descriptor)
 
 
-def publish_record(path: Path, payload: str) -> None:
-    """Flush a new same-directory file then replace; preserve artifacts on failure."""
+def publish_record(path: Path, payload: str, *, replace: bool = True) -> None:
+    """Flush a new same-directory record before publishing its name."""
     data = payload.encode("utf-8")
     if len(data) > MAX_RECORD_BYTES:
         raise MaintenanceError()
@@ -142,13 +142,16 @@ def publish_record(path: Path, payload: str) -> None:
         except ImportError:
             raise MaintenanceError() from None
         try:
-            MoveFileEx(
-                str(temporary),
-                str(path),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
+            flags = MOVEFILE_WRITE_THROUGH
+            if replace:
+                flags |= MOVEFILE_REPLACE_EXISTING
+            MoveFileEx(str(temporary), str(path), flags)
         except WindowsError:
             raise MaintenanceError() from None
     else:
-        os.replace(temporary, path)
+        if replace:
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path)
+            temporary.unlink()
         flush_directory(path.parent)
