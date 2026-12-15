@@ -102,6 +102,8 @@ class DatabaseRecovery:
         operation_id: UUID,
         identity: BinaryIO,
         published_operations: BinaryIO | None,
+        *,
+        staged_operations: BinaryIO | None = None,
     ) -> RecoveryObservation:
         """Classify the exact operations object at the guarded publication boundary."""
         return self._observe_guarded(
@@ -109,6 +111,7 @@ class DatabaseRecovery:
             identity,
             published_operations,
             phases=(MaintenancePhase.OPERATIONS_PUBLICATION_PENDING,),
+            staged_operations=staged_operations,
         )
 
     def _observe_guarded(
@@ -118,6 +121,7 @@ class DatabaseRecovery:
         published_operations: BinaryIO | None,
         *,
         phases: tuple[MaintenancePhase, ...],
+        staged_operations: BinaryIO | None = None,
     ) -> RecoveryObservation:
         try:
             record = self.journal.read(operation_id)
@@ -143,7 +147,11 @@ class DatabaseRecovery:
             self._verify_guards(guards, directory)
 
             observation = self._observe(
-                operation_id, identity, published_operations, guarded=True
+                operation_id,
+                identity,
+                published_operations,
+                guarded=True,
+                staged_operations=staged_operations,
             )
             fence.require_published(operation_id)
             self._verify_guards(guards, directory)
@@ -187,6 +195,7 @@ class DatabaseRecovery:
         published_operations: BinaryIO | None,
         *,
         guarded: bool = False,
+        staged_operations: BinaryIO | None = None,
     ) -> RecoveryObservation:
         record = self.journal.read(operation_id)
         phases = tuple(MaintenancePhase)
@@ -218,10 +227,16 @@ class DatabaseRecovery:
             stage = self._open(stack, identity_stage)
             if published_operations is None:
                 self._require_absent(destination)
-                operations = self._open(stack, operations_stage)
+                operations = (
+                    staged_operations
+                    if staged_operations is not None
+                    else self._open(stack, operations_stage)
+                )
                 operations_path = operations_stage
                 location = OperationsRecoveryState.STAGED
             else:
+                if staged_operations is not None:
+                    raise MaintenanceError()
                 self._require_absent(operations_stage)
                 operations = published_operations
                 operations_path = destination

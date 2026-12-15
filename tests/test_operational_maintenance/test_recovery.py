@@ -185,6 +185,12 @@ class DatabaseRecoveryTests(unittest.TestCase):
             report = recovery.observe_publication(self.operation_id, identity, None)
             self.assertIs(report.operations, OperationsRecoveryState.STAGED)
             self.assertIs(report.identity, IdentityRecoveryState.ORIGINAL)
+            with self.operations.open("rb") as staged:
+                report = recovery.observe_publication(
+                    self.operation_id, identity, None, staged_operations=staged
+                )
+                self.assertIs(report.operations, OperationsRecoveryState.STAGED)
+                self.assertFalse(staged.closed)
             self.operations.rename(self.destination)
             with self.destination.open("rb") as operations:
                 report = recovery.observe_publication(

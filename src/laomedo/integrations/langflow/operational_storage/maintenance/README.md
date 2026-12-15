@@ -87,6 +87,15 @@ maintenance intent.
 
 ## Observation after publication stops
 
+`DatabaseCutover` publishes the held operations stage without replacement and
+rewrites the held original identity file using the verified truncate-and-copy
+method. The caller must keep both database handles and the affected directories
+and guard files in custody throughout. Each method records its pending intent
+and verifies the exact artifacts and placement before changing a database.
+It records completion only after a fresh readback of the held files. A refused
+or interrupted operation remains stopped for explicit recovery. The installed
+maintenance CLI does not expose these writes.
+
 `DatabaseRecovery.observe` uses caller-held read-only installation handles
 under cold exclusion. It binds the pending journal and preparation manifest
 to the same operation, verifies the retained backup and both stage identities,

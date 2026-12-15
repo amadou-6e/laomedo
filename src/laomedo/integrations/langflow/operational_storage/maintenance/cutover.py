@@ -1,0 +1,165 @@
+"""Publish the paired databases under continuous Windows maintenance custody."""
+
+from contextlib import ExitStack, contextmanager
+from typing import BinaryIO, Iterator
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from laomedo.host.private_state.errors import PrivateStateError
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
+    MaintenanceError,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.journal import (
+    MaintenanceJournal,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    IdentityRecoveryState,
+    IdentityRewriteMethod,
+    MaintenancePhase,
+    MaintenanceRecord,
+    OperationsRecoveryState,
+    PreparedDatabases,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.recovery import (
+    DatabaseRecovery,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    BACKUP_NAME,
+    DIRECTORY_NAME,
+    IDENTITY_STAGE_NAME,
+    ORIGINAL_PROFILE_MARKER_NAME,
+    PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
+    SIDECAR_MANIFEST_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    read_record,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
+    WindowsFileRename,
+)
+
+
+class DatabaseCutover:
+    """Apply one ordered cutover under caller-held database, directory and guard custody.
+
+    The caller keeps the original database and operations stage held through
+    preparation, publication and rewrite. Operations has rename authority.
+    No interrupted checkpoint may be retried through this class.
+    """
+
+    def __init__(self, journal: MaintenanceJournal) -> None:
+        self.journal = journal
+        self.recovery = DatabaseRecovery(journal)
+
+    def publish_operations(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenanceRecord:
+        """Publish the exact held operations stage and verify its installed name."""
+        if expected.phase is not MaintenancePhase.OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED:
+            raise MaintenanceError()
+        operation = expected.operation_id
+        with (
+            self._hold_evidence(operation),
+            WindowsFileAccess.readonly_view(identity) as original,
+            WindowsFileAccess.readonly_view(operations) as held_operations,
+        ):
+            pending = self.journal.advance(
+                expected, MaintenancePhase.OPERATIONS_PUBLICATION_PENDING
+            )
+            before = self.recovery.observe_publication(
+                operation, original, None, staged_operations=held_operations
+            )
+            if before.operations is not OperationsRecoveryState.STAGED:
+                raise MaintenanceError()
+            destination = self.journal.root / "operations" / "flow.db"
+            WindowsFileRename.move_without_replacement(operations, destination)
+            after = self.recovery.observe_publication(
+                operation, original, held_operations
+            )
+            if after.operations is not OperationsRecoveryState.PUBLISHED:
+                raise MaintenanceError()
+            return self.journal.advance(pending, MaintenancePhase.OPERATIONS_PUBLISHED)
+
+    def rewrite_identity(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenanceRecord:
+        """Rewrite the same held original and verify both installed databases."""
+        if (
+            expected.phase is not MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED
+            or not identity.writable()
+        ):
+            raise MaintenanceError()
+        operation = expected.operation_id
+        with (
+            self._hold_evidence(operation) as (prepared, stage),
+            WindowsFileAccess.readonly_view(identity) as original,
+            WindowsFileAccess.readonly_view(operations) as published,
+        ):
+            pending = self.journal.advance(
+                expected, MaintenancePhase.IDENTITY_REWRITE_PENDING
+            )
+            before = self.recovery.observe_guarded(operation, original, published)
+            if (
+                before.identity
+                not in (
+                    IdentityRecoveryState.ORIGINAL,
+                    IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+                )
+                or ColdDatabaseBackup.measure(stage) != prepared.identity
+            ):
+                raise MaintenanceError()
+            WindowsFileAccess.truncate(identity)
+            ColdDatabaseBackup.copy(stage, identity)
+            after = self.recovery.observe_guarded(operation, original, published)
+            if after.identity not in (
+                IdentityRecoveryState.COMPLETE,
+                IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+            ):
+                raise MaintenanceError()
+            return self.journal.advance(pending, MaintenancePhase.IDENTITY_REWRITTEN)
+
+    @contextmanager
+    def _hold_evidence(
+        self, operation: UUID
+    ) -> Iterator[tuple[PreparedDatabases, BinaryIO]]:
+        """Fence the named records and retained stages through each database effect."""
+        root = self.journal.root
+        directory = root / DIRECTORY_NAME / str(operation)
+        try:
+            with ExitStack() as held:
+                for path in (
+                    root / PROFILE_RUNTIME_MARKER_NAME,
+                    root / "langflow" / "secret_key",
+                    directory / PREPARATION_MANIFEST_NAME,
+                    directory / PREPARATION_ORIGIN_NAME,
+                    directory / ORIGINAL_PROFILE_MARKER_NAME,
+                    directory / SIDECAR_MANIFEST_NAME,
+                    directory / BACKUP_NAME,
+                ):
+                    held.enter_context(WindowsFileAccess.open(path, allow_readers=True))
+                stage = held.enter_context(
+                    WindowsFileAccess.open(
+                        directory / IDENTITY_STAGE_NAME, allow_readers=True
+                    )
+                )
+                prepared = PreparedDatabases.model_validate_json(
+                    read_record(directory / PREPARATION_MANIFEST_NAME)
+                )
+                if (
+                    prepared.operation_id != operation
+                    or prepared.identity_rewrite_method
+                    is not IdentityRewriteMethod.TRUNCATE_AND_COPY
+                ):
+                    raise MaintenanceError()
+                yield prepared, stage
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
