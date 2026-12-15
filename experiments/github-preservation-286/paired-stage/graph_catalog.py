@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 
 from catalog.bootstrap import StdoutGuard
 
@@ -11,9 +12,17 @@ class ShippedGraphCatalog:
     """Build only image-bound component templates, without discovery or execution."""
 
     ROOT = Path("/opt/native-catalog/catalog")
-    COMPONENTS = {
-        "github_issue": "LaomedoGitHubIssue",
-        "github_pr": "LaomedoGitHubPR",
+    COMPONENT_GROUPS = {
+        "github": {
+            "github_issue": "LaomedoGitHubIssue",
+            "github_pr": "LaomedoGitHubPR",
+        },
+        "agent": {
+            "codex_agent": "LaomedoCodexAgent",
+            "claude_agent": "LaomedoClaudeAgent",
+            "opencode_agent": "LaomedoOpenCodeAgent",
+            "skill": "LaomedoLocalSkill",
+        },
     }
 
     @classmethod
@@ -21,12 +30,17 @@ class ShippedGraphCatalog:
         guard = StdoutGuard()
         try:
             guard.install()
+            if len(sys.argv) > 2:
+                raise ValueError()
+            selected = cls.COMPONENT_GROUPS[
+                sys.argv[1] if len(sys.argv) == 2 else "github"
+            ]
             pins = json.loads((cls.ROOT / "graph_catalog_overlay.json").read_bytes())
-            if pins.keys() != cls.COMPONENTS.keys():
+            if pins.keys() != selected.keys():
                 raise ValueError()
             components = [
                 cls.describe(filename, kind, pins[filename])
-                for filename, kind in cls.COMPONENTS.items()
+                for filename, kind in selected.items()
             ]
             outcome = {"outcome": "passed", "components": components}
         except Exception:
@@ -40,6 +54,7 @@ class ShippedGraphCatalog:
         from lfx.custom.custom_component.component import Component
         from lfx.custom.utils import build_custom_component_template
         from laomedo.integrations.langflow.graph_admission.settings import (
+            GITHUB_GRAPH_COMPONENT_TYPES,
             GITHUB_NODE_TEMPLATE_FIELDS,
         )
 
@@ -51,7 +66,11 @@ class ShippedGraphCatalog:
         fields = rendered["template"]
         if (
             component.name != kind
-            or set(fields) != GITHUB_NODE_TEMPLATE_FIELDS[kind]
+            or kind not in GITHUB_GRAPH_COMPONENT_TYPES
+            or (
+                kind in GITHUB_NODE_TEMPLATE_FIELDS
+                and set(fields) != GITHUB_NODE_TEMPLATE_FIELDS[kind]
+            )
             or fields["code"]["value"] != code
         ):
             raise ValueError()

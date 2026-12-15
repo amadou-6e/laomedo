@@ -40,3 +40,5 @@ production trusted field lists. It reports names, default value types and the
 public default templates from the two fixed shipped source files
 without running a graph, discovering GitHub resources, or accepting saved
 component code. This inventory is input to a future saved-graph field policy.
+The separate `agent` inventory renders fixed shipped Codex, Claude, OpenCode,
+and local Skill nodes. It only records their public declarations and defaults.
