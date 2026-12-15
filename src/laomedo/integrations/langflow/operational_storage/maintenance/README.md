@@ -155,7 +155,7 @@ The helper does not establish writer exclusion or validate live WAL data.
 an empty private operations stage created and validated by `OperationalSchema`.
 The caller supplies a standard SQLite connection with the already verified
 private snapshot attached read-only as `source_snapshot`, foreign keys enabled,
-and no open transaction. The caller also supplies inspection of that exact
+an empty temporary schema, and no open transaction. The caller also supplies inspection of that exact
 snapshot with its reviewed field classification. A report alone does not bind
 the attachment or replace custody and caller validation.
 
@@ -172,5 +172,8 @@ the same read-only alias. The caller opens the stage with foreign-key actions
 disabled. The operation rejects triggers on tables being cleared, checks both
 schemas, and deletes only operational rows with secure deletion enabled. It
 then checks that every retained row still matches the attached snapshot, and
-runs integrity and foreign-key checks before committing. A retained row
-reference that would dangle causes rollback.
+runs integrity and foreign-key checks before committing. A dangling declared
+SQLite foreign key causes rollback. Before calling the stage, the caller must
+classify and check references stored in ordinary columns or structured
+configuration that SQLite cannot check. The stage directory must provide
+private custody for rollback journals as well as both main files.

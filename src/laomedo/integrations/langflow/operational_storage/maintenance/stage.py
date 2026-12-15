@@ -38,6 +38,10 @@ class StageDatabase:
                 or {row[1] for row in connection.execute("PRAGMA database_list")}
                 - {"temp"}
                 != {"main", SNAPSHOT_SCHEMA}
+                or connection.execute(
+                    "SELECT 1 FROM temp.sqlite_schema LIMIT 1"
+                ).fetchone()
+                is not None
             ):
                 raise MaintenanceError()
             counts = {table.name: table.rows for table in admission.tables}

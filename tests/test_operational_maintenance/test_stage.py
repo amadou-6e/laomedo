@@ -165,3 +165,13 @@ class OperationalStageTests(unittest.TestCase):
         self.assertEqual(
             connection.execute("SELECT count(*) FROM main.flow").fetchone(), (0,)
         )
+
+    def test_existing_temporary_schema_refuses_before_copy(self):
+        connection = self.stage()
+        connection.execute("CREATE TEMP TABLE caller_state(label TEXT)")
+        with self.assertRaises(MaintenanceError):
+            OperationalStage.populate(connection, self.admission)
+        self.assertFalse(connection.in_transaction)
+        self.assertEqual(
+            connection.execute("SELECT count(*) FROM main.flow").fetchone(), (0,)
+        )
