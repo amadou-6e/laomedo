@@ -241,6 +241,9 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             headers={"origin": self.fixture.origin, "sec-fetch-site": "same-origin"},
             timeout=30,
         ) as client:
+            health = await client.get("/health_check")
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.json(), {"status": "ok"})
             created = await client.post(
                 "/api/v1/laomedo/profiles",
                 json={

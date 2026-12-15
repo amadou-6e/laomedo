@@ -190,6 +190,7 @@ class ProviderBrowserRoutes:
         )
         app.add_api_route("/api/v1/version", get_version, methods=["GET"])
         app.add_api_route("/health", self.health, methods=["GET"])
+        app.add_api_route("/health_check", self.health, methods=["GET"])
         app.add_api_route(
             "/api/v1/auto_login", self.disabled_auto_login, methods=["GET"]
         )

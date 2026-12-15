@@ -17,6 +17,8 @@ composition retain their native single-store lifecycle.
 
 `ProviderBrowserRoutes.install` exposes native authorized project reads with
 their canonical response models, so the existing folder-list redirect works.
+It serves both the launcher's `/health` and the frontend's `/health_check` from
+the same broker readiness check.
 Project mutation and project authentication settings remain unavailable. Both
 database files are excluded from declared public roots and Agent mounts. This
 composition does not itself select a normal launcher or migrate an existing
