@@ -9,11 +9,26 @@ from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.guard_release import (
+    GuardRelease,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     MaintenancePhase,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
+    MaintenanceInspection,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     PENDING_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarSlot,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
 )
 from laomedo.integrations.langflow.operational_storage.settings import (
     OPERATIONAL_TABLES,
@@ -57,6 +72,12 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
         self.fixture.stage.write_bytes(self.fixture.identity.read_bytes())
         self.fixture._write_manifest()
         test.transition.publish(self.fixture.operation_id)
+        directory = self.fixture.manifest.parent
+        for slot in SidecarSlot:
+            slot.staged(directory).touch()
+        SidecarCustody(self.fixture.journal).bind(self.fixture.operation_id)
+        for slot in SidecarSlot:
+            slot.staged(directory).rename(slot.installed(root))
         self.fixture.operations.rename(self.fixture.destination)
         assets = root.parent / "assets"
         assets.mkdir()
@@ -81,8 +102,33 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
         return CatalogAppLauncher(self.settings)
 
     def _complete_fixture(self):
-        self.fixture._advance(MaintenancePhase.COMPLETED)
-        (self.fixture.root / PENDING_NAME).unlink()
+        fixture = self.fixture
+        fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
+        inspection = MaintenanceInspection(fixture.root)
+        with (
+            inspection._read_store("langflow", allow_readers=True) as identity,
+            inspection._read_store("operations", allow_readers=True) as operations,
+        ):
+            with self.assertRaises(PermissionError):
+                with fixture.identity.open("r+b"):
+                    self.fail(
+                        "The identity store admitted a writer during verification"
+                    )
+            GuardRelease(fixture.journal).record(
+                fixture.operation_id, identity, operations
+            )
+            for slot in SidecarSlot:
+                slot.installed(fixture.root).rename(
+                    slot.released(fixture.manifest.parent)
+                )
+            fixture.record = fixture.journal.verify_released(
+                fixture.record, identity, operations
+            )
+            self.assertIs(fixture.record.phase, MaintenancePhase.VERIFIED)
+            fixture._advance(MaintenancePhase.COMPLETED)
+            with self.assertRaises(MaintenanceError):
+                assert_startable(fixture.root)
+        (fixture.root / PENDING_NAME).unlink()
 
     def test_completed_pair_admits_and_can_restart_after_ordinary_activity(self):
         self._complete_fixture()

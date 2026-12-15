@@ -2,6 +2,8 @@
 
 import os
 from pathlib import Path
+import sqlite3
+from typing import BinaryIO
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -19,12 +21,20 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     MaintenanceIntent,
     MaintenancePhase,
     MaintenanceRecord,
+    PreparedDatabases,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.restart import (
+    CatalogRestartAdmission,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     DIRECTORY_NAME,
     JOURNAL_NAME,
     MAX_RECORD_BYTES,
     PENDING_NAME,
+    PREPARATION_MANIFEST_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarPlacement,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     checked_file,
@@ -86,6 +96,47 @@ class MaintenanceJournal:
         self, expected: MaintenanceRecord, phase: MaintenancePhase
     ) -> MaintenanceRecord:
         """Publish one immediate successor only if the exact prior record remains."""
+        if phase is MaintenancePhase.VERIFIED:
+            raise MaintenanceError()
+        return self._advance(expected, phase)
+
+    def verify_released(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenanceRecord:
+        """Publish VERIFIED after fresh paired checks under uninterrupted custody.
+
+        The caller holds both installed files read-only, excludes writes and
+        replacement, and permits the verifier's own read-only SQLite opens.
+        The pending marker remains in place.
+        """
+        from laomedo.integrations.langflow.operational_storage.maintenance.guard_release import (
+            GuardRelease,
+        )
+
+        try:
+            operation = expected.operation_id
+            manifest = (
+                self.root / DIRECTORY_NAME / str(operation) / PREPARATION_MANIFEST_NAME
+            )
+            release = GuardRelease(self)
+            first = release.observe(operation, identity, operations)
+            if set(first.placements.values()) != {SidecarPlacement.GUARD_RELEASED}:
+                raise MaintenanceError()
+            payload = read_record(manifest)
+            prepared = PreparedDatabases.model_validate_json(payload)
+            CatalogRestartAdmission(self.root).verify_pair(prepared, cold=True)
+            if (
+                release.observe(operation, identity, operations) != first
+                or read_record(manifest) != payload
+            ):
+                raise MaintenanceError()
+            return self._advance(expected, MaintenancePhase.VERIFIED)
+        except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
+            raise MaintenanceError() from None
+
+    def _advance(
+        self, expected: MaintenanceRecord, phase: MaintenancePhase
+    ) -> MaintenanceRecord:
         try:
             successor = expected.advance(phase)
             self._admit_root()

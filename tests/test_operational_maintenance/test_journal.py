@@ -109,13 +109,14 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(marker.is_symlink())
         self.assertFalse(target.exists())
 
-    def test_intent_is_exclusive_and_all_transitions_keep_startup_blocked(self):
+    def test_intent_is_exclusive_and_ordinary_transitions_keep_startup_blocked(self):
         record = self.journal.begin(self.operation_id)
         self.assertEqual(self.journal.read(self.operation_id), record)
         marker = (self.root / PENDING_NAME).read_bytes()
         with self.assertRaises(MaintenanceError):
             self.journal.begin(uuid4())
-        for phase in tuple(MaintenancePhase)[1:]:
+        phases = tuple(MaintenancePhase)
+        for phase in phases[1 : phases.index(MaintenancePhase.VERIFIED)]:
             previous = record
             record = self.journal.advance(record, phase)
             self.assertEqual(record.phase, phase)
@@ -199,10 +200,9 @@ class MaintenanceTests(unittest.TestCase):
                 record = self.journal.advance(
                     record, MaintenancePhase.IDENTITY_SHM_ARCHIVED
                 )
-        self.assertEqual(
-            self.journal.advance(record, MaintenancePhase.VERIFIED).phase,
-            MaintenancePhase.VERIFIED,
-        )
+        with self.assertRaises(MaintenanceError):
+            self.journal.advance(record, MaintenancePhase.VERIFIED)
+        self.assertEqual(self.journal.read(self.operation_id), record)
 
     def test_missing_journal_directory_is_not_recreated_by_read(self):
         self.journal.begin(self.operation_id)

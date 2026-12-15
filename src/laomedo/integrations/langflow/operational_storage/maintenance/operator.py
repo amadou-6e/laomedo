@@ -143,7 +143,9 @@ class MaintenanceInspection:
         return DirectoryPermissionPolicy.from_host(deadline=time.monotonic() + 120)
 
     @contextmanager
-    def _read_store(self, folder: str) -> Iterator[BinaryIO]:
+    def _read_store(
+        self, folder: str, *, allow_readers: bool = False
+    ) -> Iterator[BinaryIO]:
         import msvcrt
         import pywintypes
         import win32con
@@ -157,7 +159,7 @@ class MaintenanceInspection:
             native = win32file.CreateFile(
                 str(path),
                 win32con.GENERIC_READ,
-                0,
+                win32con.FILE_SHARE_READ if allow_readers else 0,
                 None,
                 win32con.OPEN_EXISTING,
                 WINDOWS_OPEN_REPARSE_POINT,

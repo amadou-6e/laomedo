@@ -108,6 +108,14 @@ unrecognized guards, or changed database bytes. Both methods expect held
 read-only database handles. Neither moves a file, replays a release, clears
 maintenance intent, or establishes custody for its caller.
 
+`MaintenanceJournal.verify_released` is the transition to `VERIFIED`. It
+requires all six guards at their recorded release names, opens both installed
+stores read-only for fresh SQLite integrity, foreign-key and store-ownership
+checks, then rechecks the release evidence before advancing the journal. Keep
+the installed files held against writes and replacement while permitting those
+read-only opens. The ordinary `advance` method refuses a direct `VERIFIED`
+transition. Verification and journal advancement leave pending intent in place.
+
 ## Profile launcher fence
 
 `ProfileMarkerTransition` in `profile_marker.py` records the exact original

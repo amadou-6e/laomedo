@@ -62,6 +62,9 @@ class GuardReleaseTests(unittest.TestCase):
             self.release.record(self.operation, *pair)
             first.installed(self.fixture.root).rename(first.released(self.directory))
             report = self.release.observe(self.operation, *pair)
+            with self.assertRaises(MaintenanceError):
+                self.fixture.journal.verify_released(self.fixture.record, *pair)
+        self.assertEqual(self.fixture.journal.read(self.operation), self.fixture.record)
         self.assertIs(report.placements[first], SidecarPlacement.GUARD_RELEASED)
         self.assertEqual(
             len(
@@ -93,6 +96,23 @@ class GuardReleaseTests(unittest.TestCase):
         with self._held_pair() as pair, self.assertRaises(MaintenanceError):
             self.release.observe(self.operation, *pair)
         self.assertEqual(self.fixture.identity.read_bytes(), b"partial")
+
+    def test_all_guards_released_still_requires_a_valid_sqlite_pair(self):
+        with self._held_pair() as pair:
+            self.release.record(self.operation, *pair)
+            for slot in SidecarSlot:
+                slot.installed(self.fixture.root).rename(slot.released(self.directory))
+            self.assertTrue(
+                all(
+                    state is SidecarPlacement.GUARD_RELEASED
+                    for state in self.release.observe(
+                        self.operation, *pair
+                    ).placements.values()
+                )
+            )
+            with self.assertRaises(MaintenanceError):
+                self.fixture.journal.verify_released(self.fixture.record, *pair)
+        self.assertEqual(self.fixture.journal.read(self.operation), self.fixture.record)
 
     def test_modified_signing_key_and_reencoded_manifest_each_refuse(self):
         with self._held_pair() as pair:

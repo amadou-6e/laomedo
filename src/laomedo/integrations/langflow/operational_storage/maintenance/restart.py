@@ -85,30 +85,44 @@ class CatalogRestartAdmission:
             raise MaintenanceError()
 
         identity = self.root / "langflow" / "flow.db"
-        operations = self.root / "operations" / "flow.db"
         validate_private_path(identity.parent)
-        validate_private_path(operations.parent)
         expected_key = ArtifactMeasurement.model_validate_json(
             read_record(operation / SIGNING_KEY_BINDING_NAME)
         )
         signing_key = identity.with_name("secret_key")
         if ColdDatabaseBackup.measure_named(signing_key) != expected_key:
             raise MaintenanceError()
-        self._verify_store(identity, prepared.source, operational=False)
-        self._verify_store(operations, prepared.operations, operational=True)
+        self.verify_pair(prepared)
         if ColdDatabaseBackup.measure_named(signing_key) != expected_key:
             raise MaintenanceError()
         assert_startable(self.root)
 
+    def verify_pair(self, prepared: PreparedDatabases, *, cold: bool = False) -> None:
+        """Verify distinct store identities and ownership in SQLite.
+
+        For cold verification the caller holds both stores against writes and
+        replacement and has already verified that no sidecars remain.
+        """
+        identity = self.root / "langflow" / "flow.db"
+        operations = self.root / "operations" / "flow.db"
+        validate_private_path(identity.parent)
+        validate_private_path(operations.parent)
+        self._verify_store(identity, prepared.source, operational=False, cold=cold)
+        self._verify_store(operations, prepared.operations, operational=True, cold=cold)
+
     @staticmethod
     def _verify_store(
-        path: Path, expected: ArtifactMeasurement, *, operational: bool
+        path: Path, expected: ArtifactMeasurement, *, operational: bool, cold: bool
     ) -> None:
         original = checked_metadata(path)
         if (original.st_dev, original.st_ino) != (expected.device, expected.inode):
             raise MaintenanceError()
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
-            if database.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        suffix = "?mode=ro&immutable=1" if cold else "?mode=ro"
+        with closing(sqlite3.connect(path.as_uri() + suffix, uri=True)) as database:
+            check = "PRAGMA integrity_check" if cold else "PRAGMA quick_check"
+            if database.execute(check).fetchall() != [("ok",)]:
+                raise MaintenanceError()
+            if cold and database.execute("PRAGMA foreign_key_check").fetchone():
                 raise MaintenanceError()
             tables = {
                 row[0]
