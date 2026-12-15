@@ -219,15 +219,17 @@ class SyntheticContainerReader:
     async def read(self, scope, connection_id, **values):
         self.calls.append(values)
         authorization = await self.connections.authorize_read(scope, connection_id, 12)
+        kind = values["kind"]
+        item_path = "pull" if kind == "pr" else "issues"
         return GitHubNodeReadResult(
             authorization=authorization,
             payload={
-                "issue": {
+                kind: {
                     "repository": self.connections.repository.full_name,
                     "number": 1,
                     "url": "https://github.com/"
                     + self.connections.repository.full_name
-                    + "/issues/1",
+                    + f"/{item_path}/1",
                     "title": "Synthetic supervisor read",
                     "body": "Private pipe result",
                     "state": "open",
@@ -324,9 +326,14 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
     """
 
     async def test_admitted_read_revokes_authority_and_removes_its_container(self):
+        for kind in ("issue", "pr"):
+            with self.subTest(kind=kind):
+                await self._verify_admitted_read(kind)
+
+    async def _verify_admitted_read(self, kind):
         native = NativeWorkerFixture()
         self.addCleanup(native.close)
-        native.github_graph("issue")
+        native.github_graph(kind)
         connections = NodeConnectionFixture()
         native.graph["nodes"][0]["data"]["node"]["template"]["repository_url"][
             "value"
@@ -338,7 +345,7 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
         fixture.plan.lease_hash = "synthetic-native-lease"
         selection = GitHubNodeSelection(
             vertex_id=native.node["id"],
-            kind="issue",
+            kind=kind,
             connection_id=connections.connection,
             repository=connections.repository,
             number=1,
@@ -380,6 +387,7 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.event, "completed")
         self.assertIn("Private pipe result", result.model_dump_json())
         self.assertEqual(len(reader.calls), 1)
+        self.assertEqual(reader.calls[0]["kind"], kind)
         self.assertNotIn(job.job_id, authority.workers)
         self.assertNotIn(job.job_id, authority.jobs)
         self.assertEqual(worker._jobs, {})

@@ -1,6 +1,7 @@
 """Exact owned-container cleanup for real Docker integration checks."""
 
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -18,6 +19,11 @@ class DockerTestContainer:
         )
         self.receipt = Path(self.directory.name) / "container.id"
         self.token = secrets.token_hex(16)
+        config = os.environ.get("DOCKER_CONFIG")
+        # A filtered subprocess does not inherit Docker's config environment.
+        self.client = ["docker", "--context", "desktop-linux"]
+        if config:
+            self.client.extend(("--config", config))
 
     def __enter__(self):
         """Expose only this unique invocation's Docker argument prefix."""
@@ -25,7 +31,7 @@ class DockerTestContainer:
 
     def arguments(self):
         """Record Docker's real container ID; no host receipt is mounted."""
-        return ["docker", "--context", "desktop-linux", *self.run_arguments()]
+        return [*self.client, *self.run_arguments()]
 
     def run_arguments(self):
         """Return the same owned reservation for an admitted Docker control client."""
@@ -46,7 +52,7 @@ class DockerTestContainer:
             identity = self.receipt.read_text(encoding="ascii").strip()
             if not re.fullmatch(r"[0-9a-f]{64}", identity):
                 raise RuntimeError("test_container_receipt_invalid")
-            command = ["docker", "--context", "desktop-linux"]
+            command = self.client
             result = subprocess.run(
                 command + ["inspect", identity], capture_output=True, timeout=15
             )
