@@ -166,10 +166,12 @@ no classification (seeded tables still require explicit schema-bound classificat
 7. **Sealing:** two candidates from two fresh containers must match on
    objects, FKs, AUTOINCREMENT, counts, seeded tables, cold state, file sets,
    entry points and runtime versions, and each must match the manifest. The
-   only exception to exact object equality is the order of the five trailing
-   constraints in the pinned native `flow` and `sso_config` tables. The
-   exact clause hashes come from the two independent native candidates. The
-   table prefix and every other field must still match. Then
+   only exception to exact object equality is the order of trailing constraints
+   in tables whose exact constraint block was observed and pinned from two
+   independent native candidates. The table prefix and every other object
+   field must still match. SQLite may also enumerate whole FK constraints
+   in a different order. Compare their complete tuples with multiplicity,
+   retaining order within each composite key. Then
    `SealedCatalog(complete=True)` is written. Otherwise nothing is written.
 8. **Variants:** inject the previously sealed artifact over stdin; the fresh
    baseline must match it under the same rule before anything is copied.

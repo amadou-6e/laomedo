@@ -21,6 +21,7 @@ from unittest import mock
 from pydantic import ValidationError
 
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    CatalogForeignKey,
     CatalogObject,
     CatalogObjectType,
     TableCount,
@@ -308,6 +309,26 @@ class HashingCollector(FileSetCollector):
 
 class TestModels(unittest.TestCase):
     """Strict record shapes."""
+
+    def test_foreign_key_enumeration_does_not_change_constraint_identity(self):
+        baseline = Fixtures.candidate()
+        composite = CatalogForeignKey(
+            child_table="flow",
+            child_columns=("id", "user_id"),
+            parent_table="folder",
+            parent_columns=("id", "user_id"),
+        )
+        single = CatalogForeignKey(
+            child_table="flow",
+            child_columns=("user_id",),
+            parent_table="user",
+            parent_columns=("id",),
+        )
+        expected = baseline.model_copy(update={"foreign_keys": (composite, single)})
+        self.assertTrue(expected.matches_fields({"foreign_keys": (single, composite)}))
+        changed = composite.model_copy(update={"child_columns": ("user_id", "id")})
+        self.assertFalse(expected.matches_fields({"foreign_keys": (single, changed)}))
+        self.assertFalse(expected.matches_fields({"foreign_keys": (single, single)}))
 
     def test_envelope_candidate_with_failure_field_refused(self):
         candidate = Fixtures.candidate()

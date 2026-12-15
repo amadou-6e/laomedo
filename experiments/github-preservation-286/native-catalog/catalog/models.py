@@ -1,5 +1,6 @@
 """Strict harness records; schema rows reuse the reviewed production core models."""
 
+from collections import Counter
 from unicodedata import category
 from typing import Annotated, Literal
 
@@ -258,14 +259,16 @@ class CatalogCandidate(BaseModel):
 
     def matches_fields(self, observed: dict) -> bool:
         """Match supplied candidate fields, allowing the pinned SQL order variance."""
-        return all(
-            (
-                schema_objects_match(self.objects, value)
-                if name == "objects"
-                else getattr(self, name) == value
-            )
-            for name, value in observed.items()
-        )
+        for name, value in observed.items():
+            if name == "objects":
+                matches = schema_objects_match(self.objects, value)
+            elif name == "foreign_keys":
+                matches = Counter(self.foreign_keys) == Counter(value)
+            else:
+                matches = getattr(self, name) == value
+            if not matches:
+                return False
+        return True
 
     def matches(self, other: "CatalogCandidate") -> bool:
         """Match the entire candidate, including file and runtime provenance."""

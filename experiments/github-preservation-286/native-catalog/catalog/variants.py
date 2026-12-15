@@ -103,7 +103,12 @@ class CatalogVariantDriver:
         expected = self.sealed.candidate
         if not expected.matches_fields(fields):
             raise CatalogFailure(CatalogPhase.VARIANT, "baseline_mismatch")
-        observed = expected.model_copy(update={"objects": fields["objects"]})
+        observed = expected.model_copy(
+            update={
+                "objects": fields["objects"],
+                "foreign_keys": fields["foreign_keys"],
+            }
+        )
         self.copy()
         self.convert()
         self.mutate()
