@@ -59,3 +59,11 @@ The `rich-history` paired-stage case uses the same native writer to check
 that display properties and grouped text, reasoning, and usage history
 retain their original SQLite values. The `unclassified-tool-history` case
 adds an opaque tool payload and verifies refusal with unchanged source bytes.
+
+`preparation_driver.py` exercises the assembled journal, capability-free
+inspection and private database preparation against the actual pinned native
+schema. It verifies the source stays byte-exact, reads back the private artifact
+manifest and checks the staged databases and pending gate. Its separate
+refusal case retains the verified backup without producing stages. Container
+isolation and native bootstrap quiescence supply custody for these disposable
+fixtures. This is separate from Windows installation exclusion and recovery.

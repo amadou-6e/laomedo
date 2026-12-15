@@ -213,7 +213,7 @@ class PairedStageFixture:
         return int(outcome["outcome"] != "passed")
 
     @classmethod
-    def overlay(cls) -> dict:
+    def overlay(cls, additional: tuple[str, ...] = ()) -> dict:
         """Validate exact imported module locations and pinned source bytes."""
         expected = json.loads(cls.OVERLAY.read_bytes())
         if set(expected) != {
@@ -223,7 +223,7 @@ class PairedStageFixture:
             "stage",
             "settings",
             "utils",
-        }:
+        } | set(additional):
             raise ValueError()
         result = {}
         for name, digest in expected.items():
