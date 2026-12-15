@@ -79,7 +79,9 @@ class RoutedSession(Session):
             if (
                 isinstance(clause, Select)
                 and {table.name for table in tables} == FLOW_MOVE_GUARD_TABLES
-                and all(SQLModel.metadata.tables.get(t.name) is t for t in tables)
+                and all(
+                    t.metadata is SQLModel.metadata and t.key == t.name for t in tables
+                )
                 and not any(getattr(element, "is_dml", False) for element in elements)
             ):
                 if bind is not None and bind is not self.identity_engine:
