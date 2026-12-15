@@ -482,6 +482,31 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
 
+    def test_only_claude_graphs_admit_a_valid_run_timeout(self):
+        for name, value, admitted in (
+            ("codex", 60, False),
+            ("opencode", 60, False),
+            ("claude", {"unclassified": "fixture"}, False),
+            ("claude", 60, True),
+        ):
+            with self.subTest(agent=name, admitted=admitted):
+                graph = self._saved_mixed_flow()
+                node = next(node for node in graph["nodes"] if node["id"] == name)
+                template = node["data"]["node"]["template"]
+                template.setdefault("run_timeout_seconds", {})["value"] = value
+                self.connection.execute(
+                    "UPDATE flow SET data = ?", (json.dumps(graph),)
+                )
+                report = self.inspector.inspect(self.connection)
+                self.assertEqual(
+                    report.refusal,
+                    (
+                        None
+                        if admitted
+                        else InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
+                    ),
+                )
+
     def test_preserves_native_display_and_grouped_history(self):
         properties = json.dumps(
             {

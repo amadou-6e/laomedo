@@ -227,6 +227,14 @@ class DatabaseRecovery:
                     IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
                 )
             )
+            or (
+                phase > rewriting
+                and identity
+                not in (
+                    IdentityRecoveryState.COMPLETE,
+                    IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+                )
+            )
         ):
             raise MaintenanceError()
 

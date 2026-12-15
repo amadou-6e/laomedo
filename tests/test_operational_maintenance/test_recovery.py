@@ -173,6 +173,20 @@ class DatabaseRecoveryTests(unittest.TestCase):
         with self.assertRaises(MaintenanceError):
             self._observe(published=True)
 
+    def test_completed_rewrite_phase_requires_complete_identity_bytes(self):
+        self.operations.rename(self.destination)
+        self._advance(MaintenancePhase.IDENTITY_REWRITTEN)
+        for payload in (b"aaaabb", b"xyzabb", b"xazabb", b""):
+            with self.subTest(payload=payload):
+                self.identity.write_bytes(payload)
+                with self.assertRaises(MaintenanceError):
+                    self._observe(published=True)
+                self.assertEqual(self.identity.read_bytes(), payload)
+        self.identity.write_bytes(b"xyzccc")
+        self.assertEqual(
+            self._observe(published=True).identity, IdentityRecoveryState.COMPLETE
+        )
+
     def test_sidecar_and_modified_backup_each_refuse(self):
         sidecar = self.identity.with_suffix(".db-wal")
         sidecar.touch()

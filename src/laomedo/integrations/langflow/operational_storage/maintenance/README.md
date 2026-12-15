@@ -70,8 +70,10 @@ or a strict byte-for-byte prefix of the verified identity stage can be reported
 as a possible interrupted truncation. For overwrite, the observer checks for a
 staged prefix followed by an original suffix. Both interpretations require
 matching file identities, verified retained artifacts, and the rewrite-pending
-phase or later. These observations describe contents and cannot prove which
-process wrote them. No rewrite or replay is enabled by selecting the method.
+phase. Once the journal records the identity rewrite as complete, the held file
+must match the complete stage. These observations describe contents and cannot
+prove which process wrote them. Selecting the method grants no rewrite or replay
+authority.
 
 ## Sidecar custody record
 
