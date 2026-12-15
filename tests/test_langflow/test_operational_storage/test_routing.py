@@ -9,6 +9,10 @@ from sqlalchemy import Column, Integer, MetaData, Table, text, update
 from sqlalchemy.orm import aliased, joinedload
 from sqlmodel import select
 
+from langflow.services.database.models.deployment.model import Deployment
+from langflow.services.database.models.deployment.orm_guards import (
+    ensure_flow_move_allowed,
+)
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.user.model import User
@@ -73,6 +77,16 @@ class StorageRoutingTests(unittest.IsolatedAsyncioTestCase):
                 async with self.resources.async_session_maker() as session:
                     with self.assertRaises(OperationalStorageError):
                         await session.execute(statement)
+
+    async def test_native_flow_move_guard_can_read_without_enabling_deployment(self):
+        async with self.resources.async_session_maker() as session:
+            await ensure_flow_move_allowed(
+                session, flow_id=uuid4(), old_folder_id=None, new_folder_id=uuid4()
+            )
+            with self.assertRaises(OperationalStorageError):
+                await session.exec(select(Deployment.id))
+            with self.assertRaises(OperationalStorageError):
+                await session.execute(update(Deployment).values(display_name="refused"))
 
     async def test_separate_flushes_cannot_turn_one_transaction_into_two_store_writes(
         self,

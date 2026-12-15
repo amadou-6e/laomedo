@@ -51,6 +51,12 @@ IDENTITY_TABLES = frozenset(
 )
 
 
+# The native move guard reads these together before assigning a flow to a project.
+FLOW_MOVE_GUARD_TABLES = frozenset(
+    {"deployment", "flow_version", "flow_version_deployment_attachment"}
+)
+
+
 class OperationalStorageSettings(BaseSettings):
     """Host-selected local SQLite files; neither is graph- or environment-selected."""
 

@@ -4,13 +4,14 @@ from sqlalchemy import Table, event
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import TextClause
 from sqlalchemy.sql.selectable import Select
-from sqlmodel import Session
+from sqlmodel import Session, SQLModel
 
 from laomedo.integrations.langflow.operational_storage.errors import (
     MixedStorageTransaction,
     OperationalStorageError,
 )
 from laomedo.integrations.langflow.operational_storage.settings import (
+    FLOW_MOVE_GUARD_TABLES,
     IDENTITY_TABLES,
     OPERATIONAL_TABLES,
 )
@@ -42,8 +43,6 @@ class RoutedSession(Session):
     @staticmethod
     def role(table):
         """Classify only fixed native tables; arbitrary tables are not identity defaults."""
-        from sqlmodel import SQLModel
-
         if not isinstance(table, Table) or table.metadata is not SQLModel.metadata:
             raise OperationalStorageError()
         if table.name in OPERATIONAL_TABLES:
@@ -64,9 +63,7 @@ class RoutedSession(Session):
 
     def get_bind(self, mapper=None, *, clause=None, bind=None, **kwargs):
         """Inspect every table before selecting an engine, including eager-load joins."""
-        roles = set()
-        if mapper is not None:
-            roles.add(self.role(mapper.local_table))
+        tables = {mapper.local_table} if mapper is not None else set()
         if clause is not None:
             elements = list(visitors.iterate(clause))
             # Eager relationship joins appear only in the ORM's final FROMs.
@@ -78,7 +75,17 @@ class RoutedSession(Session):
                 if isinstance(element, TextClause):
                     raise OperationalStorageError()
                 if isinstance(element, Table):
-                    roles.add(self.role(element))
+                    tables.add(element)
+            if (
+                isinstance(clause, Select)
+                and {table.name for table in tables} == FLOW_MOVE_GUARD_TABLES
+                and all(SQLModel.metadata.tables.get(t.name) is t for t in tables)
+                and not any(getattr(element, "is_dml", False) for element in elements)
+            ):
+                if bind is not None and bind is not self.identity_engine:
+                    raise OperationalStorageError()
+                return self.identity_engine
+        roles = {self.role(table) for table in tables}
         if len(roles) > 1:
             raise MixedStorageTransaction()
         if not roles:

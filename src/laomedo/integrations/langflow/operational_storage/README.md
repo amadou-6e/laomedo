@@ -25,6 +25,10 @@ Neither database is mounted into a graph worker.
   `detect_existing` refuses identity databases containing operational rows.
 - `routing.py` owns `RoutedSession`. `get_bind` checks all tables in a statement,
   refusing mixed/unknown/raw SQL instead of relying on first-mapper selection.
+  The native flow-move guard can read its three canonical deployment-attachment
+  tables together from the identity database. This lets Langflow check whether a
+  flow without a project can move into its owner's default project on save.
+  Deployment writes and queries with other table combinations remain refused.
   `flush` and DML dispatch refuse writes to both stores in one transaction,
   including separate flushes. Rollback/commit end that transaction's write scope.
 - `service.py` owns `OperationalStorage`. `install` admits paths/identity engine,
@@ -67,7 +71,7 @@ native teardown and the outer graph drain. The explicit private CLI composes thi
 broker; cutover of an existing installation and preservation of co-located data
 remain separate maintenance. Native raw
 SQL and mixed-store cleanup remain refused. Project mutation and deployment
-tables are not admitted; native project authentication settings must not be
+operations are not admitted; native project authentication settings must not be
 persisted in the operational store.
 Existing operational history needs an explicit preservation/migration path; it
 is detected and refused here rather than silently hidden behind an empty store.
