@@ -148,3 +148,20 @@ short writes, a changed source, or any mismatch raise `MaintenanceError`;
 the partial file stays in custody. The caller owns stage and backup identity
 binding, directory durability, SQL checks, state transitions and recovery.
 The helper does not establish writer exclusion or validate live WAL data.
+
+## Operational stage
+
+`stage.py` owns `OperationalStage.populate(connection, admission)`. It fills
+an empty private operations stage created and validated by `OperationalSchema`.
+The caller supplies a standard SQLite connection with the already verified
+private snapshot attached read-only as `source_snapshot`, foreign keys enabled,
+and no open transaction. The caller also supplies inspection of that exact
+snapshot with its reviewed field classification. A report alone does not bind
+the attachment or replace custody and caller validation.
+
+The method transfers only the canonical operational tables in one transaction
+and verifies row IDs, counts, SQLite storage types and values within SQLite.
+Text is compared as bytes, so collations or embedded NULs cannot hide a change.
+It refuses unsupported hidden columns or row-ID aliases. Integrity and foreign
+keys must pass before commit. No row contents leave SQLite. This step does
+not make the stage visible to the running application.

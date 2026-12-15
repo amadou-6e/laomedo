@@ -21,6 +21,11 @@ database, extension, ATTACH, migration or native Langflow, and are not native
 bootstrap, exclusion or personal-data acceptance. JSON/BLOB assertions report
 `sqlite3.sqlite_version`.
 
+`test_backup.py` verifies an opaque file copy and detects damaged readback with
+a disposable SQLite database. `test_stage.py` transfers only operational rows
+from an attached read-only snapshot and checks rollback when destination type
+affinity would change a value. Both use temporary files and synthetic rows.
+
 Run `python -m unittest discover -s tests/test_operational_maintenance -t tests -v`
 with the installed wheel and `tests` on the module path. For source development
 use `PYTHONPATH=src;tests` on Windows (`src:tests` on POSIX). Native catalog launch
