@@ -49,6 +49,12 @@ class NativeInstallationInspectionTests(unittest.TestCase):
             "VALUES ('var','placeholder','fixture-value','Credential','[]','owner')"
         )
         self.connection.execute(
+            "INSERT INTO deployment_provider_account "
+            "(id,user_id,name,provider_url,api_key,provider_key) "
+            "VALUES ('provider','owner','fixture-provider','https://fixture.invalid',"
+            "'fixture-provider-key','watsonx-orchestrate')"
+        )
+        self.connection.execute(
             "INSERT INTO folder(id,name,auth_settings,user_id) "
             "VALUES ('p','example','{}','owner')"
         )
@@ -72,9 +78,23 @@ class NativeInstallationInspectionTests(unittest.TestCase):
         self.assertEqual(
             {
                 name: counts[name]
-                for name in ("user", "apikey", "variable", "flow", "message")
+                for name in (
+                    "user",
+                    "apikey",
+                    "variable",
+                    "deployment_provider_account",
+                    "flow",
+                    "message",
+                )
             },
-            {"user": 1, "apikey": 1, "variable": 1, "flow": 1, "message": 1},
+            {
+                "user": 1,
+                "apikey": 1,
+                "variable": 1,
+                "deployment_provider_account": 1,
+                "flow": 1,
+                "message": 1,
+            },
         )
         self.assertFalse(any("fixture-" in statement for statement in reads))
         self.assertNotIn("fixture-", report.model_dump_json())
@@ -113,3 +133,13 @@ class NativeInstallationInspectionTests(unittest.TestCase):
         ):
             with self.assertRaises(MaintenanceError):
                 NativeInstallationInspection()
+
+    def test_refuses_populated_table_outside_both_stores(self):
+        self.connection.execute(
+            "INSERT INTO file(id,user_id,name,path,size,created_at,updated_at) "
+            "VALUES ('file','owner','fixture-file','fixture-path',0,'2026-01-01','2026-01-01')"
+        )
+        self.assertEqual(
+            self.inspector.inspect(self.connection).refusal,
+            InspectionRefusal.UNSUPPORTED_POPULATED_TABLE,
+        )

@@ -71,7 +71,11 @@ Read-only admission of one SQLite installation against a trusted catalog.
 `NativeInstallationInspection` in `native.py` opens the packaged public
 `native_catalog.json` metadata and verifies its SHA-256, native revision, and
 store ownership. The catalog is the schema-only projection of the two sealed
-native Linux bootstrap observations. It contains no installation rows.
+native Linux bootstrap observations. The underlying sealed catalog SHA-256 is
+`6fea906e22240d0c14d9a2ffb541f948e5184e223e294d095d5607dbf77af10f`.
+The projection retains schema objects, logical foreign keys, native migration
+head, autoincrement tables, and canonical store ownership. It contains no
+installation rows.
 The native inspector's policy names every field in each classified table and
 verifies those names against the already matched schema. SQL returns only
 aggregate counts when checking structured configuration. In particular,
