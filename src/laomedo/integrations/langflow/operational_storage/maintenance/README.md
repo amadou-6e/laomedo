@@ -90,8 +90,11 @@ tables, and the SSO policy singleton. The native model declarations at
 and provider credentials are retained without decryption or retrieval.
 The operational rules currently cover folders with empty authentication,
 private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
-and pinned Local Skill nodes, trace summaries, and plain messages with no
-structured properties, content blocks or session metadata. For graphs,
+and pinned Local Skill nodes, trace summaries, and native messages with
+display properties and grouped text, reasoning or usage history. Known
+message history is retained byte-for-byte. The content policy classifies the
+stored structure inside SQLite and returns counts. Tool input/output and
+other unclassified blocks still refuse. For graphs,
 `native_graph.sql` compares saved nodes with the exact
 public defaults in `native_graph_templates.json`. Each node kind has explicit
 rules for edited settings. Saved provider connections are UUID references,

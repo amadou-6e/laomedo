@@ -21,6 +21,8 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     NATIVE_GRAPH_SQL_SHA256,
     NATIVE_GRAPH_TEMPLATES_BYTES,
     NATIVE_GRAPH_TEMPLATES_SHA256,
+    NATIVE_MESSAGE_SQL_BYTES,
+    NATIVE_MESSAGE_SQL_SHA256,
 )
 from laomedo.integrations.langflow.operational_storage.settings import (
     IDENTITY_TABLES,
@@ -110,6 +112,11 @@ class NativeInstallationInspection(InstallationInspection):
             self._graph_sql = self._pinned_resource(
                 "native_graph.sql", NATIVE_GRAPH_SQL_BYTES, NATIVE_GRAPH_SQL_SHA256
             ).decode()
+            self._message_sql = self._pinned_resource(
+                "native_message.sql",
+                NATIVE_MESSAGE_SQL_BYTES,
+                NATIVE_MESSAGE_SQL_SHA256,
+            ).decode()
         except (OSError, UnicodeError, ValidationError):
             raise MaintenanceError() from None
         if (
@@ -146,6 +153,8 @@ class NativeInstallationInspection(InstallationInspection):
                 connection, f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
             ):
                 return False
+        if "message" in tables and self._count(connection, self._message_sql):
+            return False
         return "flow" not in tables or not self._count(
             connection, self._graph_sql, (self._graph_templates,)
         )
@@ -173,12 +182,8 @@ class NativeInstallationInspection(InstallationInspection):
         if table == "variable":
             guards.append("type IS NOT NULL AND type NOT IN ('Generic','Credential')")
         if table == "message":
-            guards.extend(
-                (
-                    self._invalid_json("properties", "json({field}) = '{{}}'"),
-                    self._invalid_json("session_metadata", "json({field}) = '{{}}'"),
-                    self._invalid_json("content_blocks", "json({field}) = '[]'"),
-                )
+            guards.append(
+                self._invalid_json("session_metadata", "json({field}) = '{{}}'")
             )
         if table == "flow":
             guards.extend(

@@ -481,3 +481,73 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.inspector.inspect(self.connection).refusal,
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
+
+    def test_preserves_native_display_and_grouped_history(self):
+        properties = json.dumps(
+            {
+                "allow_markdown": True,
+                "edited": False,
+                "state": "complete",
+                "source": {"id": "agent", "display_name": "Fixture", "source": "model"},
+                "usage": {"input_tokens": 12, "output_tokens": 7, "total_tokens": 19},
+                "targets": [],
+                "build_duration": None,
+            },
+            indent=2,
+        )
+        contents = json.dumps(
+            [
+                {
+                    "type": "group",
+                    "title": "Past run",
+                    "header": {"title": "Past run", "icon": "MessageSquare"},
+                    "allow_markdown": True,
+                    "contents": [
+                        {
+                            "type": "text",
+                            "text": "Historical discussion of API tokens.",
+                        },
+                        {"type": "reasoning", "text": "Past reasoning."},
+                        {"type": "usage", "input_tokens": 12, "output_tokens": 7},
+                    ],
+                    "media_url": None,
+                }
+            ],
+            indent=2,
+        )
+        self.connection.execute(
+            "UPDATE message SET properties = ?, content_blocks = ?",
+            (properties, contents),
+        )
+        self.connection.execute("PRAGMA query_only=ON")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT properties, content_blocks FROM message"
+            ).fetchone(),
+            (properties, contents),
+        )
+
+    def test_refuses_unclassified_history_payloads(self):
+        for properties, contents in (
+            ('{"source":{"new_config":"fixture"}}', "[]"),
+            ('{"edited":true,"edited":false}', "[]"),
+            ('{"usage":{"input_tokens":-1}}', "[]"),
+            (None, '[{"type":"tool_use","tool_input":{"argument":"fixture"}}]'),
+            (None, '[{"type":"group","title":"Run","contents":[{"type":"unknown"}]}]'),
+            (None, '[{"type":"text\\u0000unknown","text":"fixture"}]'),
+            (None, '[{"type":"usage","input_tokens":-1}]'),
+            (
+                None,
+                '[{"type":"group","title":"Run","media_url":["https://fixture.invalid"]}]',
+            ),
+        ):
+            with self.subTest(properties=properties, contents=contents):
+                self.connection.execute(
+                    "UPDATE message SET properties = ?, content_blocks = ?",
+                    (properties, contents),
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).refusal,
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                )

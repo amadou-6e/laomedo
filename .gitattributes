@@ -5,6 +5,7 @@ src/laomedo/agents/agents/codex/resources/codex-seccomp.json text eol=lf
 src/laomedo/integrations/langflow/operational_storage/maintenance/native_catalog.json text eol=lf
 src/laomedo/integrations/langflow/operational_storage/maintenance/native_graph_templates.json text eol=lf
 src/laomedo/integrations/langflow/operational_storage/maintenance/native_graph.sql text eol=lf
+src/laomedo/integrations/langflow/operational_storage/maintenance/native_message.sql text eol=lf
 docker/codex-acp/** text eol=lf
 docker/claude/*.patch text eol=lf whitespace=-blank-at-eol
 native-events.patch whitespace=-blank-at-eol
