@@ -140,6 +140,14 @@ class OperationsRecoveryState(str, Enum):
     PUBLISHED = "published"
 
 
+class ProfileMarkerState(str, Enum):
+    """Observed legacy-launch fence state under a pending operation."""
+
+    ORIGINAL = "original"
+    ORIGINAL_ARCHIVED = "original_archived"
+    CATALOG_MARKER_PUBLISHED = "catalog_marker_published"
+
+
 class RecoveryObservation(MaintenanceRecord):
     """Read-only facts for review while the installation remains stopped."""
 

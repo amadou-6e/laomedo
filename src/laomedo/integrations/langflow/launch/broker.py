@@ -14,6 +14,9 @@ from laomedo.integrations.langflow.execution.utils import private_state_path
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
 )
@@ -43,7 +46,7 @@ class CatalogAppLauncher:
         self.settings.validate_paths()
         self.admit_activity()
         root = self.settings.state
-        marker_path = root / "local-profiles.json"
+        marker_path = root / PROFILE_RUNTIME_MARKER_NAME
         marker = ProfileRuntimeMarker(
             purpose="laomedo-local-profiles", version=1, port=self.settings.port
         )
@@ -110,7 +113,7 @@ class CatalogAppLauncher:
                 "Activity history must be separate from identity and credential state."
             )
         for reserved in (
-            settings.state / "local-profiles.json",
+            settings.state / PROFILE_RUNTIME_MARKER_NAME,
             settings.state / "operations" / "flow.db",
         ):
             if path.resolve() == reserved.resolve() or (

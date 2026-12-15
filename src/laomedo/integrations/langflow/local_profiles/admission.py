@@ -15,7 +15,10 @@ from pydantic import SecretStr, ValidationError
 
 from laomedo.integrations.langflow.local_profiles.errors import ProfileError
 from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
-from laomedo.integrations.langflow.local_profiles.settings import SYSTEM_PROFILE_NAME
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+    SYSTEM_PROFILE_NAME,
+)
 
 
 class ProfileRuntimeAdmission:
@@ -30,7 +33,9 @@ class ProfileRuntimeAdmission:
         self.database = self.root / "langflow" / "flow.db"
         try:
             self.marker = ProfileRuntimeMarker.model_validate_json(
-                (self.root / "local-profiles.json").read_text(encoding="utf-8-sig")
+                (self.root / PROFILE_RUNTIME_MARKER_NAME).read_text(
+                    encoding="utf-8-sig"
+                )
             )
         except (OSError, ValidationError):
             raise ProfileError("profile_setup_unavailable") from None

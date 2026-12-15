@@ -44,6 +44,23 @@ does not identify the cause. Any live sidecar, wrong file, changing checkpoint,
 or impossible phase and file placement refuses observation. The report never
 grants permission to resume service or clear pending intent.
 
+## Profile launcher fence
+
+`ProfileMarkerTransition` in `profile_marker.py` records the exact original
+version-1 profile marker in the private operation directory before publishing
+the version-2 marker. It acts only at the `STAGED` checkpoint with a bound
+preparation manifest and caller-held offline custody. The new marker preserves
+the profile purpose and port. The active database, signing key, and credentials
+are outside this method's write scope.
+
+`observe` distinguishes the original marker, an archived original with no
+replacement yet, and a published replacement whose bytes match the archived
+original's expected projection. Missing, changed, or ambiguous state refuses.
+Publication refuses a second attempt after an archive exists. The startup guard
+continues to require pending intent until separate database reconciliation.
+The prior profile launcher refuses version 2. Current startup does not admit
+it yet. A marker never establishes writer or mapping exclusion by itself.
+
 ## Objects and outcomes (design before implementation)
 
 - `models.py`: `MaintenanceIntent` carries only protocol version and operation

@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 SYSTEM_PROFILE_NAME = "__laomedo_system__"
 PIN_DIGITS = 6
 MAX_PROFILE_NAME_LENGTH = 40
+PROFILE_RUNTIME_MARKER_NAME = "local-profiles.json"
 
 
 class LocalProfileSettings(BaseSettings):
