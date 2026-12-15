@@ -382,7 +382,30 @@ class ContainerSupervisorTests(unittest.IsolatedAsyncioTestCase):
                 job,
                 dispatcher,
             )
-            result = await worker.run(job)
+            sentinel = "synthetic-supervisor-ambient-credential"
+            with (
+                patch.dict(
+                    os.environ, {"GH_TOKEN": sentinel, "GITHUB_TOKEN": sentinel}
+                ),
+                patch.object(worker, "_inspect", wraps=worker._inspect) as inspect,
+                patch.object(
+                    worker, "_verify_sandbox", wraps=worker._verify_sandbox
+                ) as verify,
+                patch.object(worker, "_exchange", wraps=worker._exchange) as exchange,
+            ):
+                result = await worker.run(job)
+            verify.assert_called_once()
+            (entry,) = verify.call_args.args
+            _, environment = inspect.await_args_list[0].args
+            self.assertEqual(entry["HostConfig"]["NetworkMode"], "none")
+            self.assertFalse(entry["Mounts"])
+            self.assertFalse(sentinel in json.dumps(entry["Config"]))
+            exchange.assert_awaited_once()
+            _, dispatched, _ = exchange.await_args.args
+            self.assertFalse(sentinel in json.dumps(dispatched.private_payload()))
+            absent = await worker._control(["inspect", entry["Id"]], environment)
+            self.assertNotEqual(absent.returncode, 0, "Docker still sees the worker")
+            self.assertRegex(absent.stderr.lower(), rb"no such (object|container):")
             await bridge.drain()
         self.assertEqual(result.event, "completed")
         self.assertIn("Private pipe result", result.model_dump_json())

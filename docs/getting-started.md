@@ -62,7 +62,7 @@ Pop-Location
 
 Expected result: `src/frontend/build/index.html` exists in that upstream checkout.
 The overlay supplies the Skill viewer, Agent controls and activity, GitHub
-viewers, PR and Skill feedback connections, and shared errors. Apply it once to
+viewers, PR feedback connections, and shared errors. Apply it once to
 this new checkout.
 
 ## 3. Prepare the Claude controller
