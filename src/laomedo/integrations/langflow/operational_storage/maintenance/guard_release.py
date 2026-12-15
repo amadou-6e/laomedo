@@ -1,0 +1,163 @@
+"""Verify exact stopped-state evidence before an operator can consider release."""
+
+from hashlib import sha256
+from pathlib import Path
+from typing import BinaryIO
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from laomedo.host.private_state.errors import PrivateStateError
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
+    MaintenanceError,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.journal import (
+    MaintenanceJournal,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    ArtifactMeasurement,
+    MaintenancePhase,
+    PreparedDatabases,
+    ProfileMarkerState,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    BACKUP_NAME,
+    DIRECTORY_NAME,
+    GUARD_RELEASE_INTENT_NAME,
+    IDENTITY_STAGE_NAME,
+    PREPARATION_MANIFEST_NAME,
+    SIDECAR_MANIFEST_NAME,
+    SIGNING_KEY_BINDING_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    GuardReleaseIntent,
+    SidecarObservation,
+    SidecarPlacement,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    checked_file,
+    publish_record,
+    read_record,
+)
+
+
+class GuardRelease:
+    """Record and observe release eligibility under caller-held cold custody."""
+
+    def __init__(self, journal: MaintenanceJournal) -> None:
+        self.journal = journal
+
+    def record(
+        self, operation_id: UUID, identity: BinaryIO, operations: BinaryIO
+    ) -> None:
+        """Bind the verified pair before release without moving a guard."""
+        try:
+            intent, observed = self._evidence(operation_id, identity, operations)
+            if set(observed.placements.values()) != {SidecarPlacement.GUARD_LIVE}:
+                raise MaintenanceError()
+            publish_record(
+                self._directory(operation_id) / GUARD_RELEASE_INTENT_NAME,
+                intent.model_dump_json(),
+                replace=False,
+            )
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
+
+    def observe(
+        self, operation_id: UUID, identity: BinaryIO, operations: BinaryIO
+    ) -> SidecarObservation:
+        """Read a partial release without granting authority, replaying, or clearing intent."""
+        try:
+            self.journal.read(operation_id)
+            path = self._directory(operation_id) / GUARD_RELEASE_INTENT_NAME
+            payload = read_record(path)
+            recorded = GuardReleaseIntent.model_validate_json(payload)
+            current, observed = self._evidence(operation_id, identity, operations)
+            if recorded != current or read_record(path) != payload:
+                raise MaintenanceError()
+            return observed
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
+
+    def _evidence(
+        self, operation_id: UUID, identity: BinaryIO, operations: BinaryIO
+    ) -> tuple[GuardReleaseIntent, SidecarObservation]:
+        record = self.journal.read(operation_id)
+        if record.phase is not MaintenancePhase.IDENTITY_REWRITTEN:
+            raise MaintenanceError()
+        directory = self._directory(operation_id)
+        prepared_path = directory / PREPARATION_MANIFEST_NAME
+        sidecar_path = directory / SIDECAR_MANIFEST_NAME
+        key_binding = directory / SIGNING_KEY_BINDING_NAME
+        prepared_payload = read_record(prepared_path)
+        sidecar_payload = read_record(sidecar_path)
+        key_payload = read_record(key_binding)
+        prepared = PreparedDatabases.model_validate_json(prepared_payload)
+        key = ArtifactMeasurement.model_validate_json(key_payload)
+        if (
+            prepared.operation_id != record.operation_id
+            or prepared.version != record.version
+            or ProfileMarkerTransition(self.journal).observe(operation_id)
+            is not ProfileMarkerState.CATALOG_MARKER_PUBLISHED
+        ):
+            raise MaintenanceError()
+        observed = SidecarCustody(self.journal).observe(operation_id)
+        if not set(observed.placements.values()) <= {
+            SidecarPlacement.GUARD_LIVE,
+            SidecarPlacement.GUARD_RELEASED,
+        }:
+            raise MaintenanceError()
+
+        identity_path = self.journal.root / "langflow" / "flow.db"
+        operations_path = self.journal.root / "operations" / "flow.db"
+        current = self._measure_held(identity_path, identity)
+        expected = prepared.identity
+        if (
+            (current.device, current.inode)
+            != (prepared.source.device, prepared.source.inode)
+            or (current.size, current.sha256) != (expected.size, expected.sha256)
+            or self._measure_held(operations_path, operations) != prepared.operations
+            or ColdDatabaseBackup.measure_named(directory / IDENTITY_STAGE_NAME)
+            != expected
+            or ColdDatabaseBackup.measure_named(directory / BACKUP_NAME)
+            != prepared.backup
+            or ColdDatabaseBackup.measure_named(identity_path.with_name("secret_key"))
+            != key
+            or self.journal.read(operation_id) != record
+            or read_record(prepared_path) != prepared_payload
+            or read_record(sidecar_path) != sidecar_payload
+            or read_record(key_binding) != key_payload
+        ):
+            raise MaintenanceError()
+        return (
+            GuardReleaseIntent(
+                version=record.version,
+                operation_id=record.operation_id,
+                phase=MaintenancePhase.IDENTITY_REWRITTEN,
+                preparation_sha256=sha256(prepared_payload).hexdigest(),
+                sidecar_sha256=sha256(sidecar_payload).hexdigest(),
+                signing_key_sha256=sha256(key_payload).hexdigest(),
+            ),
+            observed,
+        )
+
+    def _directory(self, operation_id: UUID) -> Path:
+        return self.journal.root / DIRECTORY_NAME / str(operation_id)
+
+    @staticmethod
+    def _measure_held(path: Path, handle: BinaryIO) -> ArtifactMeasurement:
+        if handle.writable():
+            raise MaintenanceError()
+        checked_file(path, handle)
+        result = ColdDatabaseBackup.measure(handle)
+        checked_file(path, handle)
+        return result

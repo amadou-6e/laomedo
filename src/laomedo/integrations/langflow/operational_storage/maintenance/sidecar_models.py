@@ -2,12 +2,14 @@
 
 from enum import Enum
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     ArtifactMeasurement,
     MaintenanceIntent,
+    MaintenancePhase,
     MaintenanceRecord,
 )
 
@@ -91,3 +93,12 @@ class SidecarObservation(MaintenanceRecord):
     """An operation's current sidecar placements without IDs or digests."""
 
     placements: dict[SidecarSlot, SidecarPlacement]
+
+
+class GuardReleaseIntent(MaintenanceRecord):
+    """Private bindings written before the first verified guard can be moved."""
+
+    phase: Literal[MaintenancePhase.IDENTITY_REWRITTEN]
+    preparation_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+    sidecar_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+    signing_key_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)

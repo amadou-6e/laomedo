@@ -72,6 +72,21 @@ left at their installed names after a process exit. The observation does not
 move, remove, or adopt any sidecar, and the database observer still refuses
 while a guard remains at an installed name.
 
+## Interrupted guard release
+
+`GuardRelease.record` in `guard_release.py` records release intent without
+releasing files. It requires the exact published database pair, retained
+backup and identity stage, preserved signing key, catalog marker, and six
+recognized installed guards at `IDENTITY_REWRITTEN`. It binds the preparation,
+sidecar and signing-key records by their private digests.
+
+`GuardRelease.observe` verifies that same intent and pair under cold custody
+and reports which recorded guards remain installed or have reached their
+private release names. It refuses without intent and on stale manifests,
+unrecognized guards, or changed database bytes. Both methods expect held
+read-only database handles. Neither moves a file, replays a release, clears
+maintenance intent, or establishes custody for its caller.
+
 ## Profile launcher fence
 
 `ProfileMarkerTransition` in `profile_marker.py` records the exact original
