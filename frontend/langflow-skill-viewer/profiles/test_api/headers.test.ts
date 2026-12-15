@@ -1,4 +1,4 @@
-import { enterProfile, profileMode, readProfileSession } from "../api";
+import { enterProfile, profileMode, readProfileSession, renewProfileSession } from "../api";
 
 // Internal regressions for a browser-observed integration failure; not acceptance.
 describe("profile requests through Langflow's locale interceptor", () => {
@@ -63,5 +63,35 @@ describe("profile requests through Langflow's locale interceptor", () => {
 		const result = await readProfileSession();
 		expect(result).toEqual({ authenticated: true, profileId: "profile-id" });
 		expect(JSON.stringify(result)).not.toContain("must-not-escape");
+	});
+
+	it("renews the profile cookie without reading or replaying the refresh response body", async () => {
+		const body = jest.fn();
+		intercepted({ enabled: true });
+		jest.mocked(global.fetch).mockResolvedValueOnce({
+			ok: true,
+			json: async () => ({ enabled: true }),
+		} as Response).mockResolvedValueOnce({ ok: true, json: body } as unknown as Response);
+		await expect(renewProfileSession()).resolves.toBe(true);
+		expect(global.fetch).toHaveBeenNthCalledWith(2, "/api/v1/refresh", expect.objectContaining({
+			method: "POST",
+			credentials: "same-origin",
+		}));
+		expect(jest.mocked(global.fetch).mock.calls[1][1]?.body).toBeUndefined();
+		expect(body).not.toHaveBeenCalled();
+	});
+
+	it.each([401, 409])("honors a refused cookie renewal (%d)", async (status) => {
+		global.fetch = jest.fn()
+			.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true }) })
+			.mockResolvedValueOnce({ ok: false, status });
+		await expect(renewProfileSession()).resolves.toBe(false);
+		expect(global.fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not refresh an ordinary Langflow session", async () => {
+		intercepted({ enabled: false });
+		await expect(renewProfileSession()).resolves.toBe(false);
+		expect(global.fetch).toHaveBeenCalledTimes(1);
 	});
 });

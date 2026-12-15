@@ -92,6 +92,23 @@ def apply_profiles(checkout: Path, source: Path):
     auth_text = auth_text.replace(
         auth_anchor, "      <ProfileSessionSync />\n" + auth_anchor
     )
+    session = frontend / "controllers/API/queries/auth/use-get-auth-session.ts"
+    session_text = session.read_text(encoding="utf-8")
+    session_anchor = (
+        '      const response = await api.get<SessionResponse>(getURL("SESSION"));\n'
+    )
+    if session_text.count(session_anchor) != 1:
+        raise SystemExit("profile_session_renewal_anchor_missing")
+    session_text = (
+        'import { renewProfileSession } from "@/components/laomedoProfiles/api";\n'
+        + session_text.replace(
+            session_anchor,
+            session_anchor
+            + "      if (response.data.authenticated === false && await renewProfileSession().catch(() => false)) {\n"
+            + '        return (await api.get<SessionResponse>(getURL("SESSION"))).data;\n'
+            + "      }\n",
+        )
+    )
     password_gate = (
         frontend / "customization/components/custom-settings-password-form-gate.tsx"
     )
@@ -146,6 +163,7 @@ def apply_profiles(checkout: Path, source: Path):
         (header, header_text),
         (logout, logout_text),
         (auth_context, auth_text),
+        (session, session_text),
         (password_gate, gate_text),
         (general, general_text),
         (empty_page, empty_text),
