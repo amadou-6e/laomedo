@@ -1,5 +1,7 @@
-"""Transfer admitted operational rows between caller-owned SQLite files."""
+"""Prepare two private staging databases from an admitted SQLite snapshot."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import re
 import sqlite3
 
@@ -18,19 +20,21 @@ from laomedo.integrations.langflow.operational_storage.settings import (
 )
 
 
-class OperationalStage:
-    """Populate only the private canonical operations stage in one transaction."""
+class StageDatabase:
+    """Shared transaction and row checks for the two private staging files."""
 
-    @classmethod
-    def populate(
-        cls, connection: sqlite3.Connection, admission: InspectionReport
-    ) -> None:
-        """Copy the admitted snapshot; commit only after paired row verification."""
+    @staticmethod
+    @contextmanager
+    def transaction(
+        connection: sqlite3.Connection, admission: InspectionReport, foreign_keys: int
+    ) -> Iterator[dict[str, int]]:
+        """Commit a verified stage or roll back changes made by this operation."""
         try:
             if (
                 admission.status != "admitted"
                 or connection.in_transaction
-                or connection.execute("PRAGMA foreign_keys").fetchone() != (1,)
+                or connection.execute("PRAGMA foreign_keys").fetchone()
+                != (foreign_keys,)
                 or {row[1] for row in connection.execute("PRAGMA database_list")}
                 - {"temp"}
                 != {"main", SNAPSHOT_SCHEMA}
@@ -43,23 +47,7 @@ class OperationalStage:
         except sqlite3.Error:
             raise MaintenanceError() from None
         try:
-            if {
-                row[0]
-                for row in connection.execute(
-                    "SELECT name FROM main.sqlite_schema WHERE type = 'table'"
-                )
-            } != OPERATIONAL_TABLES:
-                raise MaintenanceError()
-            if (
-                connection.execute(
-                    "SELECT 1 FROM main.sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
-                ).fetchone()
-                is not None
-            ):
-                raise MaintenanceError()
-            connection.execute("PRAGMA defer_foreign_keys = ON")
-            for name in sorted(OPERATIONAL_TABLES):
-                cls._transfer(connection, name, counts[name])
+            yield counts
             if (
                 connection.execute("PRAGMA main.integrity_check").fetchall()
                 != [("ok",)]
@@ -68,41 +56,36 @@ class OperationalStage:
             ):
                 raise MaintenanceError()
             connection.execute("COMMIT")
-        except (sqlite3.Error, MaintenanceError):
+        except BaseException as error:
             try:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
             except sqlite3.Error:
-                pass
-            raise MaintenanceError() from None
+                raise MaintenanceError() from None
+            if isinstance(error, sqlite3.Error):
+                raise MaintenanceError() from None
+            raise
 
     @classmethod
-    def _transfer(
+    def verify_rows(
         cls, connection: sqlite3.Connection, name: str, expected: int
     ) -> None:
-        table = cls._quote(name)
+        """Check storage types and exact values without projecting values to Python."""
+        table = cls.quote(name)
         source = f"{SNAPSHOT_SCHEMA}.{table}"
         destination = f"main.{table}"
-        columns = cls._columns(connection, SNAPSHOT_SCHEMA, name)
+        columns = cls.columns(connection, SNAPSHOT_SCHEMA, name)
         if (
-            set(columns) != set(cls._columns(connection, "main", name))
-            or cls._count(connection, source) != expected
-            or cls._count(connection, destination)
+            set(columns) != set(cls.columns(connection, "main", name))
+            or cls.count(connection, source) != expected
+            or cls.count(connection, destination) != expected
         ):
             raise MaintenanceError()
-        identifiers = ", ".join(
-            ("_rowid_", *(cls._quote(column) for column in columns))
-        )
-        connection.execute(
-            f"INSERT INTO {destination} ({identifiers}) "
-            f"SELECT {identifiers} FROM {source}"
-        )
         differences = " OR ".join(
-            cls._difference(cls._quote(column)) for column in columns
+            cls._difference(cls.quote(column)) for column in columns
         )
         if (
-            cls._count(connection, destination) != expected
-            or connection.execute(
+            connection.execute(
                 f"SELECT 1 FROM {source} AS before "
                 f"LEFT JOIN {destination} AS after ON before._rowid_ = after._rowid_ "
                 f"WHERE after._rowid_ IS NULL OR {differences} LIMIT 1"
@@ -112,13 +95,15 @@ class OperationalStage:
             raise MaintenanceError()
 
     @staticmethod
-    def _count(connection: sqlite3.Connection, table: str) -> int:
+    def count(connection: sqlite3.Connection, table: str) -> int:
+        """Count a reference built from a fixed schema and validated table name."""
         return connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
 
     @staticmethod
-    def _columns(
+    def columns(
         connection: sqlite3.Connection, schema: str, table: str
     ) -> tuple[str, ...]:
+        """Get ordinary rowid-table columns without reading values."""
         if connection.execute(
             "SELECT type, wr FROM pragma_table_list(?) WHERE schema = ?",
             (table, schema),
@@ -136,7 +121,8 @@ class OperationalStage:
         return tuple(name for name, _ in rows)
 
     @staticmethod
-    def _quote(identifier: str) -> str:
+    def quote(identifier: str) -> str:
+        """Quote only identifiers in the admitted SQLite naming contract."""
         if re.fullmatch(IDENTIFIER_PATTERN, identifier) is None:
             raise MaintenanceError()
         return f'"{identifier}"'
@@ -149,3 +135,83 @@ class OperationalStage:
             f"WHEN 'text' THEN CAST({source} AS BLOB) IS NOT CAST({destination} AS BLOB) "
             f"ELSE {source} IS NOT {destination} END)"
         )
+
+
+class OperationalStage:
+    """Populate only the private canonical operations stage in one transaction."""
+
+    @classmethod
+    def populate(
+        cls, connection: sqlite3.Connection, admission: InspectionReport
+    ) -> None:
+        """Copy the admitted snapshot; commit only after paired row verification."""
+        with StageDatabase.transaction(connection, admission, foreign_keys=1) as counts:
+            objects = connection.execute(
+                "SELECT type, name FROM main.sqlite_schema WHERE type != 'index'"
+            ).fetchall()
+            if set(objects) != {("table", name) for name in OPERATIONAL_TABLES}:
+                raise MaintenanceError()
+            connection.execute("PRAGMA defer_foreign_keys = ON")
+            for name in sorted(OPERATIONAL_TABLES):
+                cls._transfer(connection, name, counts[name])
+
+    @staticmethod
+    def _transfer(connection: sqlite3.Connection, name: str, expected: int) -> None:
+        table = StageDatabase.quote(name)
+        source = f"{SNAPSHOT_SCHEMA}.{table}"
+        destination = f"main.{table}"
+        columns = StageDatabase.columns(connection, SNAPSHOT_SCHEMA, name)
+        if (
+            set(columns) != set(StageDatabase.columns(connection, "main", name))
+            or StageDatabase.count(connection, source) != expected
+            or StageDatabase.count(connection, destination)
+        ):
+            raise MaintenanceError()
+        identifiers = ", ".join(
+            ("_rowid_", *(StageDatabase.quote(column) for column in columns))
+        )
+        connection.execute(
+            f"INSERT INTO {destination} ({identifiers}) "
+            f"SELECT {identifiers} FROM {source}"
+        )
+        StageDatabase.verify_rows(connection, name, expected)
+
+
+class IdentityStage:
+    """Remove operational rows from an opaque private copy of the snapshot."""
+
+    @classmethod
+    def clear_operations(
+        cls, connection: sqlite3.Connection, admission: InspectionReport
+    ) -> None:
+        """Verify original rows, clear operations without cascades, then verify the result."""
+        with StageDatabase.transaction(connection, admission, foreign_keys=0) as counts:
+            cls._verify_schema(connection, set(counts))
+            for name in sorted(OPERATIONAL_TABLES):
+                StageDatabase.verify_rows(connection, name, counts[name])
+            if connection.execute("PRAGMA main.secure_delete = ON").fetchone() != (1,):
+                raise MaintenanceError()
+            for name in sorted(OPERATIONAL_TABLES):
+                table = f"main.{StageDatabase.quote(name)}"
+                if connection.execute(f"DELETE FROM {table}").rowcount != counts[name]:
+                    raise MaintenanceError()
+                if StageDatabase.count(connection, table):
+                    raise MaintenanceError()
+            for name in sorted(counts.keys() - OPERATIONAL_TABLES):
+                StageDatabase.verify_rows(connection, name, counts[name])
+
+    @staticmethod
+    def _verify_schema(connection: sqlite3.Connection, tables: set[str]) -> None:
+        query = (
+            "SELECT type, name, tbl_name, sql FROM {}.sqlite_schema ORDER BY type, name"
+        )
+        rows = connection.execute(query.format("main")).fetchall()
+        if (
+            rows != connection.execute(query.format(SNAPSHOT_SCHEMA)).fetchall()
+            or {name for kind, name, _, _ in rows if kind == "table"} != tables
+            or any(
+                kind == "trigger" and table in OPERATIONAL_TABLES
+                for kind, _, table, _ in rows
+            )
+        ):
+            raise MaintenanceError()

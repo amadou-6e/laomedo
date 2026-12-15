@@ -165,3 +165,12 @@ Text is compared as bytes, so collations or embedded NULs cannot hide a change.
 It refuses unsupported hidden columns or row-ID aliases. Integrity and foreign
 keys must pass before commit. No row contents leave SQLite. This step does
 not make the stage visible to the running application.
+
+`IdentityStage.clear_operations(connection, admission)` operates on a
+separate private copy of the exact snapshot, with the original attached under
+the same read-only alias. The caller opens the stage with foreign-key actions
+disabled. The operation rejects triggers on tables being cleared, checks both
+schemas, and deletes only operational rows with secure deletion enabled. It
+then checks that every retained row still matches the attached snapshot, and
+runs integrity and foreign-key checks before committing. A retained row
+reference that would dangle causes rollback.
