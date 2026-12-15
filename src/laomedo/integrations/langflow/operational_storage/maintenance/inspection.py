@@ -189,7 +189,7 @@ class InstallationInspection:
         return None
 
     def _incoming_references(self, connection) -> InspectionRefusal | None:
-        """Refuse non-operational rows whose complete key references operations."""
+        """Refuse declared keys and pinned native grants targeting operational data."""
         operational = self.catalog.operational_tables
         for key in self.catalog.foreign_keys:
             if key.parent_table not in operational or key.child_table in operational:
@@ -202,6 +202,16 @@ class InstallationInspection:
             )
             if self._count(connection, sql):
                 return InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
+        if "authz_share" in self.catalog.tables - operational:
+            # Native authz_shares resolves these resource types to Flow and Folder.
+            # Do not require a live parent row for a grant to block preservation.
+            for resource_type, parent in (("flow", "flow"), ("project", "folder")):
+                if parent in operational and self._count(
+                    connection,
+                    "SELECT count(*) FROM authz_share WHERE resource_type = ?",
+                    (resource_type,),
+                ):
+                    return InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
         return None
 
     def _project_authentication(self, connection) -> InspectionRefusal | None:
@@ -240,9 +250,9 @@ class InstallationInspection:
         return rows
 
     @classmethod
-    def _count(cls, connection, sql: str) -> int:
+    def _count(cls, connection, sql: str, parameters: tuple = ()) -> int:
         """One strict non-bool count in `0..2^63-1`."""
-        rows = cls._rows(connection, sql)
+        rows = cls._rows(connection, sql, parameters)
         if (
             len(rows) != 1
             or len(rows[0]) != 1

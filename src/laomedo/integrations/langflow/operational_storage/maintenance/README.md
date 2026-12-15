@@ -129,7 +129,12 @@ and never builds SQL from candidate text. First refusal wins:
 3. version table holds exactly the pinned head (`unrecognized_version`);
 4. `PRAGMA foreign_key_check` empty (`foreign_key_violation`);
 5. rows of a non-operational child whose complete composite key is non-NULL,
-   referencing an operational parent (`incoming_operational_reference`);
+   referencing an operational parent (`incoming_operational_reference`). The
+   pinned native `authz_share` table also references flows and folders through
+   the `flow` and `project` discriminator values even though SQLite declares
+   no corresponding FK. Such shares refuse for the operational target type,
+   including stale shares. This check does not classify the share table or
+   permit other share types;
 6. project authentication: only SQL `NULL`, or valid TEXT JSON minifying to
    `null` or `{}`, is empty; non-text (BLOB/JSONB), malformed, scalar, list or
    non-empty values refuse (`project_authentication_present`). A nested `CASE`

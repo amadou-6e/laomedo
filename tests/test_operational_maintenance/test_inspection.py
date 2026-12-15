@@ -443,6 +443,38 @@ class MemorySqliteInspectionTests(unittest.TestCase):
             InspectionRefusal.FOREIGN_KEY_VIOLATION,
         )
 
+    def test_native_flow_and_project_shares_refuse_without_declared_foreign_keys(self):
+        shares = (
+            "CREATE TABLE authz_share (resource_type TEXT NOT NULL, "
+            "resource_id TEXT NOT NULL)"
+        )
+        self.installation.execute(shares)
+        original = self.installation.catalog()
+        catalog = self.installation.catalog(
+            objects=original.objects
+            + (
+                CatalogObject(
+                    type=CatalogObjectType.TABLE,
+                    name="authz_share",
+                    table_name="authz_share",
+                    sql=shares,
+                ),
+            ),
+            identity_tables=original.identity_tables | {"authz_share"},
+        )
+        for resource_type, expected in (
+            ("flow", InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE),
+            ("project", InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE),
+            ("deployment", InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED),
+        ):
+            with self.subTest(resource_type=resource_type):
+                self.installation.execute(
+                    "INSERT INTO authz_share VALUES (?, ?)", (resource_type, "dangling")
+                )
+                self.assertEqual(self.installation.inspect(catalog).refusal, expected)
+                self.installation.execute("DELETE FROM authz_share")
+        self.assertEqual(self.installation.inspect(catalog).status, "admitted")
+
     def test_unknown_internal_and_altered_objects(self):
         catalog = MiniatureInstallation.catalog()
         altered = tuple(
