@@ -54,7 +54,6 @@ $upstreamPath = Join-Path $runtimeRoot 'upstream-langflow'
 git clone https://github.com/langflow-ai/langflow.git $upstreamPath
 git -C $upstreamPath checkout fec71dca901949c09ed4d63315804337cd2eb13d
 & $pythonExe tools/apply_langflow_skill_viewer.py $upstreamPath
-& $pythonExe tools/apply_pr_operation_feedback.py $upstreamPath
 Push-Location (Join-Path $upstreamPath 'src/frontend')
 npm ci
 npm run build
@@ -62,9 +61,9 @@ Pop-Location
 ```
 
 Expected result: `src/frontend/build/index.html` exists in that upstream checkout.
-The overlay supplies the Skill viewer, Agent controls/activity, GitHub viewers and
-shared errors. The separate feedback patch supports returning PR or Skill
-operations to their owning node. Apply each script once to this new checkout.
+The overlay supplies the Skill viewer, Agent controls and activity, GitHub
+viewers, PR and Skill feedback connections, and shared errors. Apply it once to
+this new checkout.
 
 ## 3. Prepare the Claude controller
 
