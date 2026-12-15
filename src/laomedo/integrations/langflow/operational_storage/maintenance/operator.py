@@ -55,6 +55,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.recovery impo
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_NAME,
     DIRECTORY_NAME,
+    GUARD_RELEASE_INTENT_NAME,
     IDENTITY_STAGE_NAME,
     LEGACY_INSPECTION_MAX_BYTES,
     MAX_RECORD_BYTES,
@@ -344,6 +345,40 @@ class MaintenanceInspection:
                 .finish(record, identity, operations, guards, resume=True)
                 .phase
             )
+
+    def recover_rewrite(self, operation_id: UUID) -> MaintenancePhase:
+        """Recover an exact interrupted identity rewrite before release has started."""
+        with (
+            self._stopped_journal(operation_id) as journal,
+            ExitStack() as held,
+        ):
+            record = journal.read(operation_id)
+            if record.phase not in (
+                MaintenancePhase.IDENTITY_REWRITE_PENDING,
+                MaintenancePhase.IDENTITY_REWRITTEN,
+            ):
+                raise MaintenanceError()
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            self._hold_cutover_directories(held, directory)
+            if os.path.lexists(directory / GUARD_RELEASE_INTENT_NAME):
+                raise MaintenanceError()
+            pending = record.phase is MaintenancePhase.IDENTITY_REWRITE_PENDING
+            identity = held.enter_context(
+                WindowsFileAccess.open(
+                    self.root / "langflow" / "flow.db", writable=pending
+                )
+            )
+            operations = held.enter_context(self._read_store("operations"))
+            guards = {
+                slot: held.enter_context(
+                    WindowsFileAccess.open(slot.installed(self.root), allow_rename=True)
+                )
+                for slot in SidecarSlot
+            }
+            cutover = DatabaseCutover(journal)
+            if pending:
+                record = cutover.recover_identity(record, identity, operations)
+            return cutover.finish(record, identity, operations, guards).phase
 
     def _hold_cutover_directories(self, held: ExitStack, directory: Path) -> None:
         for path in (

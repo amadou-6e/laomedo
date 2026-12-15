@@ -219,6 +219,35 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
             self.assertTrue(slot.installed(fixture.root).is_file())
             self.assertFalse(slot.released(fixture.manifest.parent).exists())
 
+    def test_explicit_rewrite_recovery_refuses_unknown_bytes_and_repairs_a_bound_prefix(
+        self,
+    ):
+        fixture = self.fixture
+        fixture._advance(MaintenancePhase.IDENTITY_REWRITE_PENDING)
+        operator = MaintenanceInspection(fixture.root)
+        original_info = fixture.identity.stat()
+        pending = fixture.root / PENDING_NAME
+        pending_bytes = pending.read_bytes()
+        target = fixture.stage.read_bytes()
+        unexpected = b"fixture unrelated identity bytes"
+        fixture.identity.write_bytes(unexpected)
+        with self.assertRaises(MaintenanceError):
+            operator.recover_rewrite(fixture.operation_id)
+        self.assertEqual(fixture.identity.read_bytes(), unexpected)
+        self.assertIs(
+            operator.status(fixture.operation_id),
+            MaintenancePhase.IDENTITY_REWRITE_PENDING,
+        )
+        fixture.identity.write_bytes(target[:100])
+        self.assertIs(
+            operator.recover_rewrite(fixture.operation_id), MaintenancePhase.COMPLETED
+        )
+        self.assertEqual(fixture.identity.read_bytes(), target)
+        self.assertTrue(os.path.samestat(original_info, fixture.identity.stat()))
+        self.assertEqual(pending.read_bytes(), pending_bytes)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(fixture.root)
+
     def test_pending_or_unfinished_operation_refuses(self):
         with self.assertRaises(MaintenanceError):
             self._launcher().admit_state()

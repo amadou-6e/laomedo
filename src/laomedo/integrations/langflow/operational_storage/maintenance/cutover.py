@@ -61,7 +61,7 @@ class DatabaseCutover:
 
     The caller keeps the original database and operations stage held through
     preparation, publication and rewrite. Operations has rename authority.
-    No interrupted checkpoint may be retried through this class.
+    Explicit recovery admits only a matching guarded rewrite or release.
     """
 
     def __init__(self, journal: MaintenanceJournal) -> None:
@@ -101,10 +101,28 @@ class DatabaseCutover:
         self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
     ) -> MaintenanceRecord:
         """Rewrite the same held original and verify both installed databases."""
-        if (
-            expected.phase is not MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED
-            or not identity.writable()
-        ):
+        return self._rewrite_identity(expected, identity, operations, resume=False)
+
+    def recover_identity(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenanceRecord:
+        """Recover an explicitly selected rewrite after verifying its exact bytes."""
+        return self._rewrite_identity(expected, identity, operations, resume=True)
+
+    def _rewrite_identity(
+        self,
+        expected: MaintenanceRecord,
+        identity: BinaryIO,
+        operations: BinaryIO,
+        *,
+        resume: bool,
+    ) -> MaintenanceRecord:
+        phase = (
+            MaintenancePhase.IDENTITY_REWRITE_PENDING
+            if resume
+            else MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED
+        )
+        if expected.phase is not phase or not identity.writable():
             raise MaintenanceError()
         operation = expected.operation_id
         with (
@@ -112,26 +130,41 @@ class DatabaseCutover:
             WindowsFileAccess.readonly_view(identity) as original,
             WindowsFileAccess.readonly_view(operations) as published,
         ):
-            pending = self.journal.advance(
-                expected, MaintenancePhase.IDENTITY_REWRITE_PENDING
+            if self.journal.read(operation) != expected:
+                raise MaintenanceError()
+            pending = (
+                expected
+                if resume
+                else self.journal.advance(
+                    expected, MaintenancePhase.IDENTITY_REWRITE_PENDING
+                )
             )
             before = self.recovery.observe_guarded(operation, original, published)
-            if (
-                before.identity
-                not in (
-                    IdentityRecoveryState.ORIGINAL,
-                    IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+            if before.phase is not MaintenancePhase.IDENTITY_REWRITE_PENDING:
+                raise MaintenanceError()
+            complete = (
+                IdentityRecoveryState.COMPLETE,
+                IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+            )
+            if resume and before.identity in complete:
+                return self.journal.advance(
+                    pending, MaintenancePhase.IDENTITY_REWRITTEN
                 )
+            allowed = (
+                IdentityRecoveryState.ORIGINAL,
+                IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
+            )
+            if resume:
+                allowed += (IdentityRecoveryState.POSSIBLE_INTERRUPTED_TRUNCATION,)
+            if (
+                before.identity not in allowed
                 or ColdDatabaseBackup.measure(stage) != prepared.identity
             ):
                 raise MaintenanceError()
             WindowsFileAccess.truncate(identity)
             ColdDatabaseBackup.copy(stage, identity)
             after = self.recovery.observe_guarded(operation, original, published)
-            if after.identity not in (
-                IdentityRecoveryState.COMPLETE,
-                IdentityRecoveryState.ORIGINAL_AND_COMPLETE,
-            ):
+            if after.identity not in complete or after.phase is not pending.phase:
                 raise MaintenanceError()
             return self.journal.advance(pending, MaintenancePhase.IDENTITY_REWRITTEN)
 

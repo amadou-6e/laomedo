@@ -87,6 +87,15 @@ maintenance intent.
 
 ## Observation after publication stops
 
+`laomedo-maintenance recover-rewrite --state <absolute-profile-root>
+--operation <operation-uuid>` explicitly recovers a rewrite before guard
+release began. The operations database, original identity file object,
+retained artifacts and guards must all match the same operation. An exact
+complete identity stage is accepted without rewriting it. A known original
+or a byte-for-byte truncated stage is rewritten from the verified stage.
+Unknown contents refuse. Successful recovery verifies and releases the
+guards and records `COMPLETED` with startup still blocked.
+
 `MaintenanceInspection.run_cutover` assembles a fresh preparation and cutover
 under one broker lock and native Windows file-custody scope. It accepts a
 previously admitted cold installation and a new operation ID. It refuses an
