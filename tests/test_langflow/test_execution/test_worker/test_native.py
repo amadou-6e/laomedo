@@ -89,6 +89,48 @@ class NativeGraphWorkerTests(unittest.TestCase):
         self.assertIn("github_graph_runtime_unavailable", outcome.model_dump_json())
         self.assertNotIn("pr_service_not_configured", outcome.model_dump_json())
 
+    def test_unconnected_saved_operation_is_sent_to_the_private_pipe(self):
+        operation = {
+            "action": "modify",
+            "request_id": "once",
+            "changes": {"title": "Synthetic approved change"},
+        }
+        for kind, field in (("issue", "operation"), ("pr", "pr_context")):
+            with self.subTest(kind=kind):
+                self.fixture.github_graph(kind)
+                template = self.fixture.graph["nodes"][0]["data"]["node"]["template"]
+                template[field]["value"] = operation
+                with tempfile.TemporaryDirectory(
+                    prefix="laomedo-worker-saved-operation-"
+                ) as directory:
+                    status, outcome = self.fixture.invoke(
+                        self.fixture.graph,
+                        directory,
+                        command=self.worker_command(),
+                        reply={
+                            "status": 200,
+                            "payload": {
+                                kind: {
+                                    "title": "Synthetic approved change",
+                                    "body": "",
+                                    "labels": [],
+                                    "state": "open",
+                                    "url": "https://github.com/owner/repo",
+                                },
+                                "operation": {"status": "succeeded"},
+                            },
+                        },
+                    )
+                self.assertEqual(status, 0)
+                self.assertEqual(outcome.event, "completed")
+                writes = [
+                    call
+                    for call in self.fixture.calls
+                    if call.action == "private_github_operation"
+                ]
+                self.assertEqual(len(writes), 1)
+                self.assertEqual(writes[0].body["operation"], operation)
+
     def test_actual_native_terminal_output_runs_in_a_fresh_process(self):
         with tempfile.TemporaryDirectory(prefix="laomedo-worker-test-") as directory:
             status, outcome = self.invoke(self.fixture.graph, directory)

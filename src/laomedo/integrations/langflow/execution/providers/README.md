@@ -64,6 +64,12 @@ one-use plan for the exact owner, initiating lease, graph and freshly derived
 selections, passed only in `PROVIDER_GITHUB_APPROVAL_HEADER`. Read-only execution
 refuses an extraneous write plan. Native job UUID uniqueness prevents replay.
 
+The worker restores a saved operation on an unconnected private Issue or PR
+input after validating the exact graph and before constructing its components.
+Native handle-only fields otherwise omit literal values when building
+parameters. An incoming edge still owns the value. The restored value is a
+typed intent, and the broker still owns approval and dispatch.
+
 Dispatch, resource use, progress, queued browser events and final output repeat
 current admission. Losing access withholds private data, drains resources and
 cannot authorize another effect. Public Issue reads use anonymous REST only.

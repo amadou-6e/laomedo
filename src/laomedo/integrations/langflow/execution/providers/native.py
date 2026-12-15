@@ -7,6 +7,8 @@ from contextlib import redirect_stdout
 import json
 import sys
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.github.models import GitHubNodeOperation
+from laomedo.github.pull_requests.context import context_value
 from laomedo.integrations.langflow.feedback.models import PRFeedbackTopology
 from laomedo.integrations.langflow.graph_admission.catalog import GitHubGraphCatalog
 from laomedo.integrations.langflow.graph_admission.node_runs import (
@@ -53,6 +55,33 @@ class NativeProviderGraphWorker:
             raise GraphWorkerError()
         return effective
 
+    @staticmethod
+    def _bind_saved_operations(graph, catalog, job, nodes):
+        """Restore typed literals skipped by native handle-only parameter projection."""
+        for node_id in job.private_github:
+            data = nodes[node_id]
+            vertex = graph.get_vertex(node_id)
+            kind = catalog.classification(data["type"])
+            resource, _, field = GitHubNodeRunAdmission.NODE_FIELDS[kind]
+            if vertex.get_incoming_edge_by_target_param(field) is not None:
+                continue
+            entry = data["node"]["template"].get(field, {})
+            value = entry.get("value")
+            if not value:
+                continue
+            if entry.get("type") != "other":
+                raise GraphWorkerError()
+            if resource == "issue":
+                intent = GitHubNodeOperation.model_validate(value)
+            else:
+                intent = context_value(value, private=True)
+                if not isinstance(intent.operation, GitHubNodeOperation):
+                    continue
+            vertex.update_raw_params(
+                {field: intent.model_dump(mode="json", exclude_unset=True)},
+                overwrite=True,
+            )
+
     async def _execute(self, job):
         """Run from the pinned snapshot after native parsing and before construction.
 
@@ -88,6 +117,7 @@ class NativeProviderGraphWorker:
             for node_id, data in nodes.items()
         ):
             raise GraphWorkerError()
+        self._bind_saved_operations(graph, catalog, job, nodes)
         feedback_outputs = PRFeedbackTopology.from_payload(
             effective
         ).terminal_feedback_vertices()
