@@ -12,7 +12,7 @@ const plan = () => ({ reference, nodes: [{ principal: { id: 1, login: "owner" },
 const request = () => ({ url: "/api/v2/workflows", method: "POST", readBody: () => '{"flow_id":"flow","data":{"nodes":[]}}', headers: { "x-laomedo-csrf": "a".repeat(64) }, currentProfile: () => "owner" });
 beforeEach(() => {
   jest.clearAllMocks();
-  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => plan() });
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ...plan(), expires_in_seconds: 300 }) });
   ask.mockResolvedValue(true);
 });
 afterEach(() => { global.fetch = originalFetch; });
@@ -48,6 +48,38 @@ test("invalidation while waiting for a decision refuses even a late Allow", asyn
   await expect(githubRunHeaders(request())).rejects.toMatchObject({ name: "AbortError" });
 });
 
+test("expiry dismisses the decision and refuses even a late Allow", async () => {
+  jest.useFakeTimers();
+  try {
+    ask.mockImplementation((_plan, signal: AbortSignal) => new Promise(resolve => {
+      signal.addEventListener("abort", () => resolve(true), { once: true });
+    }));
+    const result = expect(githubRunHeaders(request())).rejects.toMatchObject({ code: "github_node_approval_expired" });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(300_000);
+    await result;
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("preparation time counts against the approval lifetime", async () => {
+  jest.useFakeTimers();
+  try {
+    global.fetch = jest.fn().mockImplementation(() => new Promise(resolve => {
+      setTimeout(() => resolve({ ok: true, json: async () => ({ ...plan(), expires_in_seconds: 1 }) }), 1_000);
+    }));
+    const result = expect(githubRunHeaders(request())).rejects.toMatchObject({ code: "github_node_approval_expired" });
+    await jest.advanceTimersByTimeAsync(1_000);
+    await result;
+    expect(ask).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test("profile changes during preparation never open a dialog", async () => {
   let profile = "owner";
   global.fetch = jest.fn().mockImplementation(async () => { profile = "other"; return { ok: true, json: async () => plan() }; });
@@ -76,7 +108,7 @@ test.each([
   { reference: "bad", nodes: [] }, { reference: null, nodes: plan().nodes },
   { reference, nodes: [{ ...plan().nodes[0], selection: { ...plan().nodes[0].selection, number: null } }] },
   { reference, nodes: [{ ...plan().nodes[0], selection: { ...plan().nodes[0].selection, operations: ["merge"] } }] },
-  { reference, nodes: [] },
+  { reference, nodes: [] }, plan(), { ...plan(), expires_in_seconds: 0 },
 ])("malformed or unbounded approval refuses without displaying a decision", async value => {
   global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => value });
   await expect(githubRunHeaders(request())).rejects.toMatchObject({ code: "github_node_authorization_unavailable" });

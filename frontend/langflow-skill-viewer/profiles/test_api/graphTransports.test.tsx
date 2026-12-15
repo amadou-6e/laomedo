@@ -120,7 +120,7 @@ describe("native graph transports", () => {
 
   it("requires the combined decision before native Run and scrubs its settled Axios configuration", async () => {
     const reference = "r".repeat(43);
-    approval = { reference, nodes: [{ principal: { id: 1, login: "owner" }, generation: 1,
+    approval = { reference, expires_in_seconds: 300, nodes: [{ principal: { id: 1, login: "owner" }, generation: 1,
       selection: { vertex_id: "issue", kind: "issue", connection_id: "account", repository: { id: 1, full_name: "owner/private", private: true }, number: 7, operations: ["modify"] } }] };
     const originalFetch = global.fetch;
     global.fetch = jest.fn().mockImplementation(async () => new Response(JSON.stringify(approval), { status: 200 }));

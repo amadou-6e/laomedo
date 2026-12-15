@@ -33,6 +33,7 @@ from laomedo.integrations.langflow.execution.providers.settings import (
 )
 from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerError
 from laomedo.github.connections.errors import GitHubConnectionError
+from laomedo.github.node_runs.settings import GITHUB_NODE_APPROVAL_SECONDS
 
 
 class ProviderGraphBody:
@@ -249,8 +250,13 @@ class ProviderCanvasRoutes:
             admission = await self.executor.check_registered(prepared, scope=scope)
             if prepare_only:
                 approval = await self.executor.prepare_github(prepared, scope=scope)
+                approval_payload = approval.model_dump(mode="json")
+                if approval.reference is not None:
+                    approval_payload["expires_in_seconds"] = (
+                        GITHUB_NODE_APPROVAL_SECONDS
+                    )
                 return JSONResponse(
-                    approval.model_dump(mode="json"),
+                    approval_payload,
                     headers={"Cache-Control": "no-store"},
                 )
             reference = request.headers.get(PROVIDER_GITHUB_APPROVAL_HEADER)

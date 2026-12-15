@@ -16,6 +16,7 @@ from laomedo.github.connections.models import GitHubConnectionScope
 from laomedo.github.node_runs.errors import GitHubNodeAuthorizationError
 from laomedo.github.node_runs.models import GitHubRunApproval, GitHubNodeSelection
 from laomedo.github.node_runs.authority import GitHubRunAuthority
+from laomedo.github.node_runs.settings import GITHUB_NODE_APPROVAL_SECONDS
 from laomedo.integrations.langflow.execution.providers.executor import (
     ProviderGraphExecutor,
 )
@@ -205,6 +206,7 @@ class ProviderCanvasTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(response.status_code, 200)
         body = response.json()
+        self.assertEqual(body["expires_in_seconds"], GITHUB_NODE_APPROVAL_SECONDS)
         self.assertEqual(body["nodes"][0]["selection"]["number"], 12)
         self.assertEqual(body["nodes"][0]["principal"]["id"], connections.principal.id)
         self.assertEqual(

@@ -24,3 +24,6 @@ account selection never falls back to either path.
 `interface/GitHubRunApprovalDialog.tsx` renders the decision in a separate
 React root with the tooltip context required by the native modal. Closing,
 aborting, or failing to render the dialog declines the pending run.
+The workflow preparation response supplies the lifetime of a write approval.
+The browser measures it from the start of preparation and closes the decision
+at expiry. The broker still validates the plan when it receives a run.

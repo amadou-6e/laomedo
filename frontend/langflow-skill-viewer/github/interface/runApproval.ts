@@ -3,8 +3,14 @@ import { showGitHubRunApproval } from "./GitHubRunApprovalDialog";
 import type { GitHubRunPlan } from "../models";
 
 export class GitHubRunApprovalFailure extends Error {
-  readonly code = "github_node_authorization_unavailable";
-  constructor() { super("Unable to review run access. Check GitHub access and run again."); }
+  readonly code: string;
+
+  constructor(expired = false) {
+    super(expired
+      ? "Run approval expired. Start the run again to review access."
+      : "Unable to review run access. Check GitHub access and run again.");
+    this.code = expired ? "github_node_approval_expired" : "github_node_authorization_unavailable";
+  }
 }
 
 function parsePlan(value: any): GitHubRunPlan {
@@ -49,25 +55,35 @@ export async function githubRunHeaders(request: {
   else request.signal?.addEventListener("abort", cancel, { once: true });
   const unsubscribe = subscribePrivateInvalidation(cancel);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let expiresAt: number | undefined;
   try {
     if (controller.signal.aborted) throw new DOMException("Run cancelled.", "AbortError");
     const payload = await request.readBody();
     const body = typeof payload === "string" ? payload : JSON.stringify(payload);
     if (!body) throw new GitHubRunApprovalFailure();
     if (controller.signal.aborted || request.currentProfile() !== owner) throw new DOMException("Run cancelled.", "AbortError");
+    const preparationStartedAt = performance.now();
     timer = setTimeout(cancel, 45000);
     const response = await fetch("/api/v2/workflows/prepare", {
       method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
       headers: { "Content-Type": "application/json", "X-Laomedo-CSRF": request.headers["x-laomedo-csrf"] }, body,
     });
     if (!response.ok) throw new GitHubRunApprovalFailure();
-    const plan = parsePlan(await response.json());
+    const bodyReply = await response.json();
+    const plan = parsePlan(bodyReply);
     clearTimeout(timer); timer = undefined;
     if (controller.signal.aborted || request.currentProfile() !== owner) throw new DOMException("Run cancelled.", "AbortError");
     if (plan.reference === null) return {};
-    if (!await showGitHubRunApproval(plan, controller.signal) || controller.signal.aborted || request.currentProfile() !== owner) throw new DOMException("Run cancelled.", "AbortError");
+    const lifetimeMs = bodyReply.expires_in_seconds * 1_000;
+    if (!Number.isSafeInteger(bodyReply.expires_in_seconds) || lifetimeMs <= 0 || lifetimeMs > 2_147_483_647) throw new GitHubRunApprovalFailure();
+    expiresAt = preparationStartedAt + lifetimeMs;
+    const timeRemaining = expiresAt - performance.now();
+    if (timeRemaining <= 0) throw new GitHubRunApprovalFailure(true);
+    timer = setTimeout(cancel, Math.ceil(timeRemaining));
+    if (!await showGitHubRunApproval(plan, controller.signal) || controller.signal.aborted || request.currentProfile() !== owner || performance.now() >= expiresAt) throw new DOMException("Run cancelled.", "AbortError");
     return { "x-laomedo-github-plan": plan.reference };
   } catch (failure) {
+    if (expiresAt !== undefined && performance.now() >= expiresAt) throw new GitHubRunApprovalFailure(true);
     if (controller.signal.aborted || (failure as Error)?.name === "AbortError") throw new DOMException("Run cancelled.", "AbortError");
     throw new GitHubRunApprovalFailure();
   } finally {
