@@ -38,6 +38,12 @@ from laomedo.integrations.langflow.operational_storage.maintenance.profile_marke
 from laomedo.integrations.langflow.operational_storage.maintenance.recovery import (
     DatabaseRecovery,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarSlot,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_NAME,
     DIRECTORY_NAME,
@@ -155,6 +161,45 @@ class DatabaseRecoveryTests(unittest.TestCase):
         observation = self._observe(published=True)
         self.assertEqual(observation.identity, IdentityRecoveryState.ORIGINAL)
         self.assertEqual(observation.operations, OperationsRecoveryState.PUBLISHED)
+
+    def test_guarded_publication_distinguishes_locations_and_refuses_early_identity_moves(
+        self,
+    ):
+        directory = self.manifest.parent
+        original_slot = SidecarSlot.IDENTITY_JOURNAL
+        original = original_slot.installed(self.root)
+        original.write_bytes(b"fixture legacy auxiliary")
+        ProfileMarkerTransition(self.journal).publish(self.operation_id)
+        for slot in SidecarSlot:
+            slot.staged(directory).touch()
+        SidecarCustody(self.journal).bind(self.operation_id)
+        for slot in (
+            SidecarSlot.OPERATIONS_WAL,
+            SidecarSlot.OPERATIONS_SHM,
+            SidecarSlot.OPERATIONS_JOURNAL,
+        ):
+            slot.staged(directory).rename(slot.installed(self.root))
+        self._advance(MaintenancePhase.OPERATIONS_PUBLICATION_PENDING)
+        recovery = DatabaseRecovery(self.journal)
+        with self.identity.open("rb") as identity:
+            report = recovery.observe_publication(self.operation_id, identity, None)
+            self.assertIs(report.operations, OperationsRecoveryState.STAGED)
+            self.assertIs(report.identity, IdentityRecoveryState.ORIGINAL)
+            self.operations.rename(self.destination)
+            with self.destination.open("rb") as operations:
+                report = recovery.observe_publication(
+                    self.operation_id, identity, operations
+                )
+                self.assertIs(report.operations, OperationsRecoveryState.PUBLISHED)
+                self.assertIs(report.identity, IdentityRecoveryState.ORIGINAL)
+                original.rename(original_slot.archived(directory))
+                with self.assertRaises(MaintenanceError):
+                    recovery.observe_publication(
+                        self.operation_id, identity, operations
+                    )
+        self.assertEqual(self.journal.read(self.operation_id), self.record)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.root)
 
     def test_identity_readback_observes_partial_unrecognized_and_complete(self):
         self.operations.rename(self.destination)

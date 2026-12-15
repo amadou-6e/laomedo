@@ -51,6 +51,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     IDENTITY_STAGE_NAME,
     LEGACY_INSPECTION_MAX_BYTES,
     MAX_RECORD_BYTES,
+    OPERATIONS_STAGE_NAME,
     PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
@@ -208,6 +209,15 @@ class MaintenanceInspection:
 
     def check_rewrite(self, operation_id: UUID) -> RecoveryObservation:
         """Observe the held database pair while all six live guards remain fenced."""
+        return self._check_guarded(operation_id, publication=False)
+
+    def check_publication(self, operation_id: UUID) -> RecoveryObservation:
+        """Report which name holds the exact operations object at publication."""
+        return self._check_guarded(operation_id, publication=True)
+
+    def _check_guarded(
+        self, operation_id: UUID, *, publication: bool
+    ) -> RecoveryObservation:
         with (
             self._stopped_journal(operation_id) as journal,
             ExitStack() as held,
@@ -222,7 +232,17 @@ class MaintenanceInspection:
             ):
                 held.enter_context(WindowsFileAccess.hold_directory(path))
             identity = held.enter_context(self._read_store("langflow"))
-            operations = held.enter_context(self._read_store("operations"))
+            operations = None
+            if publication and not os.path.lexists(
+                self.root / "operations" / "flow.db"
+            ):
+                held.enter_context(
+                    WindowsFileAccess.open(
+                        directory / OPERATIONS_STAGE_NAME, allow_readers=True
+                    )
+                )
+            else:
+                operations = held.enter_context(self._read_store("operations"))
             for path in (
                 self.root / PROFILE_RUNTIME_MARKER_NAME,
                 self.root / "langflow" / "secret_key",
@@ -234,10 +254,17 @@ class MaintenanceInspection:
             ):
                 held.enter_context(WindowsFileAccess.open(path, allow_readers=True))
             for slot in SidecarSlot:
-                held.enter_context(WindowsFileAccess.open(slot.installed(self.root)))
-            return DatabaseRecovery(journal).observe_guarded(
-                operation_id, identity, operations
-            )
+                path = slot.installed(self.root)
+                if not publication or os.path.lexists(path):
+                    held.enter_context(
+                        WindowsFileAccess.open(path, allow_readers=publication)
+                    )
+            recovery = DatabaseRecovery(journal)
+            if publication:
+                return recovery.observe_publication(operation_id, identity, operations)
+            if operations is None:
+                raise MaintenanceError()
+            return recovery.observe_guarded(operation_id, identity, operations)
 
     @contextmanager
     def _stopped_journal(self, operation_id: UUID) -> Iterator[MaintenanceJournal]:

@@ -42,7 +42,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     SIDECAR_MANIFEST_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarObservation,
     SidecarPlacement,
+    SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
     SidecarCustody,
@@ -85,12 +87,41 @@ class DatabaseRecovery:
         The caller holds the database pair and exact guards read-only, excluding
         mutation or replacement while the bound manifests and files are checked.
         """
-        try:
-            record = self.journal.read(operation_id)
-            if record.phase not in (
+        return self._observe_guarded(
+            operation_id,
+            identity,
+            published_operations,
+            phases=(
                 MaintenancePhase.IDENTITY_REWRITE_PENDING,
                 MaintenancePhase.IDENTITY_REWRITTEN,
-            ):
+            ),
+        )
+
+    def observe_publication(
+        self,
+        operation_id: UUID,
+        identity: BinaryIO,
+        published_operations: BinaryIO | None,
+    ) -> RecoveryObservation:
+        """Classify the exact operations object at the guarded publication boundary."""
+        return self._observe_guarded(
+            operation_id,
+            identity,
+            published_operations,
+            phases=(MaintenancePhase.OPERATIONS_PUBLICATION_PENDING,),
+        )
+
+    def _observe_guarded(
+        self,
+        operation_id: UUID,
+        identity: BinaryIO,
+        published_operations: BinaryIO | None,
+        *,
+        phases: tuple[MaintenancePhase, ...],
+    ) -> RecoveryObservation:
+        try:
+            record = self.journal.read(operation_id)
+            if record.phase not in phases:
                 raise MaintenanceError()
             root = self.journal.root
             directory = root / DIRECTORY_NAME / str(operation_id)
@@ -106,15 +137,16 @@ class DatabaseRecovery:
             guards = custody.observe(operation_id)
             if (
                 guards.phase is not record.phase
-                or set(guards.placements.values()) != {SidecarPlacement.GUARD_LIVE}
                 or ColdDatabaseBackup.measure_named(key) != origin.signing_key
             ):
                 raise MaintenanceError()
+            self._verify_guards(guards, directory)
 
             observation = self._observe(
                 operation_id, identity, published_operations, guarded=True
             )
             fence.require_published(operation_id)
+            self._verify_guards(guards, directory)
             if (
                 observation.phase is not record.phase
                 or custody.observe(operation_id) != guards
@@ -126,6 +158,27 @@ class DatabaseRecovery:
             return observation
         except (OSError, PrivateStateError, ValidationError, ValueError):
             raise MaintenanceError() from None
+
+    @classmethod
+    def _verify_guards(cls, observed: SidecarObservation, directory: Path) -> None:
+        for slot, placement in observed.placements.items():
+            if (
+                observed.phase is MaintenancePhase.OPERATIONS_PUBLICATION_PENDING
+                and slot
+                in (
+                    SidecarSlot.IDENTITY_WAL,
+                    SidecarSlot.IDENTITY_SHM,
+                    SidecarSlot.IDENTITY_JOURNAL,
+                )
+            ):
+                if placement not in (
+                    SidecarPlacement.ORIGINAL_LIVE,
+                    SidecarPlacement.VACANT,
+                ):
+                    raise MaintenanceError()
+                cls._require_absent(slot.archived(directory))
+            elif placement is not SidecarPlacement.GUARD_LIVE:
+                raise MaintenanceError()
 
     def _observe(
         self,

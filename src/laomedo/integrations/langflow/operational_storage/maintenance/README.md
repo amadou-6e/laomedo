@@ -109,6 +109,14 @@ same database comparisons as the cold observer. An unknown, changed, or
 released guard refuses this report. Use `check-release` for a release already
 in progress. The new report contains only phase and fixed state labels.
 
+`laomedo-maintenance check-publication --state <absolute-profile-root>
+--operation <operation-uuid>` reports the location of the recognized
+operations database at `OPERATIONS_PUBLICATION_PENDING`. The identity file
+must still be original. All three operations guards must be live, and the
+identity sidecars must still be in the pre-rewrite layout. The command accepts
+exactly the measured operations stage at its staged or published name and
+refuses any conflicting file. It leaves the checkpoint and startup guard intact.
+
 The preparation manifest records the intended identity rewrite method. Older
 staged manifests whose method is absent retain the overwrite interpretation.
 For explicitly recorded truncate-and-copy, only an empty original file object

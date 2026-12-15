@@ -29,6 +29,7 @@ def main() -> None:
             "status",
             "check-release",
             "check-rewrite",
+            "check-publication",
         ),
     )
     parser.add_argument("--state", type=Path, required=True)
@@ -61,13 +62,17 @@ def main() -> None:
         elif args.check == "abandon":
             phase = inspection.abandon_preparation(UUID(args.operation))
             output = {"status": "abandoned", "phase": phase.value}
-        elif args.check == "check-rewrite":
-            rewrite = inspection.check_rewrite(UUID(args.operation))
+        elif args.check in ("check-rewrite", "check-publication"):
+            observation = (
+                inspection.check_rewrite(UUID(args.operation))
+                if args.check == "check-rewrite"
+                else inspection.check_publication(UUID(args.operation))
+            )
             output = {
                 "status": "observed",
-                "phase": rewrite.phase.value,
-                "identity": rewrite.identity.value,
-                "operations": rewrite.operations.value,
+                "phase": observation.phase.value,
+                "identity": observation.identity.value,
+                "operations": observation.operations.value,
             }
         else:
             release = inspection.check_release(UUID(args.operation))
