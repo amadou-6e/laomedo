@@ -7,6 +7,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.errors import
     MaintenanceError,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    CatalogObjectType,
     InspectionRefusal,
     InspectionReport,
     InstallationCatalog,
@@ -20,6 +21,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     SEQUENCE_TABLE,
     VERSION_COLUMN,
     VERSION_TABLE,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    matches_native_constraint_order,
 )
 
 
@@ -89,7 +93,7 @@ class InstallationInspection:
         return InspectionReport.admitted(counts)
 
     def _inventory(self, connection) -> InspectionRefusal | None:
-        """Every schema row and every table's FK tuples equal the catalog."""
+        """Check schema rows and grouped foreign keys against the pinned catalog."""
         rows = self._rows(
             connection, "SELECT type, name, tbl_name, sql FROM sqlite_schema"
         )
@@ -106,14 +110,24 @@ class InstallationInspection:
                 row[2],
                 None if row[3] is None else row[3].strip(),
             )
-        expected = {
-            item.name: (item.type.value, item.table_name, item.sql)
-            for item in self.catalog.objects
-        }
+        expected = {item.name: item for item in self.catalog.objects}
         if actual.keys() - expected.keys():
             return InspectionRefusal.EXTRA_OBJECTS
-        if actual != expected:
+        if actual.keys() != expected.keys():
             return InspectionRefusal.UNRECOGNIZED_SCHEMA
+        for name, (kind, table_name, sql) in actual.items():
+            item = expected[name]
+            if (kind, table_name) != (item.type.value, item.table_name):
+                return InspectionRefusal.UNRECOGNIZED_SCHEMA
+            if sql == item.sql:
+                continue
+            if (
+                item.type is not CatalogObjectType.TABLE
+                or sql is None
+                or item.sql is None
+                or not matches_native_constraint_order(name, item.sql, sql)
+            ):
+                return InspectionRefusal.UNRECOGNIZED_SCHEMA
         expected_keys = {
             (key.child_table, key.child_columns, key.parent_table, key.parent_columns)
             for key in self.catalog.foreign_keys

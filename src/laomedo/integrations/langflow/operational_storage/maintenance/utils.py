@@ -1,6 +1,7 @@
-"""Early refusal and bounded journal IO, independent of native ORM/credentials."""
+"""Early refusal, bounded journal IO, and pinned native schema comparison."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import os
 from pathlib import Path
 import stat
@@ -14,7 +15,31 @@ from laomedo.integrations.langflow.operational_storage.maintenance.errors import
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     MAX_RECORD_BYTES,
     PENDING_NAME,
+    REORDERABLE_CONSTRAINT_HASHES,
 )
+
+
+def matches_native_constraint_order(table: str, expected: str, observed: str) -> bool:
+    """Accept only permutations of a complete pinned trailing constraint block."""
+    binding = REORDERABLE_CONSTRAINT_HASHES.get(table)
+    if binding is None:
+        return False
+    expected_prefix = _constraint_prefix(expected, *binding)
+    return expected_prefix is not None and expected_prefix == _constraint_prefix(
+        observed, *binding
+    )
+
+
+def _constraint_prefix(sql: str, count: int, digest: str) -> str | None:
+    """Return the prefix after verifying the exact clause count and contents."""
+    if not sql.endswith("\n)"):
+        return None
+    separator = ", \n\t"
+    parts = sql[:-2].rsplit(separator, count)
+    if len(parts) != count + 1:
+        return None
+    block = separator.join(sorted(parts[1:]))
+    return parts[0] if sha256(block.encode()).hexdigest() == digest else None
 
 
 def assert_startable(root: Path) -> None:

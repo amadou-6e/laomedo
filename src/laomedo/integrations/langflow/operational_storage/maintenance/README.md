@@ -107,9 +107,15 @@ no PRAGMA setting or mode, issues no DDL or DML, uses no native ORM and never
 calls `OperationalSchema.prepare`. It quotes only validated catalog identifiers
 and never builds SQL from candidate text. First refusal wins:
 
-1. inventory: every `sqlite_schema` row equals a catalog object (SQL compared
-   after surrounding `strip()` only); then each table's actual FK tuples equal
-   the catalog's (`extra_objects` / `unrecognized_schema`);
+1. inventory: every `sqlite_schema` row matches a catalog object. SQL is compared
+   after surrounding `strip()`. For 29 tables at the pinned native migration
+   head, `utils.py` also accepts a different order for the same complete trailing
+   constraint block. Both SQL prefixes must match byte for byte and both
+   constraint blocks must match the pinned count and SHA-256 after sorting the
+   clauses. The pins in `settings.py` come from two independent native Langflow
+   bootstraps at `NATIVE_SOURCE_REVISION`. The table's actual FK tuples must still
+   match the catalog, including the column order within composite keys
+   (`extra_objects` / `unrecognized_schema`);
 2. `PRAGMA integrity_check` exactly `ok` (`corrupt`);
 3. version table holds exactly the pinned head (`unrecognized_version`);
 4. `PRAGMA foreign_key_check` empty (`foreign_key_violation`);

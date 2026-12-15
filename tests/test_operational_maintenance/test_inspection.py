@@ -322,6 +322,85 @@ class MemorySqliteInspectionTests(unittest.TestCase):
             ],
         )
 
+    def test_native_constraint_order_admits_only_the_pinned_clauses(self):
+        prefix = (
+            "CREATE TABLE flow (\n\tid CHAR(32) NOT NULL, user_id INTEGER, "
+            "name TEXT, endpoint_name TEXT, folder_id INTEGER"
+        )
+        clauses = (
+            "CONSTRAINT unique_flow_endpoint_name UNIQUE (user_id, endpoint_name)",
+            "CONSTRAINT unique_flow_name UNIQUE (user_id, name)",
+            "CONSTRAINT fk_flow_user_id_user FOREIGN KEY(user_id) REFERENCES user (id)",
+            "FOREIGN KEY(folder_id) REFERENCES folder (id)",
+            "UNIQUE (id)",
+        )
+        separator = ", \n\t"
+        baseline = separator.join((prefix, *clauses)) + "\n)"
+        user_sql = "CREATE TABLE user (id INTEGER PRIMARY KEY)"
+        original = self.installation.catalog()
+        objects = tuple(
+            item.model_copy(update={"sql": baseline}) if item.name == "flow" else item
+            for item in original.objects
+        ) + (
+            CatalogObject(
+                type=CatalogObjectType.TABLE,
+                name="user",
+                table_name="user",
+                sql=user_sql,
+            ),
+            *(
+                CatalogObject(
+                    type=CatalogObjectType.INDEX,
+                    name=f"sqlite_autoindex_flow_{number}",
+                    table_name="flow",
+                    sql=None,
+                )
+                for number in range(1, 4)
+            ),
+        )
+        catalog = self.installation.catalog(
+            objects=objects,
+            foreign_keys=original.foreign_keys
+            + (
+                CatalogForeignKey(
+                    child_table="flow",
+                    child_columns=("user_id",),
+                    parent_table="user",
+                    parent_columns=("id",),
+                ),
+            ),
+        )
+        reordered = (clauses[2], clauses[0], clauses[3], clauses[4], clauses[1])
+        self.installation.execute(user_sql)
+        cases = (
+            (prefix, reordered, None),
+            (
+                prefix,
+                (reordered[0] + " ON DELETE CASCADE", *reordered[1:]),
+                InspectionRefusal.UNRECOGNIZED_SCHEMA,
+            ),
+            (
+                prefix,
+                (*reordered, "CHECK (1)"),
+                InspectionRefusal.UNRECOGNIZED_SCHEMA,
+            ),
+            (
+                prefix.replace("name TEXT", "name BLOB"),
+                reordered,
+                InspectionRefusal.UNRECOGNIZED_SCHEMA,
+            ),
+        )
+        for observed_prefix, observed_clauses, refusal in cases:
+            with self.subTest(sql_prefix=observed_prefix, clauses=observed_clauses):
+                self.installation.execute("DROP TABLE flow")
+                self.installation.execute(
+                    separator.join((observed_prefix, *observed_clauses)) + "\n)"
+                )
+                report = self.installation.inspect(catalog)
+                self.assertEqual(report.refusal, refusal)
+                if refusal is None:
+                    self.assertEqual(report.status, "admitted")
+
     def test_project_authentication_emptiness(self):
         cases = (
             ("NULL", True),
