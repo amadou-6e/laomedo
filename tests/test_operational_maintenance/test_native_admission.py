@@ -1,5 +1,8 @@
 """Verify packaged native schema admission with synthetic SQLite rows."""
 
+from copy import deepcopy
+from importlib.resources import files
+import json
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -143,3 +146,138 @@ class NativeInstallationInspectionTests(unittest.TestCase):
             self.inspector.inspect(self.connection).refusal,
             InspectionRefusal.UNSUPPORTED_POPULATED_TABLE,
         )
+
+    @staticmethod
+    def _saved_github_flow():
+        templates = json.loads(
+            files("laomedo.integrations.langflow.operational_storage.maintenance")
+            .joinpath("native_graph_templates.json")
+            .read_bytes()
+        )
+        nodes = []
+        for node_id, kind in (
+            ("issue", "LaomedoGitHubIssue"),
+            ("pr", "LaomedoGitHubPR"),
+            ("pr-target", "LaomedoGitHubPR"),
+        ):
+            template = deepcopy(templates[kind])
+            template["template"]["github_connection"][
+                "value"
+            ] = "12345678-9abc-4def-8012-3456789abcde"
+            template["template"]["repository_url"][
+                "value"
+            ] = "https://github.com/owner/example"
+            nodes.append(
+                {
+                    "id": node_id,
+                    "type": "genericNode",
+                    "position": {"x": 20, "y": 10},
+                    "data": {"id": node_id, "type": kind, "node": template},
+                }
+            )
+        template = nodes[1]["data"]["node"]["template"]
+        template["repository_url"]["value"] = "https://GITHUB.COM/owner/example"
+        template["labels"].update(value=["example"], options=["example", "history"])
+        template["pr_choice"].update(
+            value="#42 Example",
+            options=["#42 Example"],
+            options_metadata=[
+                {
+                    "id": "#42 Example",
+                    "laomedo_pr_search": True,
+                    "state": "open",
+                    "labels": ["example"],
+                }
+            ],
+        )
+        outgoing = {
+            "id": "pr",
+            "dataType": "LaomedoGitHubPR",
+            "name": "pr",
+            "output_types": ["JSON"],
+        }
+        incoming = {
+            "id": "pr-target",
+            "fieldName": "pr_context",
+            "inputTypes": ["Data", "Message"],
+            "type": "other",
+        }
+        return {
+            "nodes": nodes,
+            "viewport": {"x": 0, "y": 0, "zoom": 1},
+            "edges": [
+                {
+                    "id": "pr-pr-target",
+                    "source": "pr",
+                    "target": "pr-target",
+                    "sourceHandle": json.dumps(outgoing),
+                    "targetHandle": json.dumps(incoming),
+                    "data": {"sourceHandle": outgoing, "targetHandle": incoming},
+                }
+            ],
+        }
+
+    def test_admits_canonical_saved_github_nodes_and_routing(self):
+        stored = json.dumps(self._saved_github_flow(), indent=2)
+        self.connection.execute("UPDATE flow SET data = ?", (stored,))
+        self.connection.execute("PRAGMA query_only=ON")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        self.assertEqual(
+            self.connection.execute("SELECT data FROM flow").fetchone(), (stored,)
+        )
+
+    def test_refuses_node_or_routing_config_outside_the_pinned_shape(self):
+        for path, replacement in (
+            (("nodes", 0, "data", "node", "template", "unknown"), {"value": "fixture"}),
+            (("nodes", 0, "data", "node", "flow"), {"data": {}}),
+            (
+                ("nodes", 0, "data", "node", "template", "code", "value"),
+                "different code",
+            ),
+            (
+                ("nodes", 0, "data", "node", "template", "repository_url", "value"),
+                "https://fixture-key@github.com/owner/example",
+            ),
+            (
+                ("nodes", 0, "data", "node", "template", "repository_url", "value"),
+                "https://github.com/owner/example\x00fixture",
+            ),
+            (
+                ("nodes", 0, "data", "node", "template", "operation", "value"),
+                {"action": "modify", "token": "fixture"},
+            ),
+            (("edges", 0, "targetHandle"), '{"opaque":"fixture"}'),
+            (("edges", 0, "target"), "missing"),
+            (
+                (
+                    "nodes",
+                    1,
+                    "data",
+                    "node",
+                    "template",
+                    "pr_choice",
+                    "options_metadata",
+                ),
+                [
+                    {
+                        "id": "fixture",
+                        "laomedo_pr_search": True,
+                        "state": "open",
+                        "labels": [{"unknown": "fixture"}],
+                    }
+                ],
+            ),
+        ):
+            with self.subTest(path=path):
+                graph = self._saved_github_flow()
+                owner = graph
+                for key in path[:-1]:
+                    owner = owner[key]
+                owner[path[-1]] = replacement
+                self.connection.execute(
+                    "UPDATE flow SET data = ?", (json.dumps(graph),)
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).refusal,
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                )

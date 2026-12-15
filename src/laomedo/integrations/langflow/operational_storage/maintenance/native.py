@@ -17,6 +17,8 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     NATIVE_CATALOG_BYTES,
     NATIVE_CATALOG_SHA256,
+    NATIVE_GRAPH_TEMPLATES_BYTES,
+    NATIVE_GRAPH_TEMPLATES_SHA256,
 )
 from laomedo.integrations.langflow.operational_storage.settings import (
     IDENTITY_TABLES,
@@ -93,17 +95,22 @@ class NativeInstallationInspection(InstallationInspection):
     def __init__(self) -> None:
         """Read only the installed public resource and verify its pinned identity."""
         try:
-            with (
-                files(__package__).joinpath("native_catalog.json").open("rb") as source
-            ):
-                data = source.read(NATIVE_CATALOG_BYTES + 1)
-            if (
-                len(data) != NATIVE_CATALOG_BYTES
-                or sha256(data).hexdigest() != NATIVE_CATALOG_SHA256
-            ):
-                raise MaintenanceError()
+            data = self._pinned_resource(
+                "native_catalog.json", NATIVE_CATALOG_BYTES, NATIVE_CATALOG_SHA256
+            )
             catalog = InstallationCatalog.model_validate_json(data)
-        except (OSError, ValidationError):
+            templates = self._pinned_resource(
+                "native_graph_templates.json",
+                NATIVE_GRAPH_TEMPLATES_BYTES,
+                NATIVE_GRAPH_TEMPLATES_SHA256,
+            )
+            self._graph_templates = templates.decode()
+            self._graph_sql = (
+                files(__package__)
+                .joinpath("native_graph.sql")
+                .read_text(encoding="utf-8")
+            )
+        except (OSError, UnicodeError, ValidationError):
             raise MaintenanceError() from None
         if (
             catalog.operational_tables != OPERATIONAL_TABLES
@@ -112,6 +119,15 @@ class NativeInstallationInspection(InstallationInspection):
         ):
             raise MaintenanceError()
         super().__init__(catalog)
+
+    @staticmethod
+    def _pinned_resource(name: str, size: int, digest: str) -> bytes:
+        """Bound reads of public policy data and enforce exact bytes."""
+        with files(__package__).joinpath(name).open("rb") as source:
+            data = source.read(size + 1)
+        if len(data) != size or sha256(data).hexdigest() != digest:
+            raise MaintenanceError()
+        return data
 
     def _configuration_classified(self, connection, tables: set[str]) -> bool:
         """Check column coverage and structured values using aggregate SQL only."""
@@ -130,7 +146,9 @@ class NativeInstallationInspection(InstallationInspection):
                 connection, f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
             ):
                 return False
-        return True
+        return "flow" not in tables or not self._count(
+            connection, self._graph_sql, (self._graph_templates,)
+        )
 
     def _unclassified_fields(self, table: str) -> str:
         """Return fixed predicates for unrecognized structured configuration."""
@@ -170,15 +188,6 @@ class NativeInstallationInspection(InstallationInspection):
                     "OR COALESCE(a2a_enabled, 0) <> 0 OR COALESCE(is_component, 0) <> 0 "
                     "OR access_type <> 'PRIVATE' OR flow_type <> 'workflow'",
                     self._invalid_json("a2a_card_overrides", "json({field}) = '{{}}'"),
-                    self._invalid_json(
-                        "data",
-                        "json_type({field}) = 'object' "
-                        "AND (SELECT count(*) FROM json_each({field})) = 2 "
-                        "AND json_type({field}, '$.nodes') = 'array' "
-                        "AND json_array_length({field}, '$.nodes') = 0 "
-                        "AND json_type({field}, '$.edges') = 'array' "
-                        "AND json_array_length({field}, '$.edges') = 0",
-                    ),
                 )
             )
         return " OR ".join(f"({guard})" for guard in guards)
