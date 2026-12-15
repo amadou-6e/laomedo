@@ -2,6 +2,7 @@
 
 PENDING_NAME = "maintenance-pending.json"
 ABANDONED_INTENT_NAME = "abandoned-intent.json"
+RELEASED_INTENT_NAME = "released-intent.json"
 DIRECTORY_NAME = "maintenance"
 JOURNAL_NAME = "journal.json"
 MAX_RECORD_BYTES = 4096

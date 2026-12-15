@@ -20,6 +20,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.errors import
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     ArtifactMeasurement,
+    MaintenanceIntent,
     MaintenancePhase,
     MaintenanceRecord,
     PreparationOrigin,
@@ -31,6 +32,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     ORIGINAL_PROFILE_MARKER_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
+    RELEASED_INTENT_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -68,6 +70,9 @@ class CatalogRestartAdmission:
         record = MaintenanceRecord.model_validate_json(
             read_record(operation / JOURNAL_NAME)
         )
+        released = MaintenanceIntent.model_validate_json(
+            read_record(operation / RELEASED_INTENT_NAME)
+        )
         prepared = PreparedDatabases.model_validate_json(
             read_record(operation / PREPARATION_MANIFEST_NAME)
         )
@@ -80,6 +85,8 @@ class CatalogRestartAdmission:
         )
         if (
             record.operation_id != marker.operation_id
+            or released.operation_id != record.operation_id
+            or released.version != record.version
             or prepared.operation_id != record.operation_id
             or record.version != prepared.version
             or record.phase is not MaintenancePhase.COMPLETED

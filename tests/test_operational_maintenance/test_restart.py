@@ -1,9 +1,11 @@
 """Verify catalog-broker restart admission for a completed disposable pair."""
 
 from contextlib import closing
+import os
 import sqlite3
 import sys
 import unittest
+from uuid import uuid4
 
 from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
@@ -20,6 +22,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.operator impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     PENDING_NAME,
+    RELEASED_INTENT_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarSlot,
@@ -101,7 +104,7 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
 
         return CatalogAppLauncher(self.settings)
 
-    def _complete_fixture(self):
+    def _complete_fixture(self, *, release=True):
         fixture = self.fixture
         fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
         inspection = MaintenanceInspection(fixture.root)
@@ -131,7 +134,18 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
             fixture._advance(MaintenancePhase.COMPLETED)
             with self.assertRaises(MaintenanceError):
                 assert_startable(fixture.root)
-        (fixture.root / PENDING_NAME).unlink()
+        if release:
+            pending = fixture.root / PENDING_NAME
+            original = pending.stat()
+            payload = pending.read_bytes()
+            self.assertIs(
+                inspection.release_startup(fixture.operation_id),
+                MaintenancePhase.COMPLETED,
+            )
+            receipt = fixture.manifest.parent / RELEASED_INTENT_NAME
+            self.assertTrue(os.path.samestat(original, receipt.stat()))
+            self.assertEqual(receipt.read_bytes(), payload)
+            self.assertFalse(pending.exists())
 
     def test_completed_pair_admits_and_can_restart_after_ordinary_activity(self):
         self._complete_fixture()
@@ -149,6 +163,45 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
         with self.assertRaises(MaintenanceError):
             self._launcher().admit_state()
         (self.fixture.root / PENDING_NAME).unlink()
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+
+    def test_completed_operation_without_a_release_receipt_refuses(self):
+        self._complete_fixture(release=False)
+        (self.fixture.root / PENDING_NAME).unlink()
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+
+    def test_release_refuses_wrong_operation_changed_pair_and_receipt_collision(self):
+        self._complete_fixture(release=False)
+        fixture = self.fixture
+        inspection = MaintenanceInspection(fixture.root)
+        pending = fixture.root / PENDING_NAME
+        original = pending.read_bytes()
+        receipt = fixture.manifest.parent / RELEASED_INTENT_NAME
+        operation_bytes = fixture.destination.read_bytes()
+        with self.assertRaises(MaintenanceError):
+            inspection.release_startup(uuid4())
+        fixture.destination.write_bytes(b"fixture changed operations")
+        with self.assertRaises(MaintenanceError):
+            inspection.release_startup(fixture.operation_id)
+        fixture.destination.write_bytes(operation_bytes)
+        receipt.write_bytes(b"unexpected receipt")
+        with self.assertRaises(MaintenanceError):
+            inspection.release_startup(fixture.operation_id)
+        self.assertEqual(pending.read_bytes(), original)
+        self.assertEqual(receipt.read_bytes(), b"unexpected receipt")
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+
+    def test_repeat_release_and_replaced_receipt_refuse(self):
+        self._complete_fixture()
+        fixture = self.fixture
+        inspection = MaintenanceInspection(fixture.root)
+        with self.assertRaises(MaintenanceError):
+            inspection.release_startup(fixture.operation_id)
+        receipt = fixture.manifest.parent / RELEASED_INTENT_NAME
+        receipt.write_text(f'{{"version":2,"operation_id":"{uuid4()}"}}')
         with self.assertRaises(MaintenanceError):
             self._launcher().admit_state()
 

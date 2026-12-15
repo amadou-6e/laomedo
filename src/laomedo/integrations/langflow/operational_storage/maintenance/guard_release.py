@@ -81,7 +81,12 @@ class GuardRelease:
             raise MaintenanceError() from None
 
     def observe(
-        self, operation_id: UUID, identity: BinaryIO, operations: BinaryIO
+        self,
+        operation_id: UUID,
+        identity: BinaryIO,
+        operations: BinaryIO,
+        *,
+        completed: bool = False,
     ) -> SidecarObservation:
         """Read a partial release without granting authority, replaying, or clearing intent."""
         try:
@@ -89,7 +94,16 @@ class GuardRelease:
             path = self._directory(operation_id) / GUARD_RELEASE_INTENT_NAME
             payload = read_record(path)
             recorded = GuardReleaseIntent.model_validate_json(payload)
-            current, observed = self._evidence(operation_id, identity, operations)
+            current, observed = self._evidence(
+                operation_id,
+                identity,
+                operations,
+                phase=(
+                    MaintenancePhase.COMPLETED
+                    if completed
+                    else MaintenancePhase.IDENTITY_REWRITTEN
+                ),
+            )
             if recorded != current or read_record(path) != payload:
                 raise MaintenanceError()
             return observed
@@ -147,10 +161,15 @@ class GuardRelease:
             raise MaintenanceError() from None
 
     def _evidence(
-        self, operation_id: UUID, identity: BinaryIO, operations: BinaryIO
+        self,
+        operation_id: UUID,
+        identity: BinaryIO,
+        operations: BinaryIO,
+        *,
+        phase: MaintenancePhase = MaintenancePhase.IDENTITY_REWRITTEN,
     ) -> tuple[GuardReleaseIntent, SidecarObservation]:
         record = self.journal.read(operation_id)
-        if record.phase is not MaintenancePhase.IDENTITY_REWRITTEN:
+        if record.phase is not phase:
             raise MaintenanceError()
         directory = self._directory(operation_id)
         prepared_path = directory / PREPARATION_MANIFEST_NAME

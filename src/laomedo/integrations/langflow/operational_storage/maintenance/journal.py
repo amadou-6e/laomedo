@@ -1,5 +1,6 @@
-"""Record offline progress and preserve explicitly abandoned preparation markers."""
+"""Record offline progress and safely archive pending maintenance markers."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import sqlite3
@@ -15,6 +16,9 @@ from laomedo.host.private_state.utils import (
     prepare_private_directory,
     validate_private_path,
     verify_private_directory,
+)
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
@@ -43,10 +47,12 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
+    RELEASED_INTENT_NAME,
     SIDECAR_MANIFEST_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarPlacement,
+    SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -57,6 +63,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.utils import 
     read_record,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
     WindowsFileRename,
 )
 
@@ -166,6 +173,7 @@ class MaintenanceJournal:
                 SIDECAR_MANIFEST_NAME,
                 GUARD_RELEASE_INTENT_NAME,
                 ABANDONED_INTENT_NAME,
+                RELEASED_INTENT_NAME,
             ):
                 try:
                     (directory / name).lstat()
@@ -191,30 +199,89 @@ class MaintenanceJournal:
         and replacement. SQLite opens private proven copies, so neither installed
         file needs to be reopened. The pending marker remains in place.
         """
+        try:
+            if expected.phase is not MaintenancePhase.IDENTITY_REWRITTEN:
+                raise MaintenanceError()
+            self._verify_released_evidence(expected, identity, operations)
+            return self._advance(expected, MaintenancePhase.VERIFIED)
+        except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
+            raise MaintenanceError() from None
+
+    def release_startup(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> MaintenancePhase:
+        """Reverify a completed cutover and archive the exact pending marker."""
+        try:
+            if expected.phase is not MaintenancePhase.COMPLETED:
+                raise MaintenanceError()
+            root = self.root
+            directory = root / DIRECTORY_NAME / str(expected.operation_id)
+            pending_path = root / PENDING_NAME
+            marker = ColdDatabaseBackup.measure_named(pending_path)
+            with ExitStack() as held:
+                for path in (
+                    root / PROFILE_RUNTIME_MARKER_NAME,
+                    root / "langflow" / "secret_key",
+                    directory / JOURNAL_NAME,
+                    directory / PREPARATION_MANIFEST_NAME,
+                    directory / PREPARATION_ORIGIN_NAME,
+                    directory / ORIGINAL_PROFILE_MARKER_NAME,
+                    directory / SIDECAR_MANIFEST_NAME,
+                    directory / GUARD_RELEASE_INTENT_NAME,
+                    directory / BACKUP_NAME,
+                    directory / IDENTITY_STAGE_NAME,
+                ):
+                    held.enter_context(WindowsFileAccess.open(path, allow_readers=True))
+                for slot in SidecarSlot:
+                    held.enter_context(WindowsFileAccess.open(slot.released(directory)))
+                    archived = slot.archived(directory)
+                    if os.path.lexists(archived):
+                        held.enter_context(
+                            WindowsFileAccess.open(archived, allow_readers=True)
+                        )
+                self._verify_released_evidence(expected, identity, operations)
+                archive = directory / RELEASED_INTENT_NAME
+                with WindowsFileAccess.open(pending_path, allow_rename=True) as pending:
+                    if (
+                        self._read(expected.operation_id, pending) != expected
+                        or ColdDatabaseBackup.measure(pending) != marker
+                    ):
+                        raise MaintenanceError()
+                    WindowsFileRename.move_without_replacement(pending, archive)
+                    checked_file(archive, pending)
+                    assert_startable(root)
+                    return expected.phase
+        except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
+            raise MaintenanceError() from None
+
+    def _verify_released_evidence(
+        self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
+    ) -> None:
         from laomedo.integrations.langflow.operational_storage.maintenance.guard_release import (
             GuardRelease,
         )
 
-        try:
-            operation = expected.operation_id
-            manifest = (
-                self.root / DIRECTORY_NAME / str(operation) / PREPARATION_MANIFEST_NAME
-            )
-            release = GuardRelease(self)
-            first = release.observe(operation, identity, operations)
-            if set(first.placements.values()) != {SidecarPlacement.GUARD_RELEASED}:
-                raise MaintenanceError()
-            payload = read_record(manifest)
-            prepared = PreparedDatabases.model_validate_json(payload)
-            self._verify_released_stores(manifest.parent, prepared, operations)
-            if (
-                release.observe(operation, identity, operations) != first
-                or read_record(manifest) != payload
-            ):
-                raise MaintenanceError()
-            return self._advance(expected, MaintenancePhase.VERIFIED)
-        except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
-            raise MaintenanceError() from None
+        operation = expected.operation_id
+        directory = self.root / DIRECTORY_NAME / str(operation)
+        manifest = directory / PREPARATION_MANIFEST_NAME
+        release = GuardRelease(self)
+        completed = expected.phase is MaintenancePhase.COMPLETED
+        first = release.observe(operation, identity, operations, completed=completed)
+        if (
+            first.phase is not expected.phase
+            or first.version != expected.version
+            or set(first.placements.values()) != {SidecarPlacement.GUARD_RELEASED}
+        ):
+            raise MaintenanceError()
+        payload = read_record(manifest)
+        prepared = PreparedDatabases.model_validate_json(payload)
+        self._verify_released_stores(directory, prepared, operations)
+        if (
+            release.observe(operation, identity, operations, completed=completed)
+            != first
+            or read_record(manifest) != payload
+        ):
+            raise MaintenanceError()
 
     def _verify_released_stores(
         self, directory: Path, prepared: PreparedDatabases, operations: BinaryIO

@@ -299,6 +299,26 @@ class MaintenanceInspection:
         ):
             return GuardRelease(journal).observe(operation_id, identity, operations)
 
+    def release_startup(self, operation_id: UUID) -> MaintenancePhase:
+        """Verify and archive the completed operation without starting the broker."""
+        with (
+            self._stopped_journal(operation_id) as journal,
+            ExitStack() as held,
+        ):
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            for path in (
+                self.root,
+                directory.parent,
+                directory,
+                self.root / "langflow",
+                self.root / "operations",
+            ):
+                held.enter_context(WindowsFileAccess.hold_directory(path))
+            identity = held.enter_context(self._read_store("langflow"))
+            operations = held.enter_context(self._read_store("operations"))
+            record = journal.read(operation_id)
+            return journal.release_startup(record, identity, operations)
+
     def check_rewrite(self, operation_id: UUID) -> RecoveryObservation:
         """Observe the held database pair while all six live guards remain fenced."""
         return self._check_guarded(operation_id, publication=False)

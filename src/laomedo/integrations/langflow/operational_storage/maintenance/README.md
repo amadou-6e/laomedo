@@ -180,6 +180,15 @@ while a guard remains at an installed name.
 
 ## Interrupted guard release
 
+`laomedo-maintenance release-startup --state <absolute-profile-root>
+--operation <operation-uuid>` is a separate operator action after
+`COMPLETED`. With both installed stores protected against writes or
+replacement, it revalidates the released guards, exact file measurements,
+profile, and SQLite pair. Then it moves the exact pending marker to
+`released-intent.json` in the private operation directory without replacing
+an existing receipt. Catalog startup requires that receipt to match the
+completed operation. This action does not start the broker.
+
 `DatabaseCutover.finish` starts release only from `IDENTITY_REWRITTEN` with
 the exact database pair and all six bound, held guards. It records release
 intent before any move, uses each guard's held handle to move it to its private
