@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import BinaryIO
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -40,9 +41,14 @@ from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_model
     SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    checked_file,
     checked_metadata,
     publish_record,
     read_record,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
+    WindowsFileRename,
 )
 
 
@@ -112,6 +118,110 @@ class SidecarCustody:
             )
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None
+
+    def publish_guard(
+        self, expected: MaintenanceRecord, slot: SidecarSlot, guard: BinaryIO
+    ) -> MaintenanceRecord:
+        """Publish one exact guard under continuous caller-held installation custody.
+
+        The caller holds the database objects and affected directories against
+        mutation or replacement. The guard has DELETE authority on its existing
+        handle. A partial effect is left for explicit reconciliation.
+        """
+        try:
+            checkpoints = {
+                SidecarSlot.OPERATIONS_WAL: (
+                    MaintenancePhase.STAGED,
+                    MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+                ),
+                SidecarSlot.OPERATIONS_SHM: (
+                    MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+                    MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+                ),
+                SidecarSlot.OPERATIONS_JOURNAL: (
+                    MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+                    MaintenancePhase.OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED,
+                ),
+                SidecarSlot.IDENTITY_WAL: (
+                    MaintenancePhase.OPERATIONS_PUBLISHED,
+                    MaintenancePhase.IDENTITY_WAL_ARCHIVED,
+                ),
+                SidecarSlot.IDENTITY_SHM: (
+                    MaintenancePhase.IDENTITY_WAL_ARCHIVED,
+                    MaintenancePhase.IDENTITY_SHM_ARCHIVED,
+                ),
+                SidecarSlot.IDENTITY_JOURNAL: (
+                    MaintenancePhase.IDENTITY_SHM_ARCHIVED,
+                    MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED,
+                ),
+            }
+            before, after = checkpoints[slot]
+            operation = expected.operation_id
+            record, directory = self._operation(operation)
+            path = directory / SIDECAR_MANIFEST_NAME
+            payload = read_record(path)
+            manifest = SidecarManifest.model_validate_json(payload)
+            if (
+                record != expected
+                or record.phase is not before
+                or manifest.operation_id != operation
+                or manifest.version != record.version
+            ):
+                raise MaintenanceError()
+            binding = next(item for item in manifest.bindings if item.slot is slot)
+            staged = slot.staged(directory)
+            installed = slot.installed(self.journal.root)
+            archived = slot.archived(directory)
+            validate_private_path(installed.parent)
+            if (
+                self._metadata(archived) is not None
+                or self._metadata(slot.released(directory)) is not None
+            ):
+                raise MaintenanceError()
+            self._verify_held(staged, guard, binding.guard)
+            self._require_publication(record, path, payload)
+
+            if binding.original is None:
+                if self._metadata(installed) is not None:
+                    raise MaintenanceError()
+            else:
+                with WindowsFileAccess.open(installed, allow_rename=True) as original:
+                    self._verify_held(installed, original, binding.original)
+                    WindowsFileRename.move_without_replacement(original, archived)
+                    self._verify_held(archived, original, binding.original)
+
+            self._require_publication(record, path, payload)
+            self._verify_held(staged, guard, binding.guard)
+            WindowsFileRename.move_without_replacement(guard, installed)
+            self._verify_held(installed, guard, binding.guard)
+            self._require_publication(record, path, payload)
+            return self.journal.advance(record, after)
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
+
+    def _require_publication(
+        self, record: MaintenanceRecord, manifest_path: Path, payload: bytes
+    ) -> None:
+        ProfileMarkerTransition(self.journal).require_published(record.operation_id)
+        if (
+            self.journal.read(record.operation_id) != record
+            or read_record(manifest_path) != payload
+        ):
+            raise MaintenanceError()
+
+    @staticmethod
+    def _verify_held(
+        path: Path, handle: BinaryIO, expected: EmptySidecar | ArtifactMeasurement
+    ) -> None:
+        checked_file(path, handle)
+        info = os.fstat(handle.fileno())
+        if (info.st_dev, info.st_ino) != (expected.device, expected.inode):
+            raise MaintenanceError()
+        if isinstance(expected, EmptySidecar):
+            if info.st_size:
+                raise MaintenanceError()
+        elif ColdDatabaseBackup.measure(handle) != expected:
+            raise MaintenanceError()
 
     def _operation(self, operation_id: UUID) -> tuple[MaintenanceRecord, Path]:
         record = self.journal.read(operation_id)

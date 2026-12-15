@@ -131,6 +131,15 @@ authority.
 
 ## Sidecar custody record
 
+`SidecarCustody.publish_guard` advances one fixed sidecar checkpoint. The
+caller holds the installed stores and affected directories for the entire
+sequence. The method checks the operation's published profile fence and
+bound guard, archives an exact recorded original by its held handle, then
+moves the staged empty guard without replacing any destination. An archived
+original or occupied unexpected name causes refusal before advancement. A
+crash between the moves requires observation and explicit reconciliation.
+The installed maintenance command does not expose this operation.
+
 `SidecarCustody.bind` in `sidecars.py` records all six SQLite auxiliary
 names while both stores are stopped at `STAGED` and the installed profile
 marker matches the version-2 projection for the operation. Each guard is
