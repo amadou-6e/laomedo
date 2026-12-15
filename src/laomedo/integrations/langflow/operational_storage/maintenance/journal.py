@@ -8,8 +8,10 @@ from pydantic import ValidationError
 
 from laomedo.host.private_state.errors import PrivateStateError
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
-from laomedo.host.private_state.utils import prepare_private_directory
-from laomedo.host.private_state.utils import validate_private_path
+from laomedo.host.private_state.utils import (
+    prepare_private_directory,
+    verify_private_directory,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
@@ -103,10 +105,7 @@ class MaintenanceJournal:
 
     def _admit_root(self) -> None:
         """Verify an existing private root without creating it or repairing its ACL."""
-        validate_private_path(self.root)
-        if not self.root.is_dir():
-            raise MaintenanceError()
-        prepare_private_directory(self.root, policy=self.permission_policy)
+        verify_private_directory(self.root, policy=self.permission_policy)
 
     def _read(self, operation_id: UUID, handle) -> MaintenanceRecord:
         """Validate bounded intent and journal without reopening the locked marker."""
@@ -119,11 +118,8 @@ class MaintenanceJournal:
         if intent.operation_id != operation_id:
             raise MaintenanceError()
         operation = self.root / DIRECTORY_NAME / str(operation_id)
-        validate_private_path(operation)
-        if not operation.is_dir():
-            raise MaintenanceError()
-        prepare_private_directory(operation.parent, policy=self.permission_policy)
-        prepare_private_directory(operation, policy=self.permission_policy)
+        verify_private_directory(operation.parent, policy=self.permission_policy)
+        verify_private_directory(operation, policy=self.permission_policy)
         record = MaintenanceRecord.model_validate_json(
             read_record(operation / JOURNAL_NAME)
         )

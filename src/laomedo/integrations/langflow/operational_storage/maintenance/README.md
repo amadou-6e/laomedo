@@ -29,7 +29,14 @@ checks for the marker before starting either managed launch mode. The Windows
 local-profile script checks the same marker before preparing directories or
 starting services. The journal and startup guard never modify databases or
 authorize publication. The preparation API only writes backup and stage files.
-There is no maintenance HTTP route or CLI in this block.
+The separate `laomedo-maintenance` command exposes read-only inspection on
+Windows. It requires the absolute private state root and exact pending
+operation UUID. `status` reports the checkpoint. `check-release` also
+requires the two exclusive read-only database handles and reports verified
+guard placements. Both commands claim the existing broker process lock
+without changing it. Reports contain only safe status codes, phase and fixed
+sidecar labels. The command never applies changes, moves guards or clears
+maintenance intent.
 
 ## Observation after publication stops
 

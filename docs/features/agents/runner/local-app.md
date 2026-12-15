@@ -127,6 +127,13 @@ database that still mixes identity with flow/history rows requires a
 separate reviewed preservation/cutover procedure; pointing at an empty replacement
 does not preserve that history. Normal startup does not migrate it.
 
+On Windows, inspect a stopped, pending preservation operation with
+`laomedo-maintenance status --state <absolute-profile-root> --operation <operation-uuid>`.
+Use `check-release` instead of `status` to verify the recorded release intent,
+both databases, and the current SQLite guard placements. The command reports
+fixed status and phase values. Inspection takes the existing broker lock and
+leaves the pending marker and all files in place.
+
 If the first start stops after creating only `local-profiles.json`, before a
 signing key exists, retry refuses that incomplete root. Keep it intact and confirm
 the original application process has stopped. If it contains only that marker

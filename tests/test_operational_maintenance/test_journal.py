@@ -218,7 +218,7 @@ class MaintenanceTests(unittest.TestCase):
     ):
         with patch(
             "laomedo.integrations.langflow.operational_storage.maintenance.journal.prepare_private_directory",
-            side_effect=[None, OSError("secret native details")],
+            side_effect=OSError("secret native details"),
         ):
             with self.assertRaisesRegex(
                 MaintenanceError, "^operational_maintenance_refused$"
