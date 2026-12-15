@@ -77,17 +77,20 @@ class GitHubNodeRunAdmission:
     async def prepare(self, scope, flow_id, graph):
         """Derive approval bounds from host-admitted effective node parameters."""
         graph = self.effective_graph(graph)
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        if len(nodes) != len(graph["nodes"]):
+            raise GitHubNodeAuthorizationError()
         selections = [
             selected
-            for node in graph["nodes"]
-            if (selected := self.selection(scope.owner_id, node, graph["edges"]))
+            for node in nodes.values()
+            if (selected := self.selection(scope.owner_id, node, graph["edges"], nodes))
             is not None
         ]
         if not selections:
             return None
         return await self.authority.prepare(scope, flow_id, graph, selections)
 
-    def selection(self, owner_id, node, edges):
+    def selection(self, owner_id, node, edges, nodes):
         """Project one pinned effective node; no connection or target comes from a plan."""
         try:
             data = node.get("data", {})
@@ -124,6 +127,7 @@ class GitHubNodeRunAdmission:
                 else None
             )
             operations = ()
+            fixed_operation = None
             static_operation = template.get(operation_field, {}).get("value")
             if static_operation:
                 if resource == "issue":
@@ -150,6 +154,10 @@ class GitHubNodeRunAdmission:
                     and handle.get("fieldName") == operation_field
                 ):
                     operations = ("modify", "close")
+                    if resource == "pr":
+                        fixed_operation = self.fixed_pr_operation(edge, edges, nodes)
+            if fixed_operation is not None:
+                operations = (fixed_operation.action,)
             return GitHubNodeSelection(
                 vertex_id=node["id"],
                 kind=resource,
@@ -157,6 +165,44 @@ class GitHubNodeRunAdmission:
                 repository=selected,
                 number=int(match[1]) if match else None,
                 operations=operations,
+                fixed_operation=fixed_operation,
+                modify_fields=(
+                    tuple(sorted(fixed_operation.changes or {}))
+                    if fixed_operation is not None
+                    and fixed_operation.action == "modify"
+                    else None
+                ),
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             raise GitHubNodeAuthorizationError() from None
+
+    def fixed_pr_operation(self, edge, edges, nodes):
+        """Decode only a pinned Text Input's complete, graph-bound PR operation."""
+        source_id = edge["source"]
+        source = nodes[source_id]["data"]
+        if (
+            self.catalog.classification(source["type"]) != "TextInput"
+            or edge["data"]["sourceHandle"]["name"] != "text"
+            or any(item["target"] == source_id for item in edges)
+        ):
+            return None
+        template = source["node"]["template"]
+        text = template.get("input_value", {})
+        if (
+            template.get("use_global_variable", {}).get("value", False) is not False
+            or text.get("load_from_db")
+            or not isinstance(text.get("value"), str)
+        ):
+            return None
+        try:
+            operation = context_value(text["value"], private=True).operation
+        except ValueError:
+            return None
+        if not isinstance(operation, GitHubNodeOperation):
+            return None
+        if operation.action == "modify" and (
+            not operation.changes
+            or set(operation.changes) - {"title", "body", "labels"}
+        ):
+            return None
+        return operation

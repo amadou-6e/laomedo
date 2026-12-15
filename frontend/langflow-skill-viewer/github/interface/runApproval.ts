@@ -19,10 +19,13 @@ function parsePlan(value: any): GitHubRunPlan {
       !integer(node.generation) || !integer(node.principal?.id) || typeof node.principal?.login !== "string" || !node.principal.login || node.principal.login.length > 100 ||
       !integer(selected.repository?.id) || typeof selected.repository?.full_name !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(selected.repository.full_name) || typeof selected.repository.private !== "boolean" ||
       !Array.isArray(selected.operations) || selected.operations.some((operation: unknown) => operation !== "modify" && operation !== "close") || new Set(selected.operations).size !== selected.operations.length ||
+      (selected.modify_fields != null && (!Array.isArray(selected.modify_fields) || !selected.modify_fields.length ||
+        selected.modify_fields.some((field: unknown) => field !== "title" && field !== "body" && field !== "labels") ||
+        new Set(selected.modify_fields).size !== selected.modify_fields.length || !selected.operations.includes("modify"))) ||
       (selected.number !== null && !integer(selected.number)) || (selected.operations.length && !integer(selected.number))) throw new GitHubRunApprovalFailure();
     return {
       principal: { id: node.principal.id, login: node.principal.login }, generation: node.generation,
-      selection: { vertex_id: selected.vertex_id, connection_id: selected.connection_id, kind: selected.kind,
+      selection: { vertex_id: selected.vertex_id, connection_id: selected.connection_id, kind: selected.kind, modify_fields: selected.modify_fields,
         repository: { id: selected.repository.id, full_name: selected.repository.full_name, private: selected.repository.private },
         number: selected.number, operations: [...selected.operations] },
     };

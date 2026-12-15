@@ -182,7 +182,7 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertEqual(prepared.plan.nodes, ())
         self.assertEqual(prepared.job.providers, ())
 
-    def test_private_static_pr_intent_reaches_approval_without_host_grant(self):
+    def test_private_pr_intents_reach_approval_without_host_grants(self):
         connections = NodeConnectionFixture()
         connections.owner = self.owner
         self.admission.github_authority = GitHubRunAuthority(connections)
@@ -211,6 +211,26 @@ class ProviderAdmissionTests(unittest.TestCase):
         self.assertEqual(prepared.job.private_github, ("private",))
         self.assertNotIn(str(connections.connection), prepared.job.model_dump_json())
         self.assertNotIn("grant_ref", prepared.job.model_dump_json())
+
+        text = self.node("text", "TextInput", self.records[0])
+        literal = {
+            "code": {"value": self.source},
+            "input_value": {
+                "value": '{"action":"modify","request_id":"intent","changes":{"title":"Fixed title"}}'
+            },
+        }
+        text["data"]["node"]["template"] = literal
+        graph["nodes"].append(text)
+        graph["edges"].append(self.edge("text", "private", "text", "pr_context"))
+        selected = self.prepare(graph).github_nodes[0]
+        self.assertEqual(selected.operations, ("modify",))
+        self.assertEqual(selected.modify_fields, ("title",))
+        self.assertEqual(selected.fixed_operation.changes, {"title": "Fixed title"})
+        self.assertNotIn("Fixed title", selected.model_dump_json())
+        literal["input_value"]["value"] = "Runtime-dependent input"
+        selected = self.prepare(graph).github_nodes[0]
+        self.assertEqual(selected.operations, ("modify", "close"))
+        self.assertIsNone(selected.fixed_operation)
 
     def private_feedback_graph(self):
         connections = NodeConnectionFixture()

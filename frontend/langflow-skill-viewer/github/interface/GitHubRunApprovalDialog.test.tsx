@@ -4,7 +4,7 @@ import type { GitHubRunPlan } from "../models";
 
 const plan: GitHubRunPlan = { reference: "p".repeat(43), nodes: [
   { principal: { id: 1, login: "owner" }, generation: 1, selection: { vertex_id: "pr", connection_id: "account", kind: "pr", repository: { id: 2, full_name: "owner/private", private: true }, number: 12, operations: ["modify", "close"] } },
-  { principal: { id: 3, login: "other" }, generation: 2, selection: { vertex_id: "issue", connection_id: "other-account", kind: "issue", repository: { id: 4, full_name: "other/repo", private: true }, number: 8, operations: ["modify"] } },
+  { principal: { id: 3, login: "other" }, generation: 2, selection: { vertex_id: "issue", connection_id: "other-account", kind: "issue", repository: { id: 4, full_name: "other/repo", private: true }, number: 8, operations: ["modify"], modify_fields: ["title"] } },
 ] };
 
 test("one dialog lists both accounts, exact targets and permitted operations without displaying its reference", () => {
@@ -16,6 +16,7 @@ test("one dialog lists both accounts, exact targets and permitted operations wit
   expect(screen.getByText("@owner · owner/private")).toBeInTheDocument();
   expect(screen.getByText("@other · other/repo")).toBeInTheDocument();
   expect(screen.getByText("Modify title, body, labels; Close")).toBeInTheDocument();
+  expect(screen.getByText("Modify title")).toBeInTheDocument();
   expect(document.body.textContent).not.toContain(plan.reference);
   fireEvent.click(screen.getByRole("button", { name: "Allow and run" }));
   expect(decide).toHaveBeenCalledWith(true);

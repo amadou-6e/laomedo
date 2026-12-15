@@ -293,7 +293,7 @@ class ProviderGraphAdmission:
                     raise ProviderConnectionError("verified_review_unavailable")
                 selection = GitHubNodeRunAdmission(
                     self.github_authority, self.catalog
-                ).selection(owner, node, graph["edges"])
+                ).selection(owner, node, graph["edges"], nodes)
                 if selection is None:
                     raise ProviderConnectionError("verified_review_unavailable")
                 github_nodes.append(selection)

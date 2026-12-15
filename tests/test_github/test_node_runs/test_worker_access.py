@@ -196,6 +196,10 @@ class GitHubWorkerWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             repository=self.connections.repository,
             number=7,
             operations=("modify",),
+            modify_fields=("title",),
+            fixed_operation=GitHubNodeOperation(
+                action="modify", request_id="intent-1", changes={"title": "Changed"}
+            ),
         )
         scope = self.connections.scope()
         reference, _ = await self.authority.prepare(scope, flow, graph, [selection])
@@ -237,6 +241,20 @@ class GitHubWorkerWriteSessionTests(unittest.IsolatedAsyncioTestCase):
             {"number": 8},
             {"operation": GitHubNodeOperation(action="close", request_id="intent-1")},
             {"expected": "sha256:" + "a" * 64},
+            {
+                "operation": GitHubNodeOperation(
+                    action="modify",
+                    request_id="intent-1",
+                    changes={"title": "Different"},
+                )
+            },
+            {
+                "operation": GitHubNodeOperation(
+                    action="modify",
+                    request_id="intent-1",
+                    changes={"body": "Different"},
+                )
+            },
             {
                 "operation": GitHubNodeOperation(
                     action="modify", request_id="intent-1", changes={"state": "closed"}

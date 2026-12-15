@@ -63,12 +63,17 @@ class GitHubWorkerWriteSession(GitHubWorkerReadSession):
         allowed_patch = (operation.action == "close" and changes in (None, {})) or (
             operation.action == "modify"
             and bool(changes)
-            and set(changes) <= {"title", "body", "labels"}
+            and set(changes)
+            <= set(selected.modify_fields or ("title", "body", "labels"))
         )
         if (
             selected.number is None
             or self.request.number != selected.number
             or operation.action not in selected.operations
+            or (
+                selected.fixed_operation is not None
+                and operation != selected.fixed_operation
+            )
             or not allowed_patch
             or (selected.kind == "issue" and self.request.expected is not None)
         ):

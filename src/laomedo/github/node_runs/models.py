@@ -204,6 +204,16 @@ class GitHubNodeSelection(BaseModel):
         default=(),
         description="Operation kinds shown in the one-per-run approval, not a grant.",
     )
+    modify_fields: tuple[Literal["title", "body", "labels"], ...] | None = Field(
+        default=None,
+        description="Fields of a fixed modification shown in the approval.",
+    )
+    fixed_operation: GitHubNodeOperation | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Exact host-derived intent for a fixed operation input.",
+    )
 
     @model_validator(mode="after")
     def exact_write_target(self):
@@ -212,6 +222,13 @@ class GitHubNodeSelection(BaseModel):
             self.operations and self.number is None
         ):
             raise ValueError("github_node_target_invalid")
+        if self.fixed_operation is not None:
+            fixed = self.fixed_operation
+            fields = (
+                tuple(sorted(fixed.changes or {})) if fixed.action == "modify" else None
+            )
+            if self.operations != (fixed.action,) or self.modify_fields != fields:
+                raise ValueError("github_node_target_invalid")
         return self
 
 

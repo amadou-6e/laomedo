@@ -8,10 +8,13 @@ it carries no credential or execution grant.
 This package decides whether a native Langflow graph may run with saved GitHub
 accounts. It validates every component's source against a pinned host catalog
 and derives the approval bounds of each Issue/PR node from the effective graph
-that will execute. It authorizes no GitHub operation itself: the selections it
-produces go to `GitHubRunAuthority` in
-[`laomedo.github.node_runs`](../../../github/node_runs/README.md). It is not
-authentication; the browser run scope comes from `../authentication/`.
+that will execute. A PR operation supplied directly by a pinned,
+unconnected Text Input has a fixed intent when its complete value can be decoded.
+Its operation kind and modified fields narrow the displayed scope. The broker
+keeps the fixed intent to check the worker's request before an effect.
+The package passes its selections to `GitHubRunAuthority` in
+[`laomedo.github.node_runs`](../../../github/node_runs/README.md). The browser
+run scope comes from `../authentication/`.
 
 ## Layout and objects
 

@@ -16,7 +16,11 @@ export default function GitHubRunApprovalDialog({ plan, decide }: {
         {plan.nodes.filter(node => node.selection.operations.length).map(({ principal, selection }) => <li key={selection.vertex_id} className="grid gap-1 px-4 py-3">
           <span className="break-words font-medium">@{principal.login} · {selection.repository.full_name}</span>
           <span>{selection.kind === "pr" ? "PR" : "Issue"} #{selection.number}</span>
-          <span className="text-sm text-muted-foreground">{selection.operations.map(operation => operation === "modify" ? "Modify title, body, labels" : "Close").join("; ")}</span>
+          <span className="text-sm text-muted-foreground">
+            {selection.operations.map(operation => operation === "modify"
+              ? `Modify ${(selection.modify_fields ?? ["title", "body", "labels"]).join(", ")}`
+              : "Close").join("; ")}
+          </span>
         </li>)}
       </ul>
     </BaseModal.Content>

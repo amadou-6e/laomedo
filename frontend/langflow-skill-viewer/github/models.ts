@@ -24,6 +24,7 @@ export type GitHubRunPlan = {
       repository: { id: number; full_name: string; private: boolean };
       number: number | null;
       operations: ("modify" | "close")[];
+      modify_fields?: ("title" | "body" | "labels")[] | null;
     };
   }[];
 };
