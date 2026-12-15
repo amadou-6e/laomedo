@@ -1,9 +1,10 @@
 """Preparation interruption and refusal with owned disposable SQLite files."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from hashlib import sha256
 from importlib.util import find_spec
 import os
+from io import StringIO
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -21,6 +22,7 @@ from laomedo.integrations.langflow.local_profiles.settings import (
 from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
     ColdDatabaseBackup,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.cli import main
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
@@ -60,6 +62,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
+    checked_file,
     intent_lock,
 )
 
@@ -312,6 +315,55 @@ class DatabasePreparationTests(unittest.TestCase):
             {path: ColdDatabaseBackup.measure_named(path) for path in paths}, before
         )
         assert_startable(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
+    def test_status_confirms_abandonment_after_archive_confirmation_failed(self):
+        self._install_legacy_fixture()
+        operator = MaintenanceInspection(self.root)
+        self.assertIsNone(operator.prepare(self.operation_id).refusal)
+        pending = self.root / PENDING_NAME
+        archived = self.operation / ABANDONED_INTENT_NAME
+        expected = ColdDatabaseBackup.measure_named(pending)
+
+        def fail_archive_confirmation(path, handle):
+            if path == archived:
+                raise MaintenanceError()
+            checked_file(path, handle)
+
+        with (
+            patch(
+                "laomedo.integrations.langflow.operational_storage.maintenance.journal.checked_file",
+                side_effect=fail_archive_confirmation,
+            ),
+            self.assertRaises(MaintenanceError),
+        ):
+            operator.abandon_preparation(self.operation_id)
+        self.assertFalse(pending.exists())
+        report = StringIO()
+        with (
+            redirect_stdout(report),
+            patch(
+                "sys.argv",
+                [
+                    "laomedo-maintenance",
+                    "status",
+                    "--state",
+                    str(self.root),
+                    "--operation",
+                    str(self.operation_id),
+                ],
+            ),
+        ):
+            main()
+        self.assertEqual(
+            report.getvalue(), '{"phase": "staged", "status": "abandoned"}\n'
+        )
+        self.assertEqual(ColdDatabaseBackup.measure_named(archived), expected)
+        with self.assertRaises(MaintenanceError):
+            self.journal.read(self.operation_id)
+        archived.write_bytes(b"not an intent")
+        with self.assertRaises(MaintenanceError):
+            operator.status_report(self.operation_id)
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
     def test_operator_honors_broker_lock_and_preserves_backup_on_schema_refusal(self):

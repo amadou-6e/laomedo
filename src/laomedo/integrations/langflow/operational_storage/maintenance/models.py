@@ -52,6 +52,14 @@ class MaintenancePhase(str, Enum):
     COMPLETED = "completed"
 
 
+class MaintenanceStatus(BaseModel):
+    """Observable checkpoint for a pending or archived operation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    status: Literal["observed", "abandoned"]
+    phase: MaintenancePhase
+
+
 class MaintenanceIntent(BaseModel):
     """Identify one operation without paths, row data or credential authority."""
 

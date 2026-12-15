@@ -38,6 +38,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
+    MaintenanceStatus,
     OperationsRecoveryState,
     RecoveryObservation,
 )
@@ -92,9 +93,24 @@ class MaintenanceInspection:
         self.root = root
 
     def status(self, operation_id: UUID) -> MaintenancePhase:
-        """Report the current journal phase while holding the existing broker lock."""
-        with self._stopped_journal(operation_id) as journal:
-            return journal.read(operation_id).phase
+        """Report the last recorded journal phase."""
+        return self.status_report(operation_id).phase
+
+    def status_report(self, operation_id: UUID) -> MaintenanceStatus:
+        """Distinguish a live checkpoint from a confirmed archived preparation."""
+        policy = self._permission_policy()
+        verify_private_directory(self.root, policy=policy)
+        journal = MaintenanceJournal(self.root, policy)
+        with self._broker_lock():
+            try:
+                (self.root / PENDING_NAME).lstat()
+            except FileNotFoundError:
+                return MaintenanceStatus(
+                    status="abandoned", phase=journal.read_abandoned(operation_id).phase
+                )
+            return MaintenanceStatus(
+                status="observed", phase=journal.read(operation_id).phase
+            )
 
     def inspect_legacy(self) -> InspectionReport:
         """Inspect an in-memory copy from the held cold legacy main file."""

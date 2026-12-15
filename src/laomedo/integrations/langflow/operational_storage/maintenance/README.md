@@ -39,7 +39,10 @@ marker by its Windows handle to `abandoned-intent.json` without replacement.
 If the operation stopped after copying the original marker to its archive, the
 command also accepts that exact copy while the installed marker still matches
 its original file identity and contents. Recovery artifacts stay in their
-private operation directory. An interrupted preparation that never wrote its
+private operation directory. `status` can confirm `abandoned` and report the
+last checkpoint from the retained receipt when the original command's response
+was lost. The report does not authorize startup or any recovery action. An
+interrupted preparation that never wrote its
 origin record still requires separate review.
 
 `DatabasePreparation` in `preparation.py` couples the existing maintenance

@@ -70,8 +70,9 @@ def main() -> None:
             if args.check == "prepare":
                 output["phase"] = "staged"
         elif args.check == "status":
-            phase = inspection.status(UUID(args.operation))
-            output = {"status": "observed", "phase": phase.value}
+            output = inspection.status_report(UUID(args.operation)).model_dump(
+                mode="json"
+            )
         elif args.check == "abandon":
             phase = inspection.abandon_preparation(UUID(args.operation))
             output = {"status": "abandoned", "phase": phase.value}

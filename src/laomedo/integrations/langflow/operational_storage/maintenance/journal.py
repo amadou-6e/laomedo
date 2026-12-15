@@ -119,6 +119,36 @@ class MaintenanceJournal:
         except (OSError, ValidationError, PrivateStateError):
             raise MaintenanceError() from None
 
+    def read_abandoned(self, operation_id: UUID) -> MaintenanceRecord:
+        """Report an archived preparation without supplying a live intent."""
+        try:
+            self._admit_root()
+            assert_startable(self.root)
+            operation = self.root / DIRECTORY_NAME / str(operation_id)
+            verify_private_directory(operation.parent, policy=self.permission_policy)
+            verify_private_directory(operation, policy=self.permission_policy)
+            archive = operation / ABANDONED_INTENT_NAME
+            payload = read_record(archive)
+            intent = MaintenanceIntent.model_validate_json(payload)
+            record = self._record_for_intent(operation_id, intent)
+            origin = PreparationOrigin.model_validate_json(
+                read_record(operation / PREPARATION_ORIGIN_NAME)
+            )
+            if record.phase not in (
+                MaintenancePhase.INTENT,
+                MaintenancePhase.BACKED_UP,
+                MaintenancePhase.STAGED,
+            ) or (
+                origin.operation_id != record.operation_id
+                or origin.version != record.version
+                or read_record(archive) != payload
+            ):
+                raise MaintenanceError()
+            assert_startable(self.root)
+            return record
+        except (OSError, ValidationError, PrivateStateError):
+            raise MaintenanceError() from None
+
     def advance(
         self, expected: MaintenanceRecord, phase: MaintenancePhase
     ) -> MaintenanceRecord:
@@ -382,6 +412,11 @@ class MaintenanceJournal:
         if len(payload) > MAX_RECORD_BYTES:
             raise MaintenanceError()
         intent = MaintenanceIntent.model_validate_json(payload)
+        return self._record_for_intent(operation_id, intent)
+
+    def _record_for_intent(
+        self, operation_id: UUID, intent: MaintenanceIntent
+    ) -> MaintenanceRecord:
         if intent.operation_id != operation_id:
             raise MaintenanceError()
         operation = self.root / DIRECTORY_NAME / str(operation_id)
@@ -390,6 +425,6 @@ class MaintenanceJournal:
         record = MaintenanceRecord.model_validate_json(
             read_record(operation / JOURNAL_NAME)
         )
-        if record.operation_id != operation_id:
+        if record.operation_id != operation_id or record.version != intent.version:
             raise MaintenanceError()
         return record
