@@ -60,6 +60,13 @@ class OperationalStorage:
 
     async def provision_owner(self, owner_id: UUID):
         """Commit the native default Folder independently of its future identity."""
+        await self._ensure_project(owner_id, require_no_auth_settings=True)
+
+    async def provision_login_project(self, owner_id: UUID):
+        """Prepare the authenticated owner's project before native login writes."""
+        await self._ensure_project(owner_id, require_no_auth_settings=False)
+
+    async def _ensure_project(self, owner_id: UUID, *, require_no_auth_settings: bool):
         from langflow.initial_setup.setup import get_or_create_default_folder
         from langflow.services.database.models.folder.model import Folder
 
@@ -68,7 +75,11 @@ class OperationalStorage:
         async with self.session() as session:
             prepared = await get_or_create_default_folder(session, owner_id)
             folder = await session.get(Folder, prepared.id)
-            if folder is None or folder.user_id != owner_id or folder.auth_settings:
+            if (
+                folder is None
+                or folder.user_id != owner_id
+                or (require_no_auth_settings and folder.auth_settings)
+            ):
                 raise OperationalStorageError()
             await session.commit()
 

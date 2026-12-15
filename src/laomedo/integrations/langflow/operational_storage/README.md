@@ -43,7 +43,7 @@ Neither database is mounted into a graph worker.
 - `OperationalStorage.preflight` inspects existing identity storage read-only,
   before native migrations or cleanup. Missing files stay missing; existing
   operational rows refuse activation without changing their bytes.
-- `provision_owner` creates the canonical default Folder in its own operational
+- `provision_owner` ensures the canonical default Folder in its own operational
   transaction and verifies its exact owner. Profile registration invokes it
   inside the existing creation lock, after uniqueness and system-actor checks.
   Native `add_user` subsequently finds that Folder and retains ownership of

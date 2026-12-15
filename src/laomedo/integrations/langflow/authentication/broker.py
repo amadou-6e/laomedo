@@ -83,6 +83,9 @@ class PrivateBrokerRuntime:
             app.state.local_profile_registry = LocalProfileRegistry(
                 provision_owner=self.operational_storage.provision_owner
             )
+            app.state.provision_login_project = (
+                self.operational_storage.provision_login_project
+            )
         self.private_runtime.configure(app)
         app.add_middleware(
             ProfileCookieBoundary, port=self.profile_runtime.admission.marker.port

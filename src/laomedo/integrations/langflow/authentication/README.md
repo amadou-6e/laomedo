@@ -7,7 +7,11 @@ data read-only before native initialization, pins the native database instance,
 initializes with superuser setup deferred, installs routing and then runs native
 superuser setup. Native configured transaction/build retention runs in a separate
 operational session; native identity audit cleanup remains in initialization.
-The profile registry receives `provision_owner` before serving.
+The profile registry receives `provision_owner` before serving. For login, the
+private app binds the same operation to the request's verified profile, using
+its own operational transaction before the native login writes identity state.
+This retains the native missing-project and legacy-name handling for migrated
+profiles, including profiles that have deleted their last project.
 No existing flow/history data is moved: preflight refuses it for explicit
 maintenance. Partial startup closes native services without schema-dependent
 identity cleanup. Normal shutdown retains routing through native teardown and
