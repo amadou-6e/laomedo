@@ -66,7 +66,9 @@ class PairedStageFixture:
             if not expected.matches_fields(observed):
                 raise ValueError()
             phase = "overlay"
-            backup, stage, _ = cls.overlay()
+            overlay = cls.overlay()
+            backup = overlay["backup"]
+            stage = overlay["stage"]
             phase = "seed"
             cls.seed(case == "incoming")
             phase = "admission"
@@ -81,8 +83,8 @@ class PairedStageFixture:
                 raise ValueError()
             catalog = InstallationCatalog(
                 native_revision=NATIVE_MIGRATION_HEAD,
-                objects=observed["objects"],
-                foreign_keys=tuple(dict.fromkeys(observed["foreign_keys"])),
+                objects=expected.objects,
+                foreign_keys=tuple(dict.fromkeys(expected.foreign_keys)),
                 operational_tables=OPERATIONAL_TABLES,
                 identity_tables=IDENTITY_TABLES,
                 classified_tables=supported,
@@ -144,22 +146,22 @@ class PairedStageFixture:
         return int(outcome["outcome"] != "passed")
 
     @classmethod
-    def overlay(cls) -> tuple:
+    def overlay(cls) -> dict:
         """Validate exact imported module locations and pinned source bytes."""
         expected = json.loads(cls.OVERLAY.read_bytes())
-        if set(expected) != {"backup", "stage", "settings"}:
+        if set(expected) != {"backup", "inspection", "stage", "settings", "utils"}:
             raise ValueError()
-        result = []
-        for name in ("backup", "stage", "settings"):
+        result = {}
+        for name, digest in expected.items():
             module = f"{cls.MODULE_ROOT}.{name}"
             path = cls.INSTALLED.joinpath(*cls.MODULE_ROOT.split("."), name + ".py")
-            if cls.digest(path) != expected[name]:
+            if cls.digest(path) != digest:
                 raise ValueError()
             imported = importlib.import_module(module)
             if Path(imported.__file__) != path:
                 raise ValueError()
-            result.append(imported)
-        return tuple(result)
+            result[name] = imported
+        return result
 
     @staticmethod
     def connect(path: Path, mode: str) -> sqlite3.Connection:
