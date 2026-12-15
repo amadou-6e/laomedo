@@ -14,9 +14,10 @@ approve an operation. There is no maintenance HTTP route or CLI in this block.
   `operations_published` after publication. The identity database is rewritten
   in place. Its `identity_rewrite_pending` phase precedes any in-place write and
   `identity_rewritten` follows a verified rewrite. A pending phase can survive
-  an interruption with old, complete new, or unrecognized file contents. The
-  phase alone never determines which contents are present. `MaintenanceRecord`
-  extends intent with one phase; `advance` accepts only its immediate successor.
+  an interruption with original, complete new, partial, or unrecognized file
+  contents. The phase alone never determines which contents are present.
+  `MaintenanceRecord` extends intent with one phase. Its `advance` method accepts
+  only the immediate successor.
   Records contain no paths, credentials, profile names, hashes or row contents.
   Protocol version 2 defines these checkpoints. An unsupported protocol leaves
   the startup refusal marker in place.
