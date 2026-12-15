@@ -1,6 +1,7 @@
 """Disposable native checks for the production backup and paired stage helpers."""
 
 from contextlib import closing
+from copy import deepcopy
 import hashlib
 import importlib
 import json
@@ -45,7 +46,12 @@ class PairedStageFixture:
     CREDENTIALS = ("fixture-password", "fixture-key")
     FLOW_DATA = '{"fixture":true}'
     CLASSIFIED_FLOW_DATA = '{"nodes":[],"edges":[]}'
-    NATIVE_CASES = {"classified", "unclassified-flow", "unclassified-profile"}
+    GRAPH_CASES = {"github-graph", "github-graph-url", "github-graph-config"}
+    NATIVE_CASES = {
+        "classified",
+        "unclassified-flow",
+        "unclassified-profile",
+    } | GRAPH_CASES
     MESSAGE_TEXT = "fixture\x00response"
     MODULE_ROOT = "laomedo.integrations.langflow.operational_storage.maintenance"
     OVERLAY = Path("/opt/native-catalog/catalog/paired_stage_overlay.json")
@@ -82,6 +88,8 @@ class PairedStageFixture:
                 if case in {"classified", "unclassified-profile"}
                 else cls.FLOW_DATA
             )
+            if case in cls.GRAPH_CASES:
+                flow_data = cls.saved_github_graph(case, overlay["native"])
             cls.seed(case, flow_data)
             phase = "admission"
             supported = frozenset(expected.seeded_tables) | {
@@ -107,9 +115,12 @@ class PairedStageFixture:
                 if case in cls.NATIVE_CASES
                 else InstallationInspection(catalog)
             )
+            initial_digest = cls.digest(cls.ORIGINAL)
             with closing(cls.connect(cls.ORIGINAL, "ro")) as original:
                 admission = inspector.inspect(original)
-            if case not in {"paired", "classified"}:
+            if cls.digest(cls.ORIGINAL) != initial_digest:
+                raise ValueError()
+            if case not in {"paired", "classified", "github-graph"}:
                 refusal = (
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
                     if case in cls.NATIVE_CASES
@@ -122,6 +133,8 @@ class PairedStageFixture:
                     "outcome": "passed",
                     "refusal": admission.refusal.value,
                 }
+                if case in cls.GRAPH_CASES:
+                    outcome["verified_original"] = True
             else:
                 if admission.status != "admitted":
                     raise ValueError()
@@ -212,6 +225,68 @@ class PairedStageFixture:
     def copy(backup, source: Path, target: Path) -> None:
         with source.open("rb") as original, target.open("x+b") as output:
             backup.copy(original, output)
+
+    @classmethod
+    def saved_github_graph(cls, case: str, native) -> str:
+        """Construct saved selectors and native routing from the packaged defaults."""
+        templates = json.loads(native.NativeInstallationInspection()._graph_templates)
+        nodes = []
+        for node_id, kind in (
+            ("issue", "LaomedoGitHubIssue"),
+            ("pr", "LaomedoGitHubPR"),
+            ("destination", "LaomedoGitHubPR"),
+        ):
+            template = deepcopy(templates[kind])
+            template["template"]["github_connection"][
+                "value"
+            ] = "12345678-9abc-4def-8012-3456789abcde"
+            template["template"]["repository_url"][
+                "value"
+            ] = "https://github.com/owner/example"
+            nodes.append(
+                {
+                    "id": node_id,
+                    "type": "genericNode",
+                    "position": {"x": len(nodes) * 400, "y": 0},
+                    "data": {"id": node_id, "type": kind, "node": template},
+                }
+            )
+        issue = nodes[0]["data"]["node"]["template"]
+        if case == "github-graph-url":
+            issue["repository_url"][
+                "value"
+            ] = "https://github.com/owner/example\x00fixture"
+        if case == "github-graph-config":
+            issue["operation"]["value"] = {"unclassified": "fixture"}
+        outgoing = {
+            "id": "pr",
+            "name": "pr",
+            "dataType": "LaomedoGitHubPR",
+            "output_types": ["JSON"],
+        }
+        incoming = {
+            "id": "destination",
+            "fieldName": "pr_context",
+            "inputTypes": ["Data", "Message"],
+            "type": "other",
+        }
+        return json.dumps(
+            {
+                "nodes": nodes,
+                "viewport": {"x": 0, "y": 0, "zoom": 1},
+                "edges": [
+                    {
+                        "id": "pr-destination",
+                        "source": "pr",
+                        "target": "destination",
+                        "sourceHandle": json.dumps(outgoing),
+                        "targetHandle": json.dumps(incoming),
+                        "data": {"sourceHandle": outgoing, "targetHandle": incoming},
+                    }
+                ],
+            },
+            indent=2,
+        )
 
     @classmethod
     def seed(cls, case: str, flow_data: str) -> None:
