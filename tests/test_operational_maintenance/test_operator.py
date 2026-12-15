@@ -7,6 +7,9 @@ import os
 import unittest
 from unittest.mock import patch
 
+from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
+from laomedo.integrations.langflow.authentication.runtime import PrivateBrowserRuntime
+from laomedo.integrations.langflow.authentication.settings import PrivateBrowserSettings
 from laomedo.integrations.langflow.operational_storage.maintenance.cli import main
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
@@ -76,15 +79,31 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
             assert_startable(self.fixture.root)
 
     def test_wrong_operation_and_held_broker_return_the_same_safe_refusal(self):
+        runtime = PrivateBrowserRuntime(
+            PrivateBrowserSettings(
+                origin="http://127.0.0.1:17867", runtime_root=self.lock.parent
+            )
+        )
         refusals = [self._invoke("status", "83e3060e-3c11-4316-9705-76dfaf887f6f")]
-        with intent_lock(self.lock):
-            refusals.append(self._invoke("check-release"))
+        runtime._claim_process()
+        try:
+            refusals.extend(
+                self._invoke(check) for check in ("status", "check-release")
+            )
+        finally:
+            runtime._release_process()
         for code, stdout, stderr in refusals:
             self.assertEqual((code, stdout), (2, ""))
             self.assertEqual(
                 json.loads(stderr),
                 {"status": "refused", "code": "operational_maintenance_refused"},
             )
+        with intent_lock(self.lock), self.assertRaises(PrivateSessionError):
+            runtime._claim_process()
+        code, stdout, stderr = self._invoke("status")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(json.loads(stdout)["phase"], "identity_rewritten")
+        self.assertEqual(self.lock.read_bytes(), b"0")
 
     def test_open_database_refuses_without_modifying_it(self):
         original = self.fixture.identity.read_bytes()

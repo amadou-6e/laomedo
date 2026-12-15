@@ -45,8 +45,9 @@ The separate `laomedo-maintenance` command exposes read-only inspection on
 Windows. It requires the absolute private state root and exact pending
 operation UUID. `status` reports the checkpoint. `check-release` also
 requires the two exclusive read-only database handles and reports verified
-guard placements. Both commands claim the existing broker process lock
-without changing it. Reports contain only safe status codes, phase and fixed
+guard placements. Both commands lock the same first byte of `broker.lock`
+as the private browser runtime and refuse if the broker holds it.
+Reports contain only safe status codes, phase and fixed
 sidecar labels. The command never applies changes, moves guards or clears
 maintenance intent.
 
@@ -80,8 +81,10 @@ authority.
 `SidecarCustody.bind` in `sidecars.py` records all six SQLite auxiliary
 names while both stores are stopped at `STAGED` and the installed profile
 marker matches the version-2 projection for the operation. Each guard is
-created first under its fixed private staged name. The record binds that empty file's
-identity and the exact existing sidecar, or its absence, to the operation.
+created first under its fixed private staged name. The record binds the guard
+and any empty original by file identity and zero length. It binds a nonempty
+original by file identity, length and digest. An absent original is recorded
+as absent.
 It is published without replacement before changing any installed sidecar
 name. The caller holds storage custody throughout. A competing writer,
 active WAL or unproven installation must be refused before binding.
@@ -89,7 +92,8 @@ active WAL or unproven installation must be refused before binding.
 `SidecarCustody.observe` verifies the pending operation and the fixed live,
 original archive, staged guard, and released guard names. It returns only
 which names contain recognized objects and refuses a missing or substituted
-object, a populated guard, or an unexpected file. It can recognize guards
+object, a populated guard, or an unexpected file at one of the recorded names.
+It can recognize guards
 left at their installed names after a process exit. The observation does not
 move, remove, or adopt any sidecar, and the database observer still refuses
 while a guard remains at an installed name.
@@ -132,8 +136,9 @@ original's expected projection. Missing, changed, or ambiguous state refuses.
 Publication refuses a second attempt after an archive exists. The startup guard
 continues to require pending intent until separate database reconciliation.
 The journal checks the published marker before recording any publication or
-rewrite checkpoint. Sidecar binding checks it before recording the bound
-names. An original, missing, or changed marker stops the sequence.
+rewrite checkpoint. Sidecar binding and release eligibility use the same
+check. An original, missing, or changed marker stops the sequence. Release
+eligibility also verifies the signing key against its private binding.
 The prior profile launcher refuses version 2. The marker identifies the
 maintenance operation, and its operation directory retains the signing key's
 private measurement. A marker never establishes writer or mapping exclusion.
