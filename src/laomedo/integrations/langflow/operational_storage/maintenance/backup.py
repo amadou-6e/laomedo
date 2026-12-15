@@ -3,6 +3,7 @@
 import os
 import stat
 from hashlib import sha256
+from pathlib import Path
 from typing import BinaryIO
 
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
@@ -13,6 +14,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_CHUNK_BYTES,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    checked_file,
+    checked_metadata,
 )
 
 
@@ -99,6 +104,16 @@ class ColdDatabaseBackup:
             size=size,
             sha256=digest.hexdigest(),
         )
+
+    @classmethod
+    def measure_named(cls, path: Path) -> ArtifactMeasurement:
+        """Bind a private regular file without following redirects or reporting bytes."""
+        checked_metadata(path)
+        with path.open("rb") as handle:
+            checked_file(path, handle)
+            measured = cls.measure(handle)
+            checked_file(path, handle)
+            return measured
 
     @staticmethod
     def _verify_bytes(source: BinaryIO, destination: BinaryIO, size: int) -> None:

@@ -58,8 +58,17 @@ replacement yet, and a published replacement whose bytes match the archived
 original's expected projection. Missing, changed, or ambiguous state refuses.
 Publication refuses a second attempt after an archive exists. The startup guard
 continues to require pending intent until separate database reconciliation.
-The prior profile launcher refuses version 2. Current startup does not admit
-it yet. A marker never establishes writer or mapping exclusion by itself.
+The prior profile launcher refuses version 2. The marker identifies the
+maintenance operation, and its operation directory retains the signing key's
+private measurement. A marker never establishes writer or mapping exclusion.
+
+`CatalogRestartAdmission` admits a version-2 marker only through the catalog
+broker. It requires the startup guard to be clear and the exact operation to
+record completion. It checks the original origin, preserved key, installed
+database file identities, integrity, and separation of operational rows. File
+identities bind later restarts while normal activity can change database bytes.
+Cold recovery still verifies the initial published bytes against the stages.
+Normal startup does not publish migration records or release the startup guard.
 
 ## Objects and outcomes (design before implementation)
 

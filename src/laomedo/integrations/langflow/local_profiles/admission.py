@@ -14,7 +14,10 @@ from lfx.services.settings.constants import LEGACY_DEFAULT_SUPERUSER_PASSWORD
 from pydantic import SecretStr, ValidationError
 
 from laomedo.integrations.langflow.local_profiles.errors import ProfileError
-from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.local_profiles.models import (
+    CatalogProfileMarker,
+    ProfileRuntimeMarker,
+)
 from laomedo.integrations.langflow.local_profiles.settings import (
     PROFILE_RUNTIME_MARKER_NAME,
     SYSTEM_PROFILE_NAME,
@@ -28,15 +31,21 @@ class ProfileRuntimeAdmission:
     A failed check leaves the database unchanged and serving must not start.
     """
 
-    def __init__(self, runtime_root: Path):
+    def __init__(
+        self, runtime_root: Path, *, catalog_marker: CatalogProfileMarker | None = None
+    ):
         self.root = runtime_root.resolve()
         self.database = self.root / "langflow" / "flow.db"
         try:
-            self.marker = ProfileRuntimeMarker.model_validate_json(
-                (self.root / PROFILE_RUNTIME_MARKER_NAME).read_text(
-                    encoding="utf-8-sig"
-                )
+            source = (self.root / PROFILE_RUNTIME_MARKER_NAME).read_text(
+                encoding="utf-8-sig"
             )
+            if catalog_marker is None:
+                self.marker = ProfileRuntimeMarker.model_validate_json(source)
+            else:
+                self.marker = CatalogProfileMarker.model_validate_json(source)
+                if self.marker != catalog_marker:
+                    raise ProfileError("profile_setup_unavailable")
         except (OSError, ValidationError):
             raise ProfileError("profile_setup_unavailable") from None
 

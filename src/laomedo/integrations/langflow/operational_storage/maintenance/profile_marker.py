@@ -6,12 +6,17 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from laomedo.host.private_state.errors import PrivateStateError
+from laomedo.host.private_state.utils import validate_private_path
 from laomedo.integrations.langflow.local_profiles.models import (
     CatalogProfileMarker,
     ProfileRuntimeMarker,
 )
 from laomedo.integrations.langflow.local_profiles.settings import (
     PROFILE_RUNTIME_MARKER_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
@@ -29,6 +34,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     DIRECTORY_NAME,
     ORIGINAL_PROFILE_MARKER_NAME,
     PREPARATION_MANIFEST_NAME,
+    SIGNING_KEY_BINDING_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     flush_directory,
@@ -55,7 +61,10 @@ class ProfileMarkerTransition:
             if record.phase is not MaintenancePhase.STAGED:
                 raise MaintenanceError()
             original = read_record(self.marker)
-            replacement = self._replacement(original)
+            replacement = self._replacement(original, operation_id)
+            key = self.journal.root / "langflow" / "secret_key"
+            validate_private_path(key.parent)
+            measurement = ColdDatabaseBackup.measure_named(key)
             archive = directory / ORIGINAL_PROFILE_MARKER_NAME
             with archive.open("xb") as handle:
                 if handle.write(original) != len(original):
@@ -63,9 +72,17 @@ class ProfileMarkerTransition:
                 handle.flush()
                 os.fsync(handle.fileno())
             flush_directory(directory)
+            with (directory / SIGNING_KEY_BINDING_NAME).open("xb") as handle:
+                data = measurement.model_dump_json().encode()
+                if handle.write(data) != len(data):
+                    raise MaintenanceError()
+                handle.flush()
+                os.fsync(handle.fileno())
+            flush_directory(directory)
             if (
                 read_record(archive) != original
                 or read_record(self.marker) != original
+                or ColdDatabaseBackup.measure_named(key) != measurement
                 or self.journal.read(operation_id) != record
             ):
                 raise MaintenanceError()
@@ -75,7 +92,7 @@ class ProfileMarkerTransition:
                 or self.journal.read(operation_id) != record
             ):
                 raise MaintenanceError()
-        except (OSError, ValidationError, UnicodeError):
+        except (OSError, PrivateStateError, ValidationError, UnicodeError):
             raise MaintenanceError() from None
         return ProfileMarkerState.CATALOG_MARKER_PUBLISHED
 
@@ -88,10 +105,10 @@ class ProfileMarkerTransition:
             try:
                 original = read_record(archive)
             except FileNotFoundError:
-                self._replacement(current)
+                self._replacement(current, operation_id)
                 state = ProfileMarkerState.ORIGINAL
             else:
-                replacement = self._replacement(original)
+                replacement = self._replacement(original, operation_id)
                 if current == original:
                     state = ProfileMarkerState.ORIGINAL_ARCHIVED
                 elif current == replacement.encode():
@@ -120,11 +137,11 @@ class ProfileMarkerTransition:
         return record, directory
 
     @staticmethod
-    def _replacement(original: bytes) -> str:
+    def _replacement(original: bytes, operation_id: UUID) -> str:
         """Accept only a known legacy marker and retain its exact loopback origin."""
         marker = ProfileRuntimeMarker.model_validate_json(
             original.decode("utf-8-sig"), strict=True
         )
-        return CatalogProfileMarker(
-            purpose=marker.purpose, version=2, port=marker.port
+        return CatalogProfileMarker.from_previous(
+            marker, operation_id
         ).model_dump_json()

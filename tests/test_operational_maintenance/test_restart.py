@@ -1,0 +1,124 @@
+"""Verify catalog-broker restart admission for a completed disposable pair."""
+
+from contextlib import closing
+import sqlite3
+import sys
+import unittest
+
+from laomedo.integrations.langflow.launch.settings import Settings
+from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
+    MaintenanceError,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    MaintenancePhase,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    PENDING_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.settings import (
+    OPERATIONAL_TABLES,
+)
+from test_operational_maintenance import test_profile_marker
+
+
+@unittest.skipUnless(sys.platform == "win32", "Native Windows catalog broker")
+class CatalogRestartAdmissionTests(unittest.TestCase):
+    """Run the actual startup admission against controlled completed records."""
+
+    def setUp(self):
+        test = test_profile_marker.ProfileMarkerTransitionTests()
+        self.addCleanup(test.doCleanups)
+        test.setUp()
+        self.test = test
+        self.fixture = test.fixture
+        root = self.fixture.root
+        for path, statements in (
+            (
+                self.fixture.identity,
+                (
+                    'CREATE TABLE "user" (id INTEGER PRIMARY KEY)',
+                    "CREATE TABLE alembic_version (version_num TEXT)",
+                    "CREATE TABLE flow (id INTEGER PRIMARY KEY)",
+                ),
+            ),
+            (
+                self.fixture.operations,
+                tuple(
+                    f'CREATE TABLE "{name}" (id INTEGER PRIMARY KEY)'
+                    for name in sorted(OPERATIONAL_TABLES)
+                ),
+            ),
+        ):
+            path.write_bytes(b"")
+            with closing(sqlite3.connect(path)) as database, database:
+                for statement in statements:
+                    database.execute(statement)
+        self.fixture.backup.write_bytes(self.fixture.identity.read_bytes())
+        self.fixture.stage.write_bytes(self.fixture.identity.read_bytes())
+        self.fixture._write_manifest()
+        test.transition.publish(self.fixture.operation_id)
+        self.fixture.operations.rename(self.fixture.destination)
+        assets = root.parent / "assets"
+        assets.mkdir()
+        (assets / "index.html").write_text("disposable frontend")
+        (assets / "laomedo").mkdir()
+        (assets / "laomedo" / "codex_agent.py").write_text("disposable component")
+        lease = root.parent / "lease"
+        lease.mkdir()
+        self.settings = Settings(
+            state=root,
+            frontend=assets,
+            components=assets,
+            port=17867,
+            private_connections=True,
+            worker_image="sha256:" + "a" * 64,
+            worker_lease_state=lease,
+        )
+
+    def _launcher(self):
+        from laomedo.integrations.langflow.launch.broker import CatalogAppLauncher
+
+        return CatalogAppLauncher(self.settings)
+
+    def _complete_fixture(self):
+        self.fixture._advance(MaintenancePhase.COMPLETED)
+        (self.fixture.root / PENDING_NAME).unlink()
+
+    def test_completed_pair_admits_and_can_restart_after_ordinary_activity(self):
+        self._complete_fixture()
+        launcher = self._launcher()
+        launcher.admit_state()
+        self.assertEqual(
+            launcher.catalog_marker.operation_id, self.fixture.operation_id
+        )
+        with closing(sqlite3.connect(self.fixture.destination)) as database, database:
+            database.execute("INSERT INTO flow VALUES (1)")
+        launcher.admit_state()
+        self.assertEqual(launcher.catalog_marker.port, 17867)
+
+    def test_pending_or_unfinished_operation_refuses(self):
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+        (self.fixture.root / PENDING_NAME).unlink()
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+
+    def test_changed_signing_key_and_replaced_operations_store_refuse(self):
+        self._complete_fixture()
+        key_bytes = self.test.key.read_bytes()
+        self.test.key.write_bytes(b"changed")
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+        self.test.key.write_bytes(key_bytes)
+        retained = self.fixture.destination.with_suffix(".retained")
+        self.fixture.destination.rename(retained)
+        self.fixture.destination.write_bytes(retained.read_bytes())
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()
+
+    def test_co_located_operational_history_refuses(self):
+        self._complete_fixture()
+        with closing(sqlite3.connect(self.fixture.identity)) as database, database:
+            database.execute("INSERT INTO flow VALUES (1)")
+        with self.assertRaises(MaintenanceError):
+            self._launcher().admit_state()

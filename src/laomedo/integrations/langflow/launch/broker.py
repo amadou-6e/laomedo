@@ -6,19 +6,25 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from laomedo.host.leases.client import LeaseClient
 from laomedo.integrations.langflow.execution.base import BaseDockerRuntime
 from laomedo.integrations.langflow.execution.utils import private_state_path
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.integrations.langflow.launch.settings import Settings
-from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.local_profiles.models import (
+    CatalogProfileMarker,
+    ProfileRuntimeMarker,
+)
 from laomedo.integrations.langflow.local_profiles.settings import (
     PROFILE_RUNTIME_MARKER_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.restart import (
+    CatalogRestartAdmission,
 )
 from laomedo.integrations.langflow.operational_storage.settings import (
     OPERATIONAL_TABLES,
@@ -39,9 +45,11 @@ class CatalogAppLauncher:
         self.worker = GraphWorkerSettings(
             image_id=settings.worker_image, lease_state=settings.worker_lease_state
         )
+        self.catalog_marker: CatalogProfileMarker | None = None
 
     def admit_state(self) -> None:
         """Preserve recognized identity; only a caller-selected empty root is fresh."""
+        self.catalog_marker = None
         assert_startable(self.settings.state)
         self.settings.validate_paths()
         self.admit_activity()
@@ -53,9 +61,17 @@ class CatalogAppLauncher:
         private_state_path(marker_path)
         if root.exists() and any(root.iterdir()):
             try:
-                existing = ProfileRuntimeMarker.model_validate_json(
-                    marker_path.read_text(encoding="utf-8-sig")
-                )
+                existing = TypeAdapter(
+                    ProfileRuntimeMarker | CatalogProfileMarker
+                ).validate_json(marker_path.read_text(encoding="utf-8-sig"))
+                if isinstance(existing, CatalogProfileMarker):
+                    if existing.port != marker.port:
+                        raise ValueError(
+                            "Existing profile identity, history or origin could not be verified."
+                        )
+                    CatalogRestartAdmission(root).verify(existing)
+                    self.catalog_marker = existing
+                    return
                 key = root / "langflow" / "secret_key"
                 private_state_path(key)
                 operations = root / "operations" / "flow.db"
@@ -163,7 +179,9 @@ class CatalogAppLauncher:
             laomedo.__path__.append(namespace)
         return ProviderBrokerRuntime(
             LocalProfileRuntime(
-                settings.state, provider_source=settings.provider_source
+                settings.state,
+                provider_source=settings.provider_source,
+                catalog_marker=self.catalog_marker,
             ),
             PrivateBrowserSettings(
                 origin=f"http://127.0.0.1:{settings.port}",

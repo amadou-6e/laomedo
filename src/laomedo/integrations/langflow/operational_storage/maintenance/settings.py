@@ -11,6 +11,7 @@ IDENTITY_STAGE_NAME = "identity-stage.db"
 OPERATIONS_STAGE_NAME = "operations-stage.db"
 PREPARATION_MANIFEST_NAME = "prepared.json"
 ORIGINAL_PROFILE_MARKER_NAME = "original-profile-marker.json"
+SIGNING_KEY_BINDING_NAME = "signing-key-binding.json"
 
 # Installation inspection: pinned native source and its single migration head.
 NATIVE_SOURCE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"

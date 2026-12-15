@@ -101,3 +101,16 @@ class CatalogProfileMarker(BaseModel):
     purpose: Literal["laomedo-local-profiles"]
     version: Literal[2]
     port: int = Field(ge=1024, le=65535)
+    operation_id: UUID
+
+    @classmethod
+    def from_previous(
+        cls, original: ProfileRuntimeMarker, operation_id: UUID
+    ) -> "CatalogProfileMarker":
+        """Bind the preceding origin to the exact preservation operation."""
+        return cls(
+            purpose=original.purpose,
+            version=2,
+            port=original.port,
+            operation_id=operation_id,
+        )
