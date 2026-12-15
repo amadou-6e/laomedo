@@ -11,9 +11,14 @@ from laomedo.integrations.langflow.operational_storage.maintenance.profile_marke
     ProfileMarkerTransition,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    IdentityRewriteMethod,
     MaintenancePhase,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
+    MaintenanceInspection,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    PENDING_NAME,
     SIDECAR_MANIFEST_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
@@ -44,6 +49,7 @@ class SidecarCustodyTests(unittest.TestCase):
         self.directory = fixture.manifest.parent
         for slot in SidecarSlot:
             slot.staged(self.directory).touch()
+        fixture._write_manifest(IdentityRewriteMethod.TRUNCATE_AND_COPY)
         self.fence = ProfileMarkerTransition(fixture.journal)
         self.original = self.fence.marker.read_bytes()
         self.fence.publish(fixture.operation_id)
@@ -206,3 +212,72 @@ class SidecarCustodyTests(unittest.TestCase):
         self.assertEqual(
             self.fixture.journal.read(self.fixture.operation_id), self.fixture.record
         )
+
+    @unittest.skipUnless(os.name == "nt", "Windows held-file recovery")
+    def test_operator_recovers_only_the_next_exact_guard(self):
+        fixture = self.fixture
+        operation = fixture.operation_id
+        maintenance = MaintenanceInspection(fixture.root)
+        wal = SidecarSlot.OPERATIONS_WAL
+        shm = SidecarSlot.OPERATIONS_SHM
+        live = wal.installed(fixture.root)
+        archive = wal.archived(self.directory)
+        staged = wal.staged(self.directory)
+        live.write_bytes(b"fixture original")
+        original_info = live.stat()
+        guard_info = staged.stat()
+        self.custody.bind(operation)
+        with self.assertRaises(MaintenanceError):
+            maintenance.recover_sidecar(operation, wal)
+        self.assertEqual(live.read_bytes(), b"fixture original")
+
+        live.rename(archive)
+        live.touch()
+        with self.assertRaises(MaintenanceError):
+            maintenance.recover_sidecar(operation, wal)
+        self.assertEqual(fixture.journal.read(operation), fixture.record)
+        live.unlink()
+        shm.staged(self.directory).rename(shm.installed(fixture.root))
+        with self.assertRaises(MaintenanceError):
+            maintenance.recover_sidecar(operation, wal)
+        shm.installed(fixture.root).rename(shm.staged(self.directory))
+        self.assertIs(
+            maintenance.recover_sidecar(operation, wal),
+            MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+        )
+        self.assertTrue(os.path.samestat(guard_info, live.stat()))
+        self.assertTrue(os.path.samestat(original_info, archive.stat()))
+        self.assertEqual(archive.read_bytes(), b"fixture original")
+        self.assertFalse(staged.exists())
+        with self.assertRaises(MaintenanceError):
+            maintenance.recover_sidecar(operation, wal)
+
+        shm_stage = shm.staged(self.directory)
+        shm_live = shm.installed(fixture.root)
+        shm_stage.rename(shm_live)
+        moved = shm_live.stat()
+        self.assertIs(
+            maintenance.recover_sidecar(operation, shm),
+            MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+        )
+        self.assertTrue(os.path.samestat(moved, shm_live.stat()))
+        self.assertEqual(shm_live.stat().st_mtime_ns, moved.st_mtime_ns)
+
+        fixture.record = fixture.journal.read(operation)
+        maintenance.recover_sidecar(operation, SidecarSlot.OPERATIONS_JOURNAL)
+        fixture.record = fixture.journal.read(operation)
+        fixture._advance(MaintenancePhase.OPERATIONS_PUBLICATION_PENDING)
+        fixture.operations.rename(fixture.destination)
+        fixture._advance(MaintenancePhase.OPERATIONS_PUBLISHED)
+        protected = (fixture.identity, fixture.destination, fixture.root / PENDING_NAME)
+        before = {path: (path.stat().st_ino, path.read_bytes()) for path in protected}
+        self.assertIs(
+            maintenance.recover_sidecar(operation, SidecarSlot.IDENTITY_WAL),
+            MaintenancePhase.IDENTITY_WAL_ARCHIVED,
+        )
+        self.assertEqual(
+            {path: (path.stat().st_ino, path.read_bytes()) for path in protected},
+            before,
+        )
+        with self.assertRaises(MaintenanceError):
+            assert_startable(fixture.root)

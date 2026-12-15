@@ -24,6 +24,10 @@ class SidecarSlot(str, Enum):
     IDENTITY_SHM = "identity-shm"
     IDENTITY_JOURNAL = "identity-journal"
 
+    def checkpoints(self) -> tuple[MaintenancePhase, MaintenancePhase]:
+        """Return the two ordered journal phases around this guard's move."""
+        return SIDECAR_CHECKPOINTS[self]
+
     def installed(self, root: Path) -> Path:
         store, suffix = self.value.split("-", 1)
         folder = "langflow" if store == "identity" else "operations"
@@ -37,6 +41,34 @@ class SidecarSlot(str, Enum):
 
     def released(self, directory: Path) -> Path:
         return directory / f"{self.value}.released"
+
+
+SIDECAR_CHECKPOINTS = {
+    SidecarSlot.OPERATIONS_WAL: (
+        MaintenancePhase.STAGED,
+        MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+    ),
+    SidecarSlot.OPERATIONS_SHM: (
+        MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
+        MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+    ),
+    SidecarSlot.OPERATIONS_JOURNAL: (
+        MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
+        MaintenancePhase.OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED,
+    ),
+    SidecarSlot.IDENTITY_WAL: (
+        MaintenancePhase.OPERATIONS_PUBLISHED,
+        MaintenancePhase.IDENTITY_WAL_ARCHIVED,
+    ),
+    SidecarSlot.IDENTITY_SHM: (
+        MaintenancePhase.IDENTITY_WAL_ARCHIVED,
+        MaintenancePhase.IDENTITY_SHM_ARCHIVED,
+    ),
+    SidecarSlot.IDENTITY_JOURNAL: (
+        MaintenancePhase.IDENTITY_SHM_ARCHIVED,
+        MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED,
+    ),
+}
 
 
 class EmptySidecar(BaseModel):

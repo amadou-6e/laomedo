@@ -165,6 +165,16 @@ authority.
 
 ## Sidecar custody record
 
+`laomedo-maintenance recover-sidecar --state <absolute-profile-root>
+--operation <operation-uuid> --slot <slot>` recovers the selected next sidecar
+checkpoint. Each store has three slots with the prefixes `operations-` or
+`identity-` and suffixes `wal`, `shm` and `journal`. Recovery verifies the exact
+database files, manifests and sidecar order under custody. It records an
+already-installed guard or moves the exact staged guard into a vacant slot.
+If the slot originally contained a sidecar, its verified archive must already
+exist. Other files stay in place and startup remains blocked. Conflicts,
+out-of-order slots and repeated requests refuse.
+
 `SidecarCustody.publish_guard` advances one fixed sidecar checkpoint. The
 caller holds the installed stores and affected directories for the entire
 sequence. The method checks the operation's published profile fence and

@@ -347,6 +347,22 @@ class MaintenanceInspection:
                 .phase
             )
 
+    def recover_sidecar(
+        self, operation_id: UUID, slot: SidecarSlot
+    ) -> MaintenancePhase:
+        """Recover the selected sidecar without writing either database."""
+        with (
+            self._stopped_journal(operation_id) as journal,
+            ExitStack() as held,
+        ):
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            self._hold_cutover_directories(held, directory)
+            record = journal.read(operation_id)
+            identity = held.enter_context(self._read_store("langflow"))
+            return (
+                DatabaseCutover(journal).recover_sidecar(record, slot, identity).phase
+            )
+
     def recover_rewrite(self, operation_id: UUID) -> MaintenancePhase:
         """Recover an exact interrupted identity rewrite before release has started."""
         with (

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+import os
 from typing import BinaryIO, Iterator
 from uuid import UUID
 
@@ -39,6 +40,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     DIRECTORY_NAME,
     GUARD_RELEASE_INTENT_NAME,
     IDENTITY_STAGE_NAME,
+    OPERATIONS_STAGE_NAME,
     ORIGINAL_PROFILE_MARKER_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
@@ -46,6 +48,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarSlot,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     read_record,
@@ -102,6 +107,55 @@ class DatabaseCutover:
     ) -> MaintenanceRecord:
         """Rewrite the same held original and verify both installed databases."""
         return self._rewrite_identity(expected, identity, operations, resume=False)
+
+    def recover_sidecar(
+        self, expected: MaintenanceRecord, slot: SidecarSlot, identity: BinaryIO
+    ) -> MaintenanceRecord:
+        """Recover exactly the selected next guard before recording its checkpoint."""
+        before, after = slot.checkpoints()
+        if expected.phase is not before:
+            raise MaintenanceError()
+        root = self.journal.root
+        operation = expected.operation_id
+        directory = root / DIRECTORY_NAME / str(operation)
+        with self._hold_evidence(operation), ExitStack() as held:
+            if os.path.lexists(directory / GUARD_RELEASE_INTENT_NAME):
+                raise MaintenanceError()
+            staged = published = None
+            if slot.installed(root).parent.name == "operations":
+                staged = held.enter_context(
+                    WindowsFileAccess.open(directory / OPERATIONS_STAGE_NAME)
+                )
+            else:
+                published = held.enter_context(
+                    WindowsFileAccess.open(root / "operations" / "flow.db")
+                )
+            installed = slot.installed(root)
+            moving = not os.path.lexists(installed)
+            guard_path = slot.staged(directory) if moving else installed
+            guard = held.enter_context(
+                WindowsFileAccess.open(
+                    guard_path, allow_rename=moving, allow_readers=not moving
+                )
+            )
+            for other in SidecarSlot:
+                for path in (
+                    other.installed(root),
+                    other.archived(directory),
+                    other.staged(directory),
+                ):
+                    if path != guard_path and os.path.lexists(path):
+                        held.enter_context(
+                            WindowsFileAccess.open(path, allow_readers=True)
+                        )
+            self.recovery.observe_sidecar(
+                operation, slot, identity, published, staged_operations=staged
+            )
+            SidecarCustody(self.journal).recover_guard(expected, slot, guard)
+            self.recovery.observe_sidecar(
+                operation, slot, identity, published, staged_operations=staged
+            )
+            return self.journal.advance(expected, after)
 
     def recover_identity(
         self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO

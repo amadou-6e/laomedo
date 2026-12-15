@@ -114,6 +114,25 @@ class DatabaseRecovery:
             staged_operations=staged_operations,
         )
 
+    def observe_sidecar(
+        self,
+        operation_id: UUID,
+        slot: SidecarSlot,
+        identity: BinaryIO,
+        published_operations: BinaryIO | None,
+        *,
+        staged_operations: BinaryIO | None = None,
+    ) -> RecoveryObservation:
+        """Verify where the next guard can be recovered with the exact database pair."""
+        return self._observe_guarded(
+            operation_id,
+            identity,
+            published_operations,
+            phases=(slot.checkpoints()[0],),
+            staged_operations=staged_operations,
+            sidecar=slot,
+        )
+
     def _observe_guarded(
         self,
         operation_id: UUID,
@@ -122,6 +141,7 @@ class DatabaseRecovery:
         *,
         phases: tuple[MaintenancePhase, ...],
         staged_operations: BinaryIO | None = None,
+        sidecar: SidecarSlot | None = None,
     ) -> RecoveryObservation:
         try:
             record = self.journal.read(operation_id)
@@ -144,7 +164,7 @@ class DatabaseRecovery:
                 or ColdDatabaseBackup.measure_named(key) != origin.signing_key
             ):
                 raise MaintenanceError()
-            self._verify_guards(guards, directory)
+            self._verify_guards(guards, directory, sidecar)
 
             observation = self._observe(
                 operation_id,
@@ -154,7 +174,7 @@ class DatabaseRecovery:
                 staged_operations=staged_operations,
             )
             fence.require_published(operation_id)
-            self._verify_guards(guards, directory)
+            self._verify_guards(guards, directory, sidecar)
             if (
                 observation.phase is not record.phase
                 or custody.observe(operation_id) != guards
@@ -168,17 +188,25 @@ class DatabaseRecovery:
             raise MaintenanceError() from None
 
     @classmethod
-    def _verify_guards(cls, observed: SidecarObservation, directory: Path) -> None:
-        for slot, placement in observed.placements.items():
-            if (
-                observed.phase is MaintenancePhase.OPERATIONS_PUBLICATION_PENDING
-                and slot
-                in (
-                    SidecarSlot.IDENTITY_WAL,
-                    SidecarSlot.IDENTITY_SHM,
-                    SidecarSlot.IDENTITY_JOURNAL,
-                )
-            ):
+    def _verify_guards(
+        cls, observed: SidecarObservation, directory: Path, sidecar: SidecarSlot | None
+    ) -> None:
+        slots = tuple(SidecarSlot)
+        if sidecar is not None:
+            guarded = slots.index(sidecar)
+        elif observed.phase is MaintenancePhase.OPERATIONS_PUBLICATION_PENDING:
+            guarded = slots.index(SidecarSlot.IDENTITY_WAL)
+        else:
+            guarded = len(slots)
+        for index, slot in enumerate(slots):
+            placement = observed.placements[slot]
+            if slot is sidecar:
+                if placement not in (
+                    SidecarPlacement.GUARD_LIVE,
+                    SidecarPlacement.VACANT,
+                ):
+                    raise MaintenanceError()
+            elif index >= guarded:
                 if placement not in (
                     SidecarPlacement.ORIGINAL_LIVE,
                     SidecarPlacement.VACANT,

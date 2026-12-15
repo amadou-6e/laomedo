@@ -15,6 +15,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.errors import
 from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
     MaintenanceInspection,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarSlot,
+)
 
 
 def main() -> None:
@@ -33,16 +36,22 @@ def main() -> None:
             "release-startup",
             "recover-release",
             "recover-rewrite",
+            "recover-sidecar",
             "record-publication",
         ),
     )
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--operation")
+    parser.add_argument("--slot", choices=[slot.value for slot in SidecarSlot])
     args = parser.parse_args()
     if args.check == "inspect-legacy" and args.operation is not None:
         parser.error("inspect-legacy does not take --operation")
     if args.check != "inspect-legacy" and args.operation is None:
         parser.error("--operation is required for the selected command")
+    if (args.check == "recover-sidecar") != (args.slot is not None):
+        parser.error(
+            "--slot is required for recover-sidecar and reserved for that command"
+        )
     inspection = MaintenanceInspection(args.state)
     try:
         if args.check in ("inspect-legacy", "prepare"):
@@ -74,6 +83,11 @@ def main() -> None:
             output = {"status": "recovered", "phase": phase.value}
         elif args.check == "recover-rewrite":
             phase = inspection.recover_rewrite(UUID(args.operation))
+            output = {"status": "recovered", "phase": phase.value}
+        elif args.check == "recover-sidecar":
+            phase = inspection.recover_sidecar(
+                UUID(args.operation), SidecarSlot(args.slot)
+            )
             output = {"status": "recovered", "phase": phase.value}
         elif args.check == "record-publication":
             phase = inspection.record_publication(UUID(args.operation))

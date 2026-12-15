@@ -135,33 +135,7 @@ class SidecarCustody:
         handle. A partial effect is left for explicit reconciliation.
         """
         try:
-            checkpoints = {
-                SidecarSlot.OPERATIONS_WAL: (
-                    MaintenancePhase.STAGED,
-                    MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
-                ),
-                SidecarSlot.OPERATIONS_SHM: (
-                    MaintenancePhase.OPERATIONS_WAL_ARCHIVED,
-                    MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
-                ),
-                SidecarSlot.OPERATIONS_JOURNAL: (
-                    MaintenancePhase.OPERATIONS_SHM_ARCHIVED,
-                    MaintenancePhase.OPERATIONS_ROLLBACK_JOURNAL_ARCHIVED,
-                ),
-                SidecarSlot.IDENTITY_WAL: (
-                    MaintenancePhase.OPERATIONS_PUBLISHED,
-                    MaintenancePhase.IDENTITY_WAL_ARCHIVED,
-                ),
-                SidecarSlot.IDENTITY_SHM: (
-                    MaintenancePhase.IDENTITY_WAL_ARCHIVED,
-                    MaintenancePhase.IDENTITY_SHM_ARCHIVED,
-                ),
-                SidecarSlot.IDENTITY_JOURNAL: (
-                    MaintenancePhase.IDENTITY_SHM_ARCHIVED,
-                    MaintenancePhase.IDENTITY_ROLLBACK_JOURNAL_ARCHIVED,
-                ),
-            }
-            before, after = checkpoints[slot]
+            before, after = slot.checkpoints()
             operation = expected.operation_id
             record, directory = self._operation(operation)
             path = directory / SIDECAR_MANIFEST_NAME
@@ -211,6 +185,41 @@ class SidecarCustody:
                     raise MaintenanceError()
                 self._require_publication(record, path, payload)
                 return self.journal.advance(record, after)
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
+
+    def recover_guard(
+        self, expected: MaintenanceRecord, slot: SidecarSlot, guard: BinaryIO
+    ) -> None:
+        """Complete a recognized guard move under caller-held custody."""
+        try:
+            record, directory = self._operation(expected.operation_id)
+            path = directory / SIDECAR_MANIFEST_NAME
+            payload = read_record(path)
+            manifest = SidecarManifest.model_validate_json(payload)
+            if (
+                record != expected
+                or record.phase is not slot.checkpoints()[0]
+                or manifest.operation_id != record.operation_id
+                or manifest.version != record.version
+            ):
+                raise MaintenanceError()
+            binding = next(item for item in manifest.bindings if item.slot is slot)
+            installed = slot.installed(self.journal.root)
+            self._require_publication(record, path, payload)
+            placement = self._observe_slot(directory, binding)
+            if placement is SidecarPlacement.VACANT:
+                self.require_held(slot.staged(directory), guard, binding.guard)
+                WindowsFileRename.move_without_replacement(guard, installed)
+            elif placement is not SidecarPlacement.GUARD_LIVE:
+                raise MaintenanceError()
+            self.require_held(installed, guard, binding.guard)
+            if (
+                self._observe_slot(directory, binding)
+                is not SidecarPlacement.GUARD_LIVE
+            ):
+                raise MaintenanceError()
+            self._require_publication(record, path, payload)
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None
 
