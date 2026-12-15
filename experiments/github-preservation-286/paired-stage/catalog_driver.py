@@ -56,11 +56,16 @@ class PairedStageFixture:
         "mixed-connection-literal",
         "mixed-bridge-override",
     }
-    NATIVE_CASES = {
-        "classified",
-        "unclassified-flow",
-        "unclassified-profile",
-    } | GRAPH_CASES
+    HISTORY_CASES = {"rich-history", "unclassified-tool-history"}
+    NATIVE_CASES = (
+        {
+            "classified",
+            "unclassified-flow",
+            "unclassified-profile",
+        }
+        | GRAPH_CASES
+        | HISTORY_CASES
+    )
     MESSAGE_TEXT = "fixture\x00response"
     MODULE_ROOT = "laomedo.integrations.langflow.operational_storage.maintenance"
     OVERLAY = Path("/opt/native-catalog/catalog/paired_stage_overlay.json")
@@ -94,7 +99,7 @@ class PairedStageFixture:
             phase = "seed"
             flow_data = (
                 cls.CLASSIFIED_FLOW_DATA
-                if case in {"classified", "unclassified-profile"}
+                if case in {"classified", "unclassified-profile"} | cls.HISTORY_CASES
                 else cls.FLOW_DATA
             )
             if case.startswith("mixed-"):
@@ -102,6 +107,11 @@ class PairedStageFixture:
             elif case in cls.GRAPH_CASES:
                 flow_data = cls.saved_github_graph(case, overlay["native"])
             cls.seed(case, flow_data)
+            if case in cls.HISTORY_CASES:
+                from catalog.message_history import MessageHistory
+
+                os.environ.update(CHILD_ENVIRONMENT)
+                MessageHistory.persist(include_tool=case == "unclassified-tool-history")
             phase = "admission"
             supported = frozenset(expected.seeded_tables) | {
                 "user",
@@ -131,7 +141,13 @@ class PairedStageFixture:
                 admission = inspector.inspect(original)
             if cls.digest(cls.ORIGINAL) != initial_digest:
                 raise ValueError()
-            if case not in {"paired", "classified", "github-graph", "mixed-graph"}:
+            if case not in {
+                "paired",
+                "classified",
+                "github-graph",
+                "mixed-graph",
+                "rich-history",
+            }:
                 refusal = (
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
                     if case in cls.NATIVE_CASES
@@ -144,7 +160,7 @@ class PairedStageFixture:
                     "outcome": "passed",
                     "refusal": admission.refusal.value,
                 }
-                if case in cls.GRAPH_CASES:
+                if case in cls.GRAPH_CASES | cls.HISTORY_CASES:
                     outcome["verified_original"] = True
             else:
                 if admission.status != "admitted":
@@ -172,6 +188,14 @@ class PairedStageFixture:
                     stage.IdentityStage.clear_operations(conn, admission)
                 phase = "verify"
                 cls.verify(operations, identity, flow_data)
+                if case == "rich-history":
+                    with closing(cls.connect(operations, "ro")) as conn:
+                        if conn.execute(
+                            "SELECT count(*) FROM message WHERE session_id='rich' "
+                            "AND json_extract(properties,'$.usage.total_tokens')=19 "
+                            "AND json_extract(content_blocks,'$[0].type')='group'"
+                        ).fetchone() != (1,):
+                            raise ValueError()
                 if cls.digest(saved) != digest or cls.digest(cls.ORIGINAL) != digest:
                     raise ValueError()
                 outcome = {

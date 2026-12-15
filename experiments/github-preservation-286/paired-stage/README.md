@@ -1,7 +1,7 @@
 # Paired staging on a disposable native database
 
 The fixture runs the production preparation helpers from Laomedo
-`af4a11220acff1d261d799a0a6c2ac20ea7df5a2` over the pinned native Langflow
+`c8c3ab87dfc0c1a22e5cc92250bcf4b7325e3bdf` over the pinned native Langflow
 build. It receives the sealed native catalog on stdin. The inherited image
 must match the catalog, and the fixture runtime adds only exact, hash-checked
 files from the production revision and this driver.
@@ -55,3 +55,7 @@ and local Skill nodes. It only records their public declarations and defaults.
 the native message conversion and persistence models for three synthetic
 messages. The plain reply, grouped text/reasoning/usage reply, and inert tool
 history have separate fixture identities. It runs in a fresh offline container.
+The `rich-history` paired-stage case uses the same native writer to check
+that display properties and grouped text, reasoning, and usage history
+retain their original SQLite values. The `unclassified-tool-history` case
+adds an opaque tool payload and verifies refusal with unchanged source bytes.

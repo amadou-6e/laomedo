@@ -41,8 +41,8 @@ class MessageHistory:
         return int(outcome["outcome"] != "passed")
 
     @staticmethod
-    def persist() -> None:
-        """Use native message conversion and SQLModel persistence on the fixture."""
+    def persist(include_tool: bool = True) -> None:
+        """Use native conversion and persist the selected synthetic history cases."""
         from langflow.services.database.models.message.model import MessageTable
         from lfx.schema.content_types import (
             ContentBlock,
@@ -108,6 +108,8 @@ class MessageHistory:
                 ],
             ),
         )
+        if not include_tool:
+            payloads = payloads[:2]
         engine = create_engine(f"sqlite:///{DATABASE_PATH}")
         try:
             with Session(engine) as session:
