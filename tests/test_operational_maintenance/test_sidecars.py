@@ -139,13 +139,25 @@ class SidecarCustodyTests(unittest.TestCase):
         original_info = live.stat()
         guard_info = staged.stat()
         self.custody.bind(self.fixture.operation_id)
-        with WindowsFileAccess.open(staged, allow_rename=True) as guard:
+        archive = slot.archived(self.directory)
+        advance = self.fixture.journal.advance
+
+        def verify_held_at_advance(record, phase):
+            with self.assertRaises(OSError):
+                archive.read_bytes()
+            return advance(record, phase)
+
+        with (
+            WindowsFileAccess.open(staged, allow_rename=True) as guard,
+            patch.object(
+                self.fixture.journal, "advance", side_effect=verify_held_at_advance
+            ),
+        ):
             result = self.custody.publish_guard(self.fixture.record, slot, guard)
             self.assertIs(result.phase, MaintenancePhase.OPERATIONS_WAL_ARCHIVED)
             self.assertTrue(os.path.samestat(guard_info, os.fstat(guard.fileno())))
             with self.assertRaises(MaintenanceError):
                 self.custody.publish_guard(self.fixture.record, slot, guard)
-        archive = slot.archived(self.directory)
         self.assertTrue(os.path.samestat(original_info, archive.stat()))
         self.assertTrue(os.path.samestat(guard_info, live.stat()))
         self.assertEqual(archive.read_bytes(), b"fixture stale WAL")

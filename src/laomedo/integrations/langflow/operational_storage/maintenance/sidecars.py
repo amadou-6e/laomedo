@@ -1,5 +1,6 @@
 """Bind sidecar identities before publication and observe them after interruption."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 from typing import BinaryIO
@@ -181,21 +182,30 @@ class SidecarCustody:
             self._verify_held(staged, guard, binding.guard)
             self._require_publication(record, path, payload)
 
-            if binding.original is None:
-                if self._metadata(installed) is not None:
-                    raise MaintenanceError()
-            else:
-                with WindowsFileAccess.open(installed, allow_rename=True) as original:
+            with ExitStack() as held:
+                original = None
+                if binding.original is None:
+                    if self._metadata(installed) is not None:
+                        raise MaintenanceError()
+                else:
+                    original = held.enter_context(
+                        WindowsFileAccess.open(installed, allow_rename=True)
+                    )
                     self._verify_held(installed, original, binding.original)
                     WindowsFileRename.move_without_replacement(original, archived)
-                    self._verify_held(archived, original, binding.original)
 
-            self._require_publication(record, path, payload)
-            self._verify_held(staged, guard, binding.guard)
-            WindowsFileRename.move_without_replacement(guard, installed)
-            self._verify_held(installed, guard, binding.guard)
-            self._require_publication(record, path, payload)
-            return self.journal.advance(record, after)
+                self._require_publication(record, path, payload)
+                self._verify_held(staged, guard, binding.guard)
+                WindowsFileRename.move_without_replacement(guard, installed)
+                self._verify_held(installed, guard, binding.guard)
+                if original is not None and binding.original is not None:
+                    self._verify_held(archived, original, binding.original)
+                elif self._metadata(archived) is not None:
+                    raise MaintenanceError()
+                if self._metadata(slot.released(directory)) is not None:
+                    raise MaintenanceError()
+                self._require_publication(record, path, payload)
+                return self.journal.advance(record, after)
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None
 
