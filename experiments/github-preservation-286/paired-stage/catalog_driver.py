@@ -1,0 +1,288 @@
+"""Disposable native checks for the production backup and paired stage helpers."""
+
+from contextlib import closing
+import hashlib
+import importlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+
+from catalog.bootstrap import NativeCatalogBootstrap, StdoutGuard
+from catalog.settings import (
+    CHILD_ENVIRONMENT,
+    COPY_DIRECTORY,
+    DATABASE_PATH,
+    NATIVE_MIGRATION_HEAD,
+)
+from catalog.variants import CatalogVariantDriver
+from laomedo.integrations.langflow.operational_storage.maintenance.inspection import (
+    InstallationInspection,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    InspectionRefusal,
+    InstallationCatalog,
+)
+from laomedo.integrations.langflow.operational_storage.settings import (
+    IDENTITY_TABLES,
+    OPERATIONAL_TABLES,
+)
+
+
+class PairedStageFixture:
+    """Create one fresh SQLite fixture in tmpfs and report only safe case outcomes."""
+
+    ROOT = Path(COPY_DIRECTORY)
+    ORIGINAL = Path(DATABASE_PATH)
+    USER = "1" * 32
+    FOLDER = "2" * 32
+    FLOW = "3" * 32
+    MESSAGE = "4" * 32
+    TRACE = "5" * 32
+    VERSION = "6" * 32
+    STAMP = "2026-01-01 00:00:00"
+    CREDENTIALS = ("fixture-password", "fixture-key")
+    FLOW_DATA = '{"fixture":true}'
+    MESSAGE_TEXT = "fixture\x00response"
+    MODULE_ROOT = "laomedo.integrations.langflow.operational_storage.maintenance"
+    OVERLAY = Path("/opt/native-catalog/catalog/paired_stage_overlay.json")
+    INSTALLED = Path("/usr/local/lib/python3.12/site-packages")
+
+    @classmethod
+    def main(cls) -> int:
+        """One guarded success/refusal record, with no row values or diagnostics."""
+        guard = StdoutGuard()
+        phase = "environment"
+        case = "invalid"
+        try:
+            guard.install()
+            if len(sys.argv) != 2 or sys.argv[1] not in ("paired", "incoming"):
+                raise ValueError()
+            case = sys.argv[1]
+            phase = "bootstrap"
+            expected = CatalogVariantDriver.read_sealed().candidate
+            observed = NativeCatalogBootstrap(guard).native_fields()
+            if not expected.matches_fields(observed):
+                raise ValueError()
+            phase = "overlay"
+            backup, stage, _ = cls.overlay()
+            phase = "seed"
+            cls.seed(case == "incoming")
+            phase = "admission"
+            supported = frozenset(expected.seeded_tables) | {
+                "user",
+                "folder",
+                "flow",
+                "message",
+                "trace",
+            }
+            if not supported <= OPERATIONAL_TABLES | IDENTITY_TABLES:
+                raise ValueError()
+            catalog = InstallationCatalog(
+                native_revision=NATIVE_MIGRATION_HEAD,
+                objects=observed["objects"],
+                foreign_keys=tuple(dict.fromkeys(observed["foreign_keys"])),
+                operational_tables=OPERATIONAL_TABLES,
+                identity_tables=IDENTITY_TABLES,
+                classified_tables=supported,
+                autoincrement_tables=frozenset(expected.autoincrement_tables),
+            )
+            with closing(cls.connect(cls.ORIGINAL, "ro")) as original:
+                admission = InstallationInspection(catalog).inspect(original)
+            if case == "incoming":
+                if (
+                    admission.refusal
+                    is not InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
+                ):
+                    raise ValueError()
+                outcome = {
+                    "case": case,
+                    "outcome": "passed",
+                    "refusal": admission.refusal.value,
+                }
+            else:
+                if admission.status != "admitted":
+                    raise ValueError()
+                phase = "backup"
+                saved = cls.ROOT / "backup.db"
+                identity = cls.ROOT / "identity.db"
+                operations = cls.ROOT / "operations.db"
+                digest = cls.digest(cls.ORIGINAL)
+                cls.copy(backup.ColdDatabaseBackup, cls.ORIGINAL, saved)
+                cls.copy(backup.ColdDatabaseBackup, saved, identity)
+                if cls.digest(saved) != digest:
+                    raise ValueError()
+                phase = "canonical_schema"
+                cls.prepare_operations(operations)
+                phase = "operations_stage"
+                with closing(cls.connect(operations, "rw")) as conn:
+                    conn.execute("PRAGMA foreign_keys=ON")
+                    cls.attach(conn, saved)
+                    stage.OperationalStage.populate(conn, admission)
+                phase = "identity_stage"
+                with closing(cls.connect(identity, "rw")) as conn:
+                    conn.execute("PRAGMA foreign_keys=OFF")
+                    cls.attach(conn, saved)
+                    stage.IdentityStage.clear_operations(conn, admission)
+                phase = "verify"
+                cls.verify(operations, identity)
+                if cls.digest(saved) != digest or cls.digest(cls.ORIGINAL) != digest:
+                    raise ValueError()
+                outcome = {
+                    "case": case,
+                    "outcome": "passed",
+                    "verified_backup": True,
+                    "verified_operations": True,
+                    "verified_identity": True,
+                }
+        except Exception as error:
+            outcome = {"case": case, "outcome": "failed", "phase": phase}
+            if isinstance(error, sqlite3.Error):
+                outcome["sqlite_error"] = error.sqlite_errorname
+        guard.emit(json.dumps(outcome, sort_keys=True))
+        return int(outcome["outcome"] != "passed")
+
+    @classmethod
+    def overlay(cls) -> tuple:
+        """Validate exact imported module locations and pinned source bytes."""
+        expected = json.loads(cls.OVERLAY.read_bytes())
+        if set(expected) != {"backup", "stage", "settings"}:
+            raise ValueError()
+        result = []
+        for name in ("backup", "stage", "settings"):
+            module = f"{cls.MODULE_ROOT}.{name}"
+            path = cls.INSTALLED.joinpath(*cls.MODULE_ROOT.split("."), name + ".py")
+            if cls.digest(path) != expected[name]:
+                raise ValueError()
+            imported = importlib.import_module(module)
+            if Path(imported.__file__) != path:
+                raise ValueError()
+            result.append(imported)
+        return tuple(result)
+
+    @staticmethod
+    def connect(path: Path, mode: str) -> sqlite3.Connection:
+        """Open an already created, fixture-owned database."""
+        return sqlite3.connect(
+            path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None
+        )
+
+    @staticmethod
+    def attach(connection: sqlite3.Connection, saved: Path) -> None:
+        """Bind the byte-verified snapshot without opening it for writing."""
+        connection.execute(
+            "ATTACH DATABASE ? AS source_snapshot", (saved.as_uri() + "?mode=ro",)
+        )
+
+    @staticmethod
+    def digest(path: Path) -> str:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+    @staticmethod
+    def copy(backup, source: Path, target: Path) -> None:
+        with source.open("rb") as original, target.open("x+b") as output:
+            backup.copy(original, output)
+
+    @classmethod
+    def seed(cls, incoming: bool) -> None:
+        """Seed exactly the public test records and cold-close before the backup."""
+        with closing(cls.connect(cls.ORIGINAL, "rw")) as conn:
+            if conn.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+                raise ValueError()
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN")
+            conn.execute(
+                "INSERT INTO user(id,username,password,store_api_key,is_active,"
+                "is_superuser,create_at,updated_at) VALUES (?,?,?,?,1,0,?,?)",
+                (cls.USER, "fixture-owner", *cls.CREDENTIALS, cls.STAMP, cls.STAMP),
+            )
+            conn.execute(
+                "INSERT INTO folder(id,name,auth_settings,user_id) VALUES (?,?,'{}',?)",
+                (cls.FOLDER, "fixture-folder", cls.USER),
+            )
+            conn.execute(
+                "INSERT INTO flow(id,name,data,user_id,folder_id) VALUES (?,?,?,?,?)",
+                (cls.FLOW, "fixture-flow", cls.FLOW_DATA, cls.USER, cls.FOLDER),
+            )
+            conn.execute(
+                "INSERT INTO message(id,timestamp,sender,sender_name,session_id,text,"
+                "flow_id,user_id) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    cls.MESSAGE,
+                    cls.STAMP,
+                    "Machine",
+                    "Fixture",
+                    "fixture-session",
+                    cls.MESSAGE_TEXT,
+                    cls.FLOW,
+                    cls.USER,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO trace(id,name,status,start_time,total_latency_ms,total_tokens,"
+                "flow_id) VALUES (?,?, 'OK', ?,42,3,?)",
+                (cls.TRACE, "fixture-run", cls.STAMP, cls.FLOW),
+            )
+            if incoming:
+                conn.execute(
+                    "INSERT INTO flow_version(id,flow_id,user_id,data,version_number) "
+                    "VALUES (?,?,?,?,1)",
+                    (cls.VERSION, cls.FLOW, cls.USER, cls.FLOW_DATA),
+                )
+            if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ValueError()
+            conn.execute("COMMIT")
+        if any(item.present for item in NativeCatalogBootstrap.sidecars(DATABASE_PATH)):
+            raise ValueError()
+
+    @staticmethod
+    def prepare_operations(path: Path) -> None:
+        """Create the stage through the installed production schema owner."""
+        os.environ.update(CHILD_ENVIRONMENT)
+        from sqlalchemy import create_engine
+        from laomedo.integrations.langflow.operational_storage.schema import (
+            OperationalSchema,
+        )
+
+        with path.open("xb"):
+            pass
+        engine = create_engine(f"sqlite:///{path}")
+        try:
+            with engine.begin() as connection:
+                OperationalSchema.prepare(connection)
+        finally:
+            engine.dispose()
+
+    @classmethod
+    def verify(cls, operations: Path, identity: Path) -> None:
+        """Check paired outcomes without printing fixture credentials or row contents."""
+        with closing(cls.connect(operations, "ro")) as conn:
+            if conn.execute(
+                "SELECT data,user_id,folder_id FROM flow WHERE id=?", (cls.FLOW,)
+            ).fetchone() != (cls.FLOW_DATA, cls.USER, cls.FOLDER):
+                raise ValueError()
+            if conn.execute(
+                "SELECT text,flow_id FROM message WHERE id=?", (cls.MESSAGE,)
+            ).fetchone() != (cls.MESSAGE_TEXT, cls.FLOW):
+                raise ValueError()
+            if conn.execute(
+                "SELECT total_latency_ms,total_tokens,flow_id FROM trace WHERE id=?",
+                (cls.TRACE,),
+            ).fetchone() != (42, 3, cls.FLOW):
+                raise ValueError()
+        with closing(cls.connect(identity, "ro")) as conn:
+            if (
+                conn.execute(
+                    "SELECT password,store_api_key FROM user WHERE id=?", (cls.USER,)
+                ).fetchone()
+                != cls.CREDENTIALS
+            ):
+                raise ValueError()
+            if conn.execute("SELECT count(*) FROM flow").fetchone() != (0,):
+                raise ValueError()
+
+
+if __name__ == "__main__":
+    raise SystemExit(PairedStageFixture.main())
