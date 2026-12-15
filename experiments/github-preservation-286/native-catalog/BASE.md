@@ -104,6 +104,17 @@ tool, reviewed and pinned, rather than a custom parser.
   - Links are recorded as data, never followed or extracted. Export semantics must be qualified; no cp link-follow flag is assumed.
 - **Excluded from the next request:** parsing docker save or OCI archives. Its encoding and relation to compressed descriptor digests versus uncompressed diff IDs are not qualified here. Do not compare arbitrary save-member hashes directly with RootFS.Layers. Use separately qualified tooling if that verification is later needed.
 
+**Installed-package and mapped-file manifest paths:** `FileDigest` uses ASCII
+relative POSIX paths and preserves the exact spelling. Pinned public inputs
+required internal spaces and the literal characters `[]!&()`: examples are
+the base `usr/bin/[`, DOCX `[Content_Types].xml`, Langflow avatar and
+`Document Q&A.json` assets, LiteLLM dashboard filenames, and setuptools
+`script (dev).tmpl`. These names are handled as verified data. Each segment
+must have no leading or trailing spaces; empty, dot and parent segments,
+absolute paths, control characters, backslashes, colons and Unicode remain
+outside this manifest contract. Base tar inventory paths use a separate
+validation rule.
+
 **Base reader (future source, separate from `BuildTransfer`, which stays unchanged):**
 - stdlib `tarfile`, the same plain-USTAR and end-of-archive rules, and bounds;
 - regular files hashed;

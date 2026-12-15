@@ -507,6 +507,25 @@ class TestRestrictedPax(BaseViewAssertions):
         with self.assertRaises(ValidationError):
             FileDigest(path=names[1], sha256="a" * 64)
 
+    def test_digest_paths_accept_package_punctuation_without_edge_spaces(self):
+        for path in (
+            "docx/[Content_Types].xml",
+            "langflow/Document Q&A.json",
+            "setuptools/script (dev).tmpl",
+            "litellm/__next.!example.json",
+        ):
+            with self.subTest(path=path):
+                FileDigest(path=path, sha256="a" * 64)
+        for path in (
+            " file.txt",
+            "file.txt ",
+            "pkg/ file.txt",
+            "pkg /file.txt",
+            "pkg/ /file.txt",
+        ):
+            with self.subTest(path=path), self.assertRaises(ValidationError):
+                FileDigest(path=path, sha256="a" * 64)
+
 
 class TestEngineEffects(BaseViewAssertions):
     """The six fixed engine leaves: default refusal and exact expectations."""

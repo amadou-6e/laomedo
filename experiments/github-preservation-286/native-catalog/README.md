@@ -338,7 +338,9 @@ implementation.
   - The structural rule is `WheelArchive.safe`, plus `RuntimeEntry.canonical_rootfs_path`: printable ASCII (space through `~`, excluding backslash) **or** Unicode categories L/M/N, strict UTF-8 of at most 1024 bytes, exact spelling and no normalization.
   - USTAR directory trailing slashes are still stripped by `tarfile`.
   - Duplicates, whiteouts, and a non-directory ancestor all refuse.
-  - **`FileDigest` is unchanged and still ASCII-only.** A future bridge from runtime entries to `FileSet` would refuse Unicode; that bridge is an unimplemented gate.
+  - At this M6 checkpoint, `FileDigest` stayed unchanged and ASCII-only.
+    The later installed-package/runtime bridge retains ASCII and admits only
+    the additional punctuation described in `BASE.md`.
 - **Entry types:** unchanged, except that symlink targets are strict UTF-8, 1..4096 bytes, with no NUL, and are never followed.
 - **Engine effects:**
   - The six known leaves are `.dockerenv`, `dev/console`, `etc/hosts`, `etc/hostname`, `etc/resolv.conf` (regular, zero size, mode 0755, owner 0:0) and `etc/mtab` (a symlink to `/proc/mounts`, zero size, 0777, 0:0).

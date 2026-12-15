@@ -64,7 +64,10 @@ class FileDigest(BaseModel):
         """Relative POSIX path with safe characters and no empty/dot segments."""
         return (
             not path.startswith("/")
-            and all(part not in ("", ".", "..") for part in path.split("/"))
+            and all(
+                part not in ("", ".", "..") and part == part.strip(" ")
+                for part in path.split("/")
+            )
             and set(path) <= SAFE_PATH_CHARACTERS
         )
 
