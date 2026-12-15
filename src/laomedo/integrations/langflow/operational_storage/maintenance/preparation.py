@@ -164,12 +164,12 @@ class DatabasePreparation:
 
     @staticmethod
     def _create(path: Path) -> BinaryIO:
-        """Create a new private file without adopting an existing path."""
+        """Hold a new private file without caching bytes across SQLite writes."""
         descriptor = os.open(
             path, os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0), 0o600
         )
         try:
-            return os.fdopen(descriptor, "w+b")
+            return os.fdopen(descriptor, "w+b", buffering=0)
         except BaseException:
             os.close(descriptor)
             raise

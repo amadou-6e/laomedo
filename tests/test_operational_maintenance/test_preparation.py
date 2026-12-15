@@ -1,6 +1,7 @@
 """Preparation interruption and refusal with owned disposable SQLite files."""
 
 from contextlib import closing
+from hashlib import sha256
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -13,6 +14,9 @@ from uuid import uuid4
 
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
 from laomedo.host.private_state.utils import prepare_private_directory
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
@@ -131,3 +135,26 @@ class DatabasePreparationTests(unittest.TestCase):
                 self.preparation.prepare(self.operation_id, source)
         self.assertFalse((self.root / PENDING_NAME).exists())
         self.assertEqual(self.source.read_bytes(), original)
+
+    def test_stage_measurement_reads_bytes_after_sqlite_rewrites_the_file(self):
+        with closing(sqlite3.connect(self.source)) as connection, connection:
+            connection.execute("PRAGMA page_size=512")
+            connection.execute("CREATE TABLE fixture (value TEXT)")
+            connection.execute("INSERT INTO fixture VALUES ('before')")
+        staged = self.root / "stage.db"
+        with (
+            self.source.open("rb") as source,
+            self.preparation._create(staged) as identity,
+        ):
+            ColdDatabaseBackup.copy(source, identity)
+            identity.seek(0)
+            self.assertEqual(identity.read(1), b"S")
+            with closing(sqlite3.connect(staged)) as connection, connection:
+                connection.execute("UPDATE fixture SET value = 'after!'")
+            current = staged.read_bytes()
+            original = self.source.read_bytes()
+            self.assertEqual(len(current), len(original))
+            self.assertNotEqual(current, original)
+            self.assertEqual(
+                ColdDatabaseBackup.measure(identity).sha256, sha256(current).hexdigest()
+            )
