@@ -8,6 +8,7 @@ import sqlite3
 
 from catalog.bootstrap import NativeCatalogBootstrap, StdoutGuard
 from catalog.settings import CHILD_ENVIRONMENT, DATABASE_PATH
+from catalog.variants import CatalogVariantDriver
 
 
 class MessageHistory:
@@ -20,7 +21,10 @@ class MessageHistory:
         try:
             guard.install()
             phase = "bootstrap"
-            NativeCatalogBootstrap(guard).native_fields()
+            expected = CatalogVariantDriver.read_sealed().candidate
+            observed = NativeCatalogBootstrap(guard).native_fields()
+            if not expected.matches_fields(observed):
+                raise ValueError()
             phase = "persist"
             os.environ.update(CHILD_ENVIRONMENT)
             cls.persist()
