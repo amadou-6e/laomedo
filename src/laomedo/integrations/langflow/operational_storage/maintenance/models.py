@@ -5,7 +5,14 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
@@ -55,6 +62,14 @@ class MaintenanceIntent(BaseModel):
     operation_id: UUID = Field(
         description="Exact offline operation UUID, never a user ID."
     )
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def require_integer_version(cls, value: object) -> int:
+        """Validate the JSON type before the literal check compares values."""
+        if type(value) is not int:
+            raise ValueError("maintenance_protocol_invalid")
+        return value
 
 
 class MaintenanceRecord(MaintenanceIntent):

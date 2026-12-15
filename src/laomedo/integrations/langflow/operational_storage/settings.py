@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from laomedo.integrations.langflow.execution.utils import private_state_path
 
+# Any added table must be checked against native share targets, including the
+# semantic references inspected by InstallationInspection._incoming_references.
 OPERATIONAL_TABLES = frozenset(
     {
         "flow",

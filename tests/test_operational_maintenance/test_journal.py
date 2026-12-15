@@ -142,9 +142,15 @@ class MaintenanceTests(unittest.TestCase):
         original = path.read_bytes()
         fields = json.loads(original)
         future_record = json.dumps({**fields, "version": 999}).encode()
+        float_version = json.dumps({**fields, "version": 2.0}).encode()
         del fields["version"]
         missing_version = json.dumps(fields).encode()
-        for contents in (missing_version, future_record, b"x" * (MAX_RECORD_BYTES + 1)):
+        for contents in (
+            missing_version,
+            future_record,
+            float_version,
+            b"x" * (MAX_RECORD_BYTES + 1),
+        ):
             path.write_bytes(contents)
             with self.assertRaises(MaintenanceError):
                 self.journal.read(self.operation_id)
