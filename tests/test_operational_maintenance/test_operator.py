@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from laomedo.integrations.langflow.authentication.errors import PrivateSessionError
-from laomedo.integrations.langflow.authentication.runtime import PrivateBrowserRuntime
 from laomedo.integrations.langflow.authentication.settings import PrivateBrowserSettings
 from laomedo.integrations.langflow.operational_storage.maintenance.cli import main
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
@@ -79,6 +78,10 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
             assert_startable(self.fixture.root)
 
     def test_wrong_operation_and_held_broker_return_the_same_safe_refusal(self):
+        from laomedo.integrations.langflow.authentication.runtime import (
+            PrivateBrowserRuntime,
+        )
+
         runtime = PrivateBrowserRuntime(
             PrivateBrowserSettings(
                 origin="http://127.0.0.1:17867", runtime_root=self.lock.parent
