@@ -44,6 +44,8 @@ class PairedStageFixture:
     STAMP = "2026-01-01 00:00:00"
     CREDENTIALS = ("fixture-password", "fixture-key")
     FLOW_DATA = '{"fixture":true}'
+    CLASSIFIED_FLOW_DATA = '{"nodes":[],"edges":[]}'
+    NATIVE_CASES = {"classified", "unclassified-flow", "unclassified-profile"}
     MESSAGE_TEXT = "fixture\x00response"
     MODULE_ROOT = "laomedo.integrations.langflow.operational_storage.maintenance"
     OVERLAY = Path("/opt/native-catalog/catalog/paired_stage_overlay.json")
@@ -57,12 +59,12 @@ class PairedStageFixture:
         case = "invalid"
         try:
             guard.install()
-            if len(sys.argv) != 2 or sys.argv[1] not in (
+            if len(sys.argv) != 2 or sys.argv[1] not in cls.NATIVE_CASES | {
                 "paired",
                 "incoming",
                 "share-flow",
                 "share-project",
-            ):
+            }:
                 raise ValueError()
             case = sys.argv[1]
             phase = "bootstrap"
@@ -75,7 +77,12 @@ class PairedStageFixture:
             backup = overlay["backup"]
             stage = overlay["stage"]
             phase = "seed"
-            cls.seed(case)
+            flow_data = (
+                cls.CLASSIFIED_FLOW_DATA
+                if case in {"classified", "unclassified-profile"}
+                else cls.FLOW_DATA
+            )
+            cls.seed(case, flow_data)
             phase = "admission"
             supported = frozenset(expected.seeded_tables) | {
                 "user",
@@ -95,13 +102,20 @@ class PairedStageFixture:
                 classified_tables=supported,
                 autoincrement_tables=frozenset(expected.autoincrement_tables),
             )
+            inspector = (
+                overlay["native"].NativeInstallationInspection()
+                if case in cls.NATIVE_CASES
+                else InstallationInspection(catalog)
+            )
             with closing(cls.connect(cls.ORIGINAL, "ro")) as original:
-                admission = InstallationInspection(catalog).inspect(original)
-            if case != "paired":
-                if (
-                    admission.refusal
-                    is not InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
-                ):
+                admission = inspector.inspect(original)
+            if case not in {"paired", "classified"}:
+                refusal = (
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
+                    if case in cls.NATIVE_CASES
+                    else InspectionRefusal.INCOMING_OPERATIONAL_REFERENCE
+                )
+                if admission.refusal is not refusal:
                     raise ValueError()
                 outcome = {
                     "case": case,
@@ -133,7 +147,7 @@ class PairedStageFixture:
                     cls.attach(conn, saved)
                     stage.IdentityStage.clear_operations(conn, admission)
                 phase = "verify"
-                cls.verify(operations, identity)
+                cls.verify(operations, identity, flow_data)
                 if cls.digest(saved) != digest or cls.digest(cls.ORIGINAL) != digest:
                     raise ValueError()
                 outcome = {
@@ -154,7 +168,14 @@ class PairedStageFixture:
     def overlay(cls) -> dict:
         """Validate exact imported module locations and pinned source bytes."""
         expected = json.loads(cls.OVERLAY.read_bytes())
-        if set(expected) != {"backup", "inspection", "stage", "settings", "utils"}:
+        if set(expected) != {
+            "backup",
+            "inspection",
+            "native",
+            "stage",
+            "settings",
+            "utils",
+        }:
             raise ValueError()
         result = {}
         for name, digest in expected.items():
@@ -193,7 +214,7 @@ class PairedStageFixture:
             backup.copy(original, output)
 
     @classmethod
-    def seed(cls, case: str) -> None:
+    def seed(cls, case: str, flow_data: str) -> None:
         """Seed exactly the public test records and cold-close before the backup."""
         with closing(cls.connect(cls.ORIGINAL, "rw")) as conn:
             if conn.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
@@ -211,8 +232,13 @@ class PairedStageFixture:
             )
             conn.execute(
                 "INSERT INTO flow(id,name,data,user_id,folder_id) VALUES (?,?,?,?,?)",
-                (cls.FLOW, "fixture-flow", cls.FLOW_DATA, cls.USER, cls.FOLDER),
+                (cls.FLOW, "fixture-flow", flow_data, cls.USER, cls.FOLDER),
             )
+            if case == "unclassified-profile":
+                conn.execute(
+                    "UPDATE user SET optins = ? WHERE id = ?",
+                    ('{"new_configuration":{}}', cls.USER),
+                )
             conn.execute(
                 "INSERT INTO message(id,timestamp,sender,sender_name,session_id,text,"
                 "flow_id,user_id) VALUES (?,?,?,?,?,?,?,?)",
@@ -272,12 +298,12 @@ class PairedStageFixture:
             engine.dispose()
 
     @classmethod
-    def verify(cls, operations: Path, identity: Path) -> None:
+    def verify(cls, operations: Path, identity: Path, flow_data: str) -> None:
         """Check paired outcomes without printing fixture credentials or row contents."""
         with closing(cls.connect(operations, "ro")) as conn:
             if conn.execute(
                 "SELECT data,user_id,folder_id FROM flow WHERE id=?", (cls.FLOW,)
-            ).fetchone() != (cls.FLOW_DATA, cls.USER, cls.FOLDER):
+            ).fetchone() != (flow_data, cls.USER, cls.FOLDER):
                 raise ValueError()
             if conn.execute(
                 "SELECT text,flow_id FROM message WHERE id=?", (cls.MESSAGE,)

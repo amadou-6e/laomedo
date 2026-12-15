@@ -1,7 +1,7 @@
 # Paired staging on a disposable native database
 
 The fixture runs the production preparation helpers from Laomedo
-`c34ff33f0d03ab906a666a8349d2573b202920c6` over the pinned native Langflow
+`36ab416617fb3405faf4ff247e9ef7194173464c` over the pinned native Langflow
 build. It receives the sealed native catalog on stdin. The inherited image
 must match the catalog, and the fixture runtime adds only exact, hash-checked
 files from the production revision and this driver.
@@ -18,3 +18,10 @@ The fixture runs in an owned offline container with a read-only filesystem and a
 fresh tmpfs. The test-specific classification covers only the known fixture
 rows and native seed data. It grants no field classification, installation
 admission, publication, reconciliation, or repair authority in production.
+
+The `classified`, `unclassified-flow`, and `unclassified-profile` cases instead
+exercise the production packaged catalog and field rules. The admitted case
+verifies both stages and the snapshot using recognized synthetic profile
+credentials, an empty graph, and plain message and trace history. The two
+refusals add a graph payload or profile option shape that the packaged policy
+cannot classify. These cases do not use fixture-only table classification.
