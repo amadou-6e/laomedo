@@ -185,7 +185,7 @@ class CatalogVariantDriver:
             catalog = InstallationCatalog(
                 native_revision=NATIVE_MIGRATION_HEAD,
                 objects=expected.objects,
-                foreign_keys=expected.foreign_keys,
+                foreign_keys=tuple(dict.fromkeys(expected.foreign_keys)),
                 operational_tables=OPERATIONAL_TABLES,
                 identity_tables=IDENTITY_TABLES,
                 classified_tables=frozenset(),

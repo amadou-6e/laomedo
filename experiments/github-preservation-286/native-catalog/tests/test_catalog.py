@@ -1290,12 +1290,23 @@ class TestSchemaExporter(unittest.TestCase):
         # Supported membership names, deliberately tiny synthetic columns/rows.
         # This verifies export-to-core integration, not the native schema.
         for table in sorted(OPERATIONAL_TABLES | IDENTITY_TABLES):
+            if table == "flow":
+                continue
             columns = (
-                "id INTEGER, auth_settings TEXT" if table == "folder" else "id INTEGER"
+                "id INTEGER, auth_settings TEXT"
+                if table == "folder"
+                else "id INTEGER PRIMARY KEY"
             )
             self.connection.execute(f'CREATE TABLE "{table}" ({columns})')
-        self.connection.execute("INSERT INTO flow VALUES(1)")
+        self.connection.execute(
+            "CREATE TABLE flow(id INTEGER, user_id INTEGER, "
+            'FOREIGN KEY(user_id) REFERENCES "user"(id), '
+            'FOREIGN KEY(user_id) REFERENCES "user"(id))'
+        )
+        self.connection.execute("INSERT INTO flow VALUES(1, NULL)")
         fields = SchemaExporter().read(self.connection)
+        first_key, second_key = fields["foreign_keys"]
+        self.assertEqual(first_key, second_key)
         candidate = CatalogCandidate.model_validate(
             {**Fixtures.candidate().model_dump(), **fields}
         )

@@ -176,7 +176,12 @@ no classification (seeded tables still require explicit schema-bound classificat
 8. **Variants:** inject the previously sealed artifact over stdin; the fresh
    baseline must match it under the same rule before anything is copied.
    The production inspector then receives this verified baseline's exact SQL
-   so its comparison of the mutated copy stays byte-for-byte. After a cold check the DB
+   so its comparison of the mutated copy stays byte-for-byte. Its foreign-key
+   input describes distinct relationships. Native `file.user_id` and
+   `trace.flow_id` each declare the same relationship twice, so the adapter
+   projects unique relationships only at this interface. The sealed baseline
+   still verifies the full inventory with multiplicity, and the inspector's
+   exact SQL comparison detects changes to declarations. After a cold check the DB
    is copied within tmpfs, the copy is set to `journal_mode=DELETE` (copy only,
    so a read-only open needs no shared-memory file), one mutation is applied,
    and the reviewed core inspects the copy with `classified_tables` empty and
