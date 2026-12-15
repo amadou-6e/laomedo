@@ -38,6 +38,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
+    OperationsRecoveryState,
     RecoveryObservation,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
@@ -392,15 +393,32 @@ class MaintenanceInspection:
 
     def check_rewrite(self, operation_id: UUID) -> RecoveryObservation:
         """Observe the held database pair while all six live guards remain fenced."""
-        return self._check_guarded(operation_id, publication=False)
+        with self._guarded_observation(operation_id, publication=False) as (_, report):
+            return report
 
     def check_publication(self, operation_id: UUID) -> RecoveryObservation:
         """Report which name holds the exact operations object at publication."""
-        return self._check_guarded(operation_id, publication=True)
+        with self._guarded_observation(operation_id, publication=True) as (_, report):
+            return report
 
-    def _check_guarded(
+    def record_publication(self, operation_id: UUID) -> MaintenancePhase:
+        """Record a completed operations move while its evidence remains held."""
+        with self._guarded_observation(operation_id, publication=True) as (
+            journal,
+            report,
+        ):
+            record = journal.read(operation_id)
+            if (
+                record.phase is not report.phase
+                or report.operations is not OperationsRecoveryState.PUBLISHED
+            ):
+                raise MaintenanceError()
+            return journal.advance(record, MaintenancePhase.OPERATIONS_PUBLISHED).phase
+
+    @contextmanager
+    def _guarded_observation(
         self, operation_id: UUID, *, publication: bool
-    ) -> RecoveryObservation:
+    ) -> Iterator[tuple[MaintenanceJournal, RecoveryObservation]]:
         with (
             self._stopped_journal(operation_id) as journal,
             ExitStack() as held,
@@ -437,10 +455,14 @@ class MaintenanceInspection:
                     )
             recovery = DatabaseRecovery(journal)
             if publication:
-                return recovery.observe_publication(operation_id, identity, operations)
-            if operations is None:
-                raise MaintenanceError()
-            return recovery.observe_guarded(operation_id, identity, operations)
+                report = recovery.observe_publication(
+                    operation_id, identity, operations
+                )
+            else:
+                if operations is None:
+                    raise MaintenanceError()
+                report = recovery.observe_guarded(operation_id, identity, operations)
+            yield journal, report
 
     @contextmanager
     def _stopped_journal(self, operation_id: UUID) -> Iterator[MaintenanceJournal]:

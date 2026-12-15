@@ -32,6 +32,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     PreparedDatabases,
     ProfileMarkerState,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
+    MaintenanceInspection,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
     ProfileMarkerTransition,
 )
@@ -49,6 +52,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     DIRECTORY_NAME,
     IDENTITY_STAGE_NAME,
     OPERATIONS_STAGE_NAME,
+    PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
 )
@@ -162,13 +166,8 @@ class DatabaseRecoveryTests(unittest.TestCase):
         self.assertEqual(observation.identity, IdentityRecoveryState.ORIGINAL)
         self.assertEqual(observation.operations, OperationsRecoveryState.PUBLISHED)
 
-    def test_guarded_publication_distinguishes_locations_and_refuses_early_identity_moves(
-        self,
-    ):
+    def _prepare_guarded_publication(self):
         directory = self.manifest.parent
-        original_slot = SidecarSlot.IDENTITY_JOURNAL
-        original = original_slot.installed(self.root)
-        original.write_bytes(b"fixture legacy auxiliary")
         ProfileMarkerTransition(self.journal).publish(self.operation_id)
         for slot in SidecarSlot:
             slot.staged(directory).touch()
@@ -180,6 +179,15 @@ class DatabaseRecoveryTests(unittest.TestCase):
         ):
             slot.staged(directory).rename(slot.installed(self.root))
         self._advance(MaintenancePhase.OPERATIONS_PUBLICATION_PENDING)
+
+    def test_guarded_publication_distinguishes_locations_and_refuses_early_identity_moves(
+        self,
+    ):
+        directory = self.manifest.parent
+        original_slot = SidecarSlot.IDENTITY_JOURNAL
+        original = original_slot.installed(self.root)
+        original.write_bytes(b"fixture legacy auxiliary")
+        self._prepare_guarded_publication()
         recovery = DatabaseRecovery(self.journal)
         with self.identity.open("rb") as identity:
             report = recovery.observe_publication(self.operation_id, identity, None)
@@ -204,6 +212,44 @@ class DatabaseRecoveryTests(unittest.TestCase):
                         self.operation_id, identity, operations
                     )
         self.assertEqual(self.journal.read(self.operation_id), self.record)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Requires Windows file custody")
+    def test_record_publication_advances_only_the_exact_completed_move(self):
+        self._prepare_guarded_publication()
+        inspection = MaintenanceInspection(self.root)
+        payload = self.operations.read_bytes()
+        marker = self.root / PENDING_NAME
+        with self.assertRaises(MaintenanceError):
+            inspection.record_publication(self.operation_id)
+        self.destination.write_bytes(payload)
+        with self.assertRaises(MaintenanceError):
+            inspection.record_publication(self.operation_id)
+        self.assertEqual(self.journal.read(self.operation_id), self.record)
+        self.assertEqual(self.operations.read_bytes(), payload)
+        self.assertEqual(self.destination.read_bytes(), payload)
+        self.destination.unlink()
+        self.operations.rename(self.destination)
+        paths = (self.identity, self.destination, marker)
+        before = {
+            path: (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes())
+            for path in paths
+        }
+        self.assertIs(
+            inspection.record_publication(self.operation_id),
+            MaintenancePhase.OPERATIONS_PUBLISHED,
+        )
+        self.assertEqual(
+            self.journal.read(self.operation_id).phase,
+            MaintenancePhase.OPERATIONS_PUBLISHED,
+        )
+        for path, state in before.items():
+            self.assertEqual(
+                (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes()), state
+            )
+        with self.assertRaises(MaintenanceError):
+            inspection.record_publication(self.operation_id)
         with self.assertRaises(MaintenanceError):
             assert_startable(self.root)
 

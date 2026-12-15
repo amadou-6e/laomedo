@@ -144,6 +144,13 @@ identity sidecars must still be in the pre-rewrite layout. The command accepts
 exactly the measured operations stage at its staged or published name and
 refuses any conflicting file. It leaves the checkpoint and startup guard intact.
 
+`laomedo-maintenance record-publication --state <absolute-profile-root>
+--operation <operation-uuid>` verifies a completed operations move and records
+`OPERATIONS_PUBLISHED` while the databases and guards remain held. If the
+operations file is still staged, the command refuses. It changes only the
+journal. The identity database and its sidecars remain in their original
+layout, and startup remains blocked.
+
 The preparation manifest records the intended identity rewrite method. Older
 staged manifests whose method is absent retain the overwrite interpretation.
 For explicitly recorded truncate-and-copy, only an empty original file object

@@ -33,6 +33,7 @@ def main() -> None:
             "release-startup",
             "recover-release",
             "recover-rewrite",
+            "record-publication",
         ),
     )
     parser.add_argument("--state", type=Path, required=True)
@@ -74,6 +75,9 @@ def main() -> None:
         elif args.check == "recover-rewrite":
             phase = inspection.recover_rewrite(UUID(args.operation))
             output = {"status": "recovered", "phase": phase.value}
+        elif args.check == "record-publication":
+            phase = inspection.record_publication(UUID(args.operation))
+            output = {"status": "recorded", "phase": phase.value}
         elif args.check in ("check-rewrite", "check-publication"):
             observation = (
                 inspection.check_rewrite(UUID(args.operation))
