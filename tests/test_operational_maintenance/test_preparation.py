@@ -14,6 +14,10 @@ from uuid import uuid4
 
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
 from laomedo.host.private_state.utils import prepare_private_directory
+from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
     ColdDatabaseBackup,
 )
@@ -30,6 +34,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
     NativeInstallationInspection,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
+    MaintenanceInspection,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.preparation import (
     DatabasePreparation,
@@ -83,6 +90,57 @@ class DatabasePreparationTests(unittest.TestCase):
                 connection.execute(
                     "CREATE TABLE fixture_extra (id INTEGER PRIMARY KEY)"
                 )
+
+    def _install_legacy_fixture(self, *, extra_table=False):
+        self._create_source(extra_table=extra_table)
+        database = self.root / "langflow" / "flow.db"
+        database.parent.mkdir()
+        self.source.rename(database)
+        marker = ProfileRuntimeMarker(
+            purpose="laomedo-local-profiles", version=1, port=17867
+        )
+        (self.root / PROFILE_RUNTIME_MARKER_NAME).write_text(
+            marker.model_dump_json(), encoding="utf-8"
+        )
+        return database
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance inspection")
+    def test_legacy_inspection_admits_without_creating_maintenance_artifacts(self):
+        database = self._install_legacy_fixture()
+        before = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
+        report = MaintenanceInspection(self.root).inspect_legacy()
+        self.assertEqual(report.status, "admitted")
+        self.assertEqual({item.name: item.rows for item in report.tables}["flow"], 0)
+        after = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
+        self.assertEqual(after, before)
+        self.assertEqual(database.read_bytes(), before[database])
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance inspection")
+    def test_legacy_inspection_preserves_catalog_refusal(self):
+        database = self._install_legacy_fixture(extra_table=True)
+        before = database.read_bytes()
+        report = MaintenanceInspection(self.root).inspect_legacy()
+        self.assertEqual(report.refusal, InspectionRefusal.EXTRA_OBJECTS)
+        self.assertEqual(report.tables, ())
+        self.assertEqual(database.read_bytes(), before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance inspection")
+    def test_legacy_inspection_refuses_held_database_and_recovery_sidecar(self):
+        database = self._install_legacy_fixture()
+        before = database.read_bytes()
+        inspection = MaintenanceInspection(self.root)
+        with database.open("rb"), self.assertRaises(MaintenanceError):
+            inspection.inspect_legacy()
+        sidecar = database.with_name("flow.db-journal")
+        sidecar.write_bytes(b"fixture")
+        with self.assertRaises(MaintenanceError):
+            inspection.inspect_legacy()
+        self.assertEqual(sidecar.read_bytes(), b"fixture")
+        self.assertEqual(database.read_bytes(), before)
 
     def test_refused_schema_keeps_a_verified_backup_and_no_stages(self):
         self._create_source(extra_table=True)

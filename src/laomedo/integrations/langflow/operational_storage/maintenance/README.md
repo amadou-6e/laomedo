@@ -1,5 +1,17 @@
 # Offline preservation journal
 
+`laomedo-maintenance inspect-legacy --state <absolute-profile-root>` gives a
+read-only catalog report before an operation exists. Stop the old application
+first. `MaintenanceInspection.inspect_legacy()` requires an existing private
+root and version-1 profile marker, no pending operation or published operations
+database, and a rollback-mode database with no sidecars. It reads a single
+bounded snapshot (up to 64 MiB) through an exclusive Windows read handle. SQLite
+inspects the snapshot in memory with queries only. An admitted report contains
+the pinned migration revision and catalog table counts. A refusal contains a
+fixed code. No files are created and database bytes are omitted from the report.
+This command verifies catalog admission at inspection time. The later migration
+still needs to obtain its own custody and backup.
+
 ## Preparation from a held cold source
 
 `DatabasePreparation` in `preparation.py` couples the existing maintenance

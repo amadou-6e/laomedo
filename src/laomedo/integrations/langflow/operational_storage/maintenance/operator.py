@@ -1,14 +1,26 @@
-"""Host-only inspection of a stopped Windows maintenance operation."""
+"""Host-only inspection of a stopped Windows installation or operation."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from hashlib import sha256
 import os
 from pathlib import Path
+import sqlite3
 import time
 from typing import BinaryIO, Iterator
 from uuid import UUID
 
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
-from laomedo.host.private_state.utils import validate_private_path
+from laomedo.host.private_state.utils import (
+    validate_private_path,
+    verify_private_directory,
+)
+from laomedo.integrations.langflow.local_profiles.models import ProfileRuntimeMarker
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
@@ -19,23 +31,31 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
     MaintenanceJournal,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    InspectionReport,
     MaintenancePhase,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.native import (
+    NativeInstallationInspection,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    LEGACY_INSPECTION_MAX_BYTES,
     WINDOWS_OPEN_REPARSE_POINT,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarObservation,
+    SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
     checked_file,
     checked_metadata,
     intent_lock,
+    read_record,
 )
 
 
 class MaintenanceInspection:
-    """Observe a named pending operation without creating or changing files."""
+    """Inspect an existing installation without creating or changing files."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -44,6 +64,59 @@ class MaintenanceInspection:
         """Report the current journal phase while holding the existing broker lock."""
         with self._stopped_journal(operation_id) as journal:
             return journal.read(operation_id).phase
+
+    def inspect_legacy(self) -> InspectionReport:
+        """Inspect an in-memory copy from the held cold legacy main file."""
+        policy = self._permission_policy()
+        if not hasattr(sqlite3.Connection, "deserialize"):
+            raise MaintenanceError()
+        verify_private_directory(self.root, policy=policy)
+        with self._read_store("langflow") as source:
+            marker = self._legacy_marker()
+            size = os.fstat(source.fileno()).st_size
+            if not 100 <= size <= LEGACY_INSPECTION_MAX_BYTES:
+                raise MaintenanceError()
+            snapshot = source.read(size + 1)
+            if (
+                len(snapshot) != size
+                or not snapshot.startswith(b"SQLite format 3\x00")
+                or snapshot[18:20] != b"\x01\x01"
+            ):
+                raise MaintenanceError()
+            digest = sha256(snapshot).hexdigest()
+            with closing(sqlite3.connect(":memory:")) as connection:
+                connection.deserialize(snapshot)
+                del snapshot
+                connection.execute("PRAGMA trusted_schema=OFF")
+                connection.execute("PRAGMA temp_store=MEMORY")
+                connection.execute("PRAGMA query_only=ON")
+                report = NativeInstallationInspection().inspect(connection)
+            checked_file(self.root / "langflow" / "flow.db", source)
+            if (
+                ColdDatabaseBackup.measure(source).sha256 != digest
+                or self._legacy_marker() != marker
+            ):
+                raise MaintenanceError()
+        return report
+
+    def _legacy_marker(self) -> bytes:
+        """Require a legacy marker and an installation free of recovery files."""
+        assert_startable(self.root)
+        validate_private_path(self.root / "operations")
+        for path in (
+            self.root / "operations" / "flow.db",
+            *(slot.installed(self.root) for slot in SidecarSlot),
+        ):
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            raise MaintenanceError()
+        marker = read_record(self.root / PROFILE_RUNTIME_MARKER_NAME)
+        ProfileRuntimeMarker.model_validate_json(
+            marker.decode("utf-8-sig"), strict=True
+        )
+        return marker
 
     def check_release(self, operation_id: UUID) -> SidecarObservation:
         """Verify release evidence with both databases open exclusively for reading."""
@@ -56,15 +129,18 @@ class MaintenanceInspection:
 
     @contextmanager
     def _stopped_journal(self, operation_id: UUID) -> Iterator[MaintenanceJournal]:
-        if os.name != "nt":
-            raise MaintenanceError()
-        policy = DirectoryPermissionPolicy.from_host(deadline=time.monotonic() + 120)
-        journal = MaintenanceJournal(self.root, policy)
+        journal = MaintenanceJournal(self.root, self._permission_policy())
         journal.read(operation_id)
         broker = self.root / "private-github"
         validate_private_path(broker)
         with intent_lock(broker / "broker.lock"):
             yield journal
+
+    @staticmethod
+    def _permission_policy() -> DirectoryPermissionPolicy:
+        if os.name != "nt":
+            raise MaintenanceError()
+        return DirectoryPermissionPolicy.from_host(deadline=time.monotonic() + 120)
 
     @contextmanager
     def _read_store(self, folder: str) -> Iterator[BinaryIO]:

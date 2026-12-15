@@ -127,7 +127,13 @@ database that still mixes identity with flow/history rows requires a
 separate reviewed preservation/cutover procedure; pointing at an empty replacement
 does not preserve that history. Normal startup does not migrate it.
 
-On Windows, inspect a stopped, pending preservation operation with
+On Windows, run `laomedo-maintenance inspect-legacy --state <absolute-profile-root>`
+to check whether an existing stopped installation matches the supported schema
+before migration. It reads a rollback-mode database of up to 64 MiB with no
+SQLite sidecars and reports catalog table counts or a fixed refusal code. It
+leaves the installation files in place.
+
+Inspect a stopped, pending preservation operation with
 `laomedo-maintenance status --state <absolute-profile-root> --operation <operation-uuid>`.
 Use `check-release` instead of `status` to verify the recorded release intent,
 both databases, and the current SQLite guard placements. The command reports
