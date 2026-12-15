@@ -31,6 +31,19 @@ starting services. The journal and startup guard never modify databases or
 authorize publication. The preparation API only writes backup and stage files.
 There is no maintenance HTTP route or CLI in this block.
 
+## Observation after publication stops
+
+`DatabaseRecovery.observe` uses caller-held read-only installation handles
+under cold exclusion. It binds the pending journal and preparation manifest
+to the same operation, verifies the retained backup and both stage identities,
+and reports whether the operations stage is still staged or at its installed
+name. It requires the original identity file object. Its bytes may match the
+original, the complete rewrite, both, a possible interrupted sequential write,
+or neither. A possible interrupted write is a byte comparison outcome and
+does not identify the cause. Any live sidecar, wrong file, changing checkpoint,
+or impossible phase and file placement refuses observation. The report never
+grants permission to resume service or clear pending intent.
+
 ## Objects and outcomes (design before implementation)
 
 - `models.py`: `MaintenanceIntent` carries only protocol version and operation

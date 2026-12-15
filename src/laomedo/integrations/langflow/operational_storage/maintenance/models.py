@@ -123,6 +123,30 @@ class PreparedDatabases(MaintenanceIntent):
         return self
 
 
+class IdentityRecoveryState(str, Enum):
+    """Relationship between the held identity file and the verified artifacts."""
+
+    ORIGINAL = "original"
+    COMPLETE = "complete"
+    ORIGINAL_AND_COMPLETE = "original_and_complete"
+    POSSIBLE_PARTIAL_REWRITE = "possible_partial_rewrite"
+    UNRECOGNIZED = "unrecognized"
+
+
+class OperationsRecoveryState(str, Enum):
+    """The one admitted location of the prepared operations database."""
+
+    STAGED = "staged"
+    PUBLISHED = "published"
+
+
+class RecoveryObservation(MaintenanceRecord):
+    """Read-only facts for review while the installation remains stopped."""
+
+    identity: IdentityRecoveryState
+    operations: OperationsRecoveryState
+
+
 class CatalogObjectType(str, Enum):
     """`sqlite_schema` object types a trusted catalog may list."""
 
