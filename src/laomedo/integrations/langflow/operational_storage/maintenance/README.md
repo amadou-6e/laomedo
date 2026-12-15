@@ -94,8 +94,10 @@ and plain messages with no structured properties, content blocks or session
 metadata. For graphs, `native_graph.sql` compares saved nodes with the exact
 public defaults in `native_graph_templates.json`. It allows only the reviewed
 selector values and discovery metadata to differ. It checks wrapper and edge
-shapes, and returns a count without selecting graph values or constructing a
-graph. The bound defaults come from native template rendering of the two
+shapes, requires unique node and edge IDs, and returns a count without
+selecting graph values or constructing a graph. The packaged SQL and
+template defaults must match their pinned byte counts and SHA-256 digests.
+The defaults come from native template rendering of the two
 shipped source files. Unknown nodes, inline operation payloads, graph groups,
 and unclassified history or checkpoints still refuse. Retained
 declared and semantic incoming references still refuse before field checks.

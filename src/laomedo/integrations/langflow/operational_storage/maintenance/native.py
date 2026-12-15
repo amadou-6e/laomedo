@@ -17,6 +17,8 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     NATIVE_CATALOG_BYTES,
     NATIVE_CATALOG_SHA256,
+    NATIVE_GRAPH_SQL_BYTES,
+    NATIVE_GRAPH_SQL_SHA256,
     NATIVE_GRAPH_TEMPLATES_BYTES,
     NATIVE_GRAPH_TEMPLATES_SHA256,
 )
@@ -105,11 +107,9 @@ class NativeInstallationInspection(InstallationInspection):
                 NATIVE_GRAPH_TEMPLATES_SHA256,
             )
             self._graph_templates = templates.decode()
-            self._graph_sql = (
-                files(__package__)
-                .joinpath("native_graph.sql")
-                .read_text(encoding="utf-8")
-            )
+            self._graph_sql = self._pinned_resource(
+                "native_graph.sql", NATIVE_GRAPH_SQL_BYTES, NATIVE_GRAPH_SQL_SHA256
+            ).decode()
         except (OSError, UnicodeError, ValidationError):
             raise MaintenanceError() from None
         if (

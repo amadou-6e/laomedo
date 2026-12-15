@@ -137,6 +137,14 @@ class NativeInstallationInspectionTests(unittest.TestCase):
             with self.assertRaises(MaintenanceError):
                 NativeInstallationInspection()
 
+    def test_refuses_modified_packaged_graph_policy(self):
+        with patch(
+            "laomedo.integrations.langflow.operational_storage.maintenance.native.NATIVE_GRAPH_SQL_SHA256",
+            "0" * 64,
+        ):
+            with self.assertRaises(MaintenanceError):
+                NativeInstallationInspection()
+
     def test_refuses_populated_table_outside_both_stores(self):
         self.connection.execute(
             "INSERT INTO file(id,user_id,name,path,size,created_at,updated_at) "
@@ -243,6 +251,10 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                 "https://github.com/owner/example\x00fixture",
             ),
             (
+                ("nodes", 0, "data", "node", "template", "repository_url", "value"),
+                "https://github.com/owner/..",
+            ),
+            (
                 ("nodes", 0, "data", "node", "template", "operation", "value"),
                 {"action": "modify", "token": "fixture"},
             ),
@@ -281,3 +293,18 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.inspector.inspect(self.connection).refusal,
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
+
+    def test_refuses_raw_nul_json5_escapes_and_duplicate_edge_ids(self):
+        graph = self._saved_github_flow()
+        stored = json.dumps(graph)
+        graph["edges"].append(deepcopy(graph["edges"][0]))
+        for invalid in (
+            stored + "\x00",
+            stored.replace("owner/example", r"owner/example\x00", 1),
+            json.dumps(graph),
+        ):
+            self.connection.execute("UPDATE flow SET data = ?", (invalid,))
+            self.assertEqual(
+                self.inspector.inspect(self.connection).refusal,
+                InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+            )

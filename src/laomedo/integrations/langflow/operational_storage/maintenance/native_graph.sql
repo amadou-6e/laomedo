@@ -2,7 +2,7 @@
 WITH graphs AS MATERIALIZED (
     SELECT id, CASE
         WHEN data IS NULL THEN 'null'
-        WHEN typeof(data) = 'text' AND json_valid(data) THEN data
+        WHEN typeof(data) = 'text' AND instr(data, char(0)) = 0 AND json_valid(data) THEN data
         ELSE 'false'
     END AS graph
     FROM flow
@@ -93,6 +93,8 @@ invalid_nodes AS (
            OR length(rtrim(n.repo_path, '/')) - length(replace(rtrim(n.repo_path, '/'), '/', '')) <> 1
            OR length(n.repo_path) - length(rtrim(n.repo_path, '/')) > 1
            OR substr(n.repo_path,1,1) = '/'
+           OR substr(n.repo_path,1,instr(n.repo_path,'/')-1) IN ('.','..')
+           OR substr(rtrim(n.repo_path,'/'),instr(n.repo_path,'/')+1) IN ('.','..')
        ))
        OR COALESCE(n.component ->> '$.template.state.value','') NOT IN ('open','closed','merged','all')
        OR (n.kind = 'LaomedoGitHubIssue' AND n.component ->> '$.template.state.value' = 'merged')
@@ -156,7 +158,7 @@ invalid_edges AS (
     LEFT JOIN nodes s ON s.flow_id = e.flow_id AND s.node_id = e.edge ->> '$.source'
     LEFT JOIN nodes t ON t.flow_id = e.flow_id AND t.node_id = e.edge ->> '$.target'
     WHERE s.node_id IS NULL OR t.node_id IS NULL
-       OR json_type(e.edge, '$.id') IS NOT 'text'
+       OR json_type(e.edge, '$.id') IS NOT 'text' OR length(e.edge ->> '$.id') = 0
        OR json_type(e.outgoing) IS NOT 'object' OR json_type(e.incoming) IS NOT 'object'
        OR e.outgoing ->> '$.id' IS NOT s.node_id OR e.incoming ->> '$.id' IS NOT t.node_id
        OR e.outgoing ->> '$.dataType' IS NOT s.kind
@@ -222,6 +224,7 @@ WHERE json_type(g.graph) <> 'null' AND (
     OR EXISTS (SELECT 1 FROM json_each(g.graph, '$.nodes') WHERE type <> 'object')
     OR EXISTS (SELECT 1 FROM json_each(g.graph, '$.edges') WHERE type <> 'object')
     OR EXISTS (SELECT 1 FROM nodes n WHERE n.flow_id = g.id GROUP BY n.node_id HAVING count(*) > 1)
+    OR EXISTS (SELECT 1 FROM edges e WHERE e.flow_id = g.id GROUP BY e.edge ->> '$.id' HAVING count(*) > 1)
     OR EXISTS (SELECT 1 FROM invalid_nodes n WHERE n.flow_id = g.id)
     OR EXISTS (SELECT 1 FROM invalid_edges e WHERE e.flow_id = g.id)
 )
