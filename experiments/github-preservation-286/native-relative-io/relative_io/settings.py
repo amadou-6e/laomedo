@@ -20,6 +20,11 @@ WAL_GUARD_NAME = "flow.db-wal"
 # frozen-copy-v1 names (FROZEN-COPY-PROTOCOL.md); sidecars observed only.
 SNAPSHOT_NAME = "flow.db.snapshot"
 BACKUP_NAME = "flow.db.backup"
+PUBLICATION_OPERATIONS_DIRECTORY = "operations"
+PUBLICATION_OPERATIONS_STAGE = "operations-flow.db.stage"
+PUBLICATION_INTENT = "fixture-intent"
+PUBLICATION_REWRITE_PENDING = "fixture-rewrite-pending"
+PUBLICATION_VERIFIED = "fixture-verified"
 SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
 SOURCE_SIDECAR_NAMES = tuple(ARCHIVE_MAIN_NAME + s for s in SIDECAR_SUFFIXES)
 COPY_SIDECAR_NAMES = tuple(
@@ -43,6 +48,11 @@ FIXTURE_NAMES = frozenset(
         WAL_GUARD_NAME,
         SNAPSHOT_NAME,
         BACKUP_NAME,
+        PUBLICATION_OPERATIONS_DIRECTORY,
+        PUBLICATION_OPERATIONS_STAGE,
+        PUBLICATION_INTENT,
+        PUBLICATION_REWRITE_PENDING,
+        PUBLICATION_VERIFIED,
         *SOURCE_SIDECAR_NAMES,
         *COPY_SIDECAR_NAMES,
     }
