@@ -32,6 +32,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     InspectionRefusal,
     IdentityRewriteMethod,
     MaintenancePhase,
+    PreparationOrigin,
     PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
@@ -50,6 +51,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     OPERATIONS_STAGE_NAME,
     PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -165,6 +167,16 @@ class DatabasePreparationTests(unittest.TestCase):
         manifest = PreparedDatabases.model_validate_json(
             (self.operation / PREPARATION_MANIFEST_NAME).read_bytes()
         )
+        origin = PreparationOrigin.model_validate_json(
+            (self.operation / PREPARATION_ORIGIN_NAME).read_bytes()
+        )
+        self.assertTrue(origin.matches_preparation(manifest))
+        self.assertEqual(
+            origin.profile_marker, ColdDatabaseBackup.measure_named(protected[2])
+        )
+        self.assertEqual(
+            origin.signing_key, ColdDatabaseBackup.measure_named(protected[1])
+        )
         self.assertIs(
             manifest.identity_rewrite_method, IdentityRewriteMethod.TRUNCATE_AND_COPY
         )
@@ -190,6 +202,10 @@ class DatabasePreparationTests(unittest.TestCase):
         report = operator.prepare(self.operation_id)
         self.assertEqual(report.refusal, InspectionRefusal.EXTRA_OBJECTS)
         self.assertIs(operator.status(self.operation_id), MaintenancePhase.BACKED_UP)
+        origin = PreparationOrigin.model_validate_json(
+            (self.operation / PREPARATION_ORIGIN_NAME).read_bytes()
+        )
+        self.assertEqual(origin.source, ColdDatabaseBackup.measure_named(database))
         self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), before)
         self.assertEqual(database.read_bytes(), before)
         self.assertFalse((self.operation / IDENTITY_STAGE_NAME).exists())

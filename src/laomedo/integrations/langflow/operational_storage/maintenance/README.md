@@ -21,6 +21,10 @@ reading, and holds the version-1 marker and nonempty signing key against
 replacement. It refuses an existing operation, published operations store,
 or any SQLite sidecars. It records truncate-and-copy as the intended
 rewrite method and leaves the original database and version-1 marker in place.
+Before writing the backup, it durably records the original database, marker
+and signing-key measurements in the private preparation directory. A refused
+schema retains this origin record alongside its backup. None of those
+measurements is emitted in a command report.
 The pending marker blocks managed startup even if preparation refuses after
 backup or is interrupted. There is no command to abandon a pending preparation
 in this version. Use `inspect-legacy` first to check admission without creating
@@ -118,7 +122,7 @@ while a guard remains at an installed name.
 releasing files. It requires the exact published database pair, retained
 backup and identity stage, preserved signing key, catalog marker, and six
 recognized installed guards at `IDENTITY_REWRITTEN`. It binds the preparation,
-sidecar and signing-key records by their private digests.
+sidecar and preparation-origin records by their private digests.
 
 `GuardRelease.observe` verifies that same intent and pair under cold custody
 and reports which recorded guards remain installed or have reached their
@@ -143,7 +147,8 @@ place.
 `ProfileMarkerTransition` in `profile_marker.py` records the exact original
 version-1 profile marker in the private operation directory before publishing
 the version-2 marker. It acts only at the `STAGED` checkpoint with a bound
-preparation manifest and caller-held offline custody. The new marker preserves
+preparation manifest, the exact marker and signing key measured at preparation,
+and caller-held offline custody. The new marker preserves
 the profile purpose and port. The active database, signing key, and credentials
 are outside this method's write scope.
 

@@ -127,6 +127,7 @@ class MaintenanceInspection:
                 operation_id,
                 source,
                 identity_rewrite_method=IdentityRewriteMethod.TRUNCATE_AND_COPY,
+                profile_files=(marker, key),
             )
             checked_file(self.root / "langflow" / "flow.db", source)
             checked_file(marker_path, marker)

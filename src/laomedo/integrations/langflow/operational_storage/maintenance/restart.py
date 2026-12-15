@@ -22,6 +22,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     ArtifactMeasurement,
     MaintenancePhase,
     MaintenanceRecord,
+    PreparationOrigin,
     PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
@@ -29,7 +30,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     JOURNAL_NAME,
     ORIGINAL_PROFILE_MARKER_NAME,
     PREPARATION_MANIFEST_NAME,
-    SIGNING_KEY_BINDING_NAME,
+    PREPARATION_ORIGIN_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -70,15 +71,20 @@ class CatalogRestartAdmission:
         prepared = PreparedDatabases.model_validate_json(
             read_record(operation / PREPARATION_MANIFEST_NAME)
         )
+        origin = PreparationOrigin.model_validate_json(
+            read_record(operation / PREPARATION_ORIGIN_NAME)
+        )
+        archived = read_record(operation / ORIGINAL_PROFILE_MARKER_NAME)
         original = ProfileRuntimeMarker.model_validate_json(
-            read_record(operation / ORIGINAL_PROFILE_MARKER_NAME).decode("utf-8-sig"),
-            strict=True,
+            archived.decode("utf-8-sig"), strict=True
         )
         if (
             record.operation_id != marker.operation_id
             or prepared.operation_id != record.operation_id
             or record.version != prepared.version
             or record.phase is not MaintenancePhase.COMPLETED
+            or not origin.matches_preparation(prepared)
+            or not origin.matches_marker_bytes(archived)
             or CatalogProfileMarker.from_previous(original, record.operation_id)
             != marker
         ):
@@ -86,9 +92,7 @@ class CatalogRestartAdmission:
 
         identity = self.root / "langflow" / "flow.db"
         validate_private_path(identity.parent)
-        expected_key = ArtifactMeasurement.model_validate_json(
-            read_record(operation / SIGNING_KEY_BINDING_NAME)
-        )
+        expected_key = origin.signing_key
         signing_key = identity.with_name("secret_key")
         if ColdDatabaseBackup.measure_named(signing_key) != expected_key:
             raise MaintenanceError()

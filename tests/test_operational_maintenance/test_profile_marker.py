@@ -46,6 +46,22 @@ class ProfileMarkerTransitionTests(unittest.TestCase):
         self.archive = fixture.manifest.with_name(ORIGINAL_PROFILE_MARKER_NAME)
         self.key = fixture.identity.with_name("secret_key")
         self.key.write_bytes(b"synthetic fixture")
+        fixture._write_manifest()
+
+    def test_refuses_a_key_replaced_after_preparation_before_archiving(self):
+        saved = self.key.with_suffix(".fixture-original")
+        self.key.rename(saved)
+        self.key.write_bytes(saved.read_bytes())
+        with self.assertRaises(MaintenanceError):
+            self.transition.publish(self.fixture.operation_id)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.marker.read_bytes(), self.original)
+
+    def test_refuses_a_preparation_from_a_different_profile_origin(self):
+        self.marker.write_bytes(self.original.replace(b"17867", b"17868"))
+        with self.assertRaises(MaintenanceError):
+            self.transition.publish(self.fixture.operation_id)
+        self.assertFalse(self.archive.exists())
 
     def test_publishes_marker_and_keeps_origin_and_archive(self):
         operation = self.fixture.operation_id

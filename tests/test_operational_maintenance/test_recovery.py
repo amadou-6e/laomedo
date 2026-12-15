@@ -28,6 +28,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     MaintenancePhase,
     OperationsRecoveryState,
+    PreparationOrigin,
     PreparedDatabases,
     ProfileMarkerState,
 )
@@ -43,6 +44,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     IDENTITY_STAGE_NAME,
     OPERATIONS_STAGE_NAME,
     PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
@@ -101,6 +103,20 @@ class DatabaseRecoveryTests(unittest.TestCase):
             identity_rewrite_method=method,
         )
         self.manifest.write_text(manifest.model_dump_json(), encoding="utf-8")
+        origin = PreparationOrigin(
+            version=manifest.version,
+            operation_id=manifest.operation_id,
+            source=source,
+            profile_marker=ColdDatabaseBackup.measure_named(
+                self.root / PROFILE_RUNTIME_MARKER_NAME
+            ),
+            signing_key=ColdDatabaseBackup.measure_named(
+                self.identity.with_name("secret_key")
+            ),
+        )
+        self.manifest.with_name(PREPARATION_ORIGIN_NAME).write_text(
+            origin.model_dump_json(), encoding="utf-8"
+        )
 
     def _advance(self, last):
         phases = tuple(MaintenancePhase)

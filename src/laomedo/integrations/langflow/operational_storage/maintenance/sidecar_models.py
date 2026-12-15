@@ -101,4 +101,4 @@ class GuardReleaseIntent(MaintenanceRecord):
     phase: Literal[MaintenancePhase.IDENTITY_REWRITTEN]
     preparation_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
     sidecar_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
-    signing_key_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+    origin_sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)

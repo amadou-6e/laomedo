@@ -23,6 +23,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
+    PreparationOrigin,
     PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
@@ -34,6 +35,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     IDENTITY_STAGE_NAME,
     OPERATIONS_STAGE_NAME,
     PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
     SNAPSHOT_SCHEMA,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.stage import (
@@ -60,6 +62,7 @@ class DatabasePreparation:
         source: BinaryIO,
         *,
         identity_rewrite_method: IdentityRewriteMethod = IdentityRewriteMethod.OVERWRITE,
+        profile_files: tuple[BinaryIO, BinaryIO] | None = None,
     ) -> InspectionReport:
         """Prepare or refuse, retaining the pending marker and all artifacts.
 
@@ -67,12 +70,15 @@ class DatabasePreparation:
         excludes writers and mappings, and has verified absence of recovery
         sidecars. Keep the custody and exclusive control of the private
         directory for the whole call. A good report alone confers no authority
-        to publish. The source handle remains owned by the caller.
+        to publish. For an installed profile pass the held marker and signing
+        key, in that order. The handles remain owned by the caller.
         """
         try:
             if not isinstance(identity_rewrite_method, IdentityRewriteMethod):
                 raise MaintenanceError()
-            return self._prepare(operation_id, source, identity_rewrite_method)
+            return self._prepare(
+                operation_id, source, identity_rewrite_method, profile_files
+            )
         except MaintenanceError:
             raise
         except (ImportError, OSError, sqlite3.Error, PrivateStateError, ValueError):
@@ -83,6 +89,7 @@ class DatabasePreparation:
         operation_id: UUID,
         source: BinaryIO,
         identity_rewrite_method: IdentityRewriteMethod,
+        profile_files: tuple[BinaryIO, BinaryIO] | None,
     ) -> InspectionReport:
         validate_private_path(self.journal.root)
         source.seek(0)
@@ -95,11 +102,29 @@ class DatabasePreparation:
         ):
             raise MaintenanceError()
         initial_source = ColdDatabaseBackup.measure(source)
+        origin = None
+        if profile_files is not None:
+            marker, key = profile_files
+            if marker.writable() or key.writable():
+                raise MaintenanceError()
+            origin = PreparationOrigin(
+                version=2,
+                operation_id=operation_id,
+                source=initial_source,
+                profile_marker=ColdDatabaseBackup.measure(marker),
+                signing_key=ColdDatabaseBackup.measure(key),
+            )
         if disk_usage(self.journal.root).free < initial_source.size * 3:
             raise MaintenanceError()
         inspector = NativeInstallationInspection()
         record = self.journal.begin(operation_id)
         directory = self.journal.root / DIRECTORY_NAME / str(operation_id)
+        if origin is not None:
+            publish_record(
+                directory / PREPARATION_ORIGIN_NAME,
+                origin.model_dump_json(),
+                replace=False,
+            )
         backup_path = directory / BACKUP_NAME
         with self._create(backup_path) as backup:
             ColdDatabaseBackup.copy(source, backup)

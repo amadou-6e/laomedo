@@ -1,6 +1,7 @@
 """Canonical nonsecret intent, preservation checkpoints and inspection contracts."""
 
 from enum import Enum
+from hashlib import sha256
 import re
 from typing import Annotated, Literal
 from uuid import UUID
@@ -101,6 +102,29 @@ class ArtifactMeasurement(BaseModel):
     inode: int = Field(gt=0, repr=False)
     size: int = Field(gt=0, le=MAX_ROW_COUNT)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
+
+
+class PreparationOrigin(MaintenanceIntent):
+    """Bind the original installed objects before any preparation artifacts are written."""
+
+    source: ArtifactMeasurement = Field(repr=False)
+    profile_marker: ArtifactMeasurement = Field(repr=False)
+    signing_key: ArtifactMeasurement = Field(repr=False)
+
+    def matches_marker_bytes(self, marker: bytes) -> bool:
+        """Check the marker contents even after a copy is archived at a new file ID."""
+        return (len(marker), sha256(marker).hexdigest()) == (
+            self.profile_marker.size,
+            self.profile_marker.sha256,
+        )
+
+    def matches_preparation(self, prepared: "PreparedDatabases") -> bool:
+        """Require both records to describe the same original database and operation."""
+        return (self.version, self.operation_id, self.source) == (
+            prepared.version,
+            prepared.operation_id,
+            prepared.source,
+        )
 
 
 class IdentityRewriteMethod(str, Enum):

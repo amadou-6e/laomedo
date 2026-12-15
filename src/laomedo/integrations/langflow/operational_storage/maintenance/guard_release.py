@@ -20,6 +20,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     ArtifactMeasurement,
     MaintenancePhase,
+    PreparationOrigin,
     PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
@@ -32,7 +33,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     IDENTITY_STAGE_NAME,
     PREPARATION_MANIFEST_NAME,
     SIDECAR_MANIFEST_NAME,
-    SIGNING_KEY_BINDING_NAME,
+    PREPARATION_ORIGIN_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     GuardReleaseIntent,
@@ -96,15 +97,16 @@ class GuardRelease:
         directory = self._directory(operation_id)
         prepared_path = directory / PREPARATION_MANIFEST_NAME
         sidecar_path = directory / SIDECAR_MANIFEST_NAME
-        key_binding = directory / SIGNING_KEY_BINDING_NAME
+        origin_path = directory / PREPARATION_ORIGIN_NAME
         prepared_payload = read_record(prepared_path)
         sidecar_payload = read_record(sidecar_path)
-        key_payload = read_record(key_binding)
+        origin_payload = read_record(origin_path)
         prepared = PreparedDatabases.model_validate_json(prepared_payload)
-        key = ArtifactMeasurement.model_validate_json(key_payload)
+        origin = PreparationOrigin.model_validate_json(origin_payload)
         if (
             prepared.operation_id != record.operation_id
             or prepared.version != record.version
+            or not origin.matches_preparation(prepared)
         ):
             raise MaintenanceError()
         ProfileMarkerTransition(self.journal).require_published(operation_id)
@@ -129,11 +131,11 @@ class GuardRelease:
             or ColdDatabaseBackup.measure_named(directory / BACKUP_NAME)
             != prepared.backup
             or ColdDatabaseBackup.measure_named(identity_path.with_name("secret_key"))
-            != key
+            != origin.signing_key
             or self.journal.read(operation_id) != record
             or read_record(prepared_path) != prepared_payload
             or read_record(sidecar_path) != sidecar_payload
-            or read_record(key_binding) != key_payload
+            or read_record(origin_path) != origin_payload
         ):
             raise MaintenanceError()
         return (
@@ -143,7 +145,7 @@ class GuardRelease:
                 phase=MaintenancePhase.IDENTITY_REWRITTEN,
                 preparation_sha256=sha256(prepared_payload).hexdigest(),
                 sidecar_sha256=sha256(sidecar_payload).hexdigest(),
-                signing_key_sha256=sha256(key_payload).hexdigest(),
+                origin_sha256=sha256(origin_payload).hexdigest(),
             ),
             observed,
         )
