@@ -1,6 +1,7 @@
 """Verify exact stopped guard release evidence without moving files in production."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import os
 import unittest
 
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
@@ -13,7 +14,11 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     MaintenancePhase,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    GUARD_RELEASE_INTENT_NAME,
     SIDECAR_MANIFEST_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarPlacement,
@@ -126,3 +131,42 @@ class GuardReleaseTests(unittest.TestCase):
         manifest.write_bytes(manifest.read_bytes() + b"\n")
         with self._held_pair() as pair, self.assertRaises(MaintenanceError):
             self.release.observe(self.operation, *pair)
+
+    @unittest.skipUnless(os.name == "nt", "Windows held guard release")
+    def test_release_checks_all_held_ids_before_intent_and_refuses_replay(self):
+        first, second = SidecarSlot.OPERATIONS_WAL, SidecarSlot.OPERATIONS_SHM
+        intent = self.directory / GUARD_RELEASE_INTENT_NAME
+        with ExitStack() as held:
+            identity = held.enter_context(WindowsFileAccess.open(self.fixture.identity))
+            operations = held.enter_context(
+                WindowsFileAccess.open(self.fixture.destination)
+            )
+            guards = {
+                slot: held.enter_context(
+                    WindowsFileAccess.open(
+                        slot.installed(self.fixture.root), allow_rename=True
+                    )
+                )
+                for slot in SidecarSlot
+            }
+            with self.assertRaises(MaintenanceError):
+                self.release.release_all(
+                    self.fixture.record,
+                    identity,
+                    operations,
+                    {**guards, first: guards[second]},
+                )
+            self.assertFalse(intent.exists())
+            self.release.release_all(self.fixture.record, identity, operations, guards)
+            observation = self.release.observe(self.operation, identity, operations)
+            self.assertEqual(
+                set(observation.placements.values()), {SidecarPlacement.GUARD_RELEASED}
+            )
+            previous = intent.read_bytes()
+            with self.assertRaises(MaintenanceError):
+                self.release.release_all(
+                    self.fixture.record, identity, operations, guards
+                )
+            self.assertEqual(intent.read_bytes(), previous)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.fixture.root)

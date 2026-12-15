@@ -179,7 +179,7 @@ class SidecarCustody:
                 or self._metadata(slot.released(directory)) is not None
             ):
                 raise MaintenanceError()
-            self._verify_held(staged, guard, binding.guard)
+            self.require_held(staged, guard, binding.guard)
             self._require_publication(record, path, payload)
 
             with ExitStack() as held:
@@ -191,15 +191,15 @@ class SidecarCustody:
                     original = held.enter_context(
                         WindowsFileAccess.open(installed, allow_rename=True)
                     )
-                    self._verify_held(installed, original, binding.original)
+                    self.require_held(installed, original, binding.original)
                     WindowsFileRename.move_without_replacement(original, archived)
 
                 self._require_publication(record, path, payload)
-                self._verify_held(staged, guard, binding.guard)
+                self.require_held(staged, guard, binding.guard)
                 WindowsFileRename.move_without_replacement(guard, installed)
-                self._verify_held(installed, guard, binding.guard)
+                self.require_held(installed, guard, binding.guard)
                 if original is not None and binding.original is not None:
-                    self._verify_held(archived, original, binding.original)
+                    self.require_held(archived, original, binding.original)
                 elif self._metadata(archived) is not None:
                     raise MaintenanceError()
                 if self._metadata(slot.released(directory)) is not None:
@@ -220,9 +220,10 @@ class SidecarCustody:
             raise MaintenanceError()
 
     @staticmethod
-    def _verify_held(
+    def require_held(
         path: Path, handle: BinaryIO, expected: EmptySidecar | ArtifactMeasurement
     ) -> None:
+        """Require the bound sidecar at its original handle and expected name."""
         checked_file(path, handle)
         info = os.fstat(handle.fileno())
         if (info.st_dev, info.st_ino) != (expected.device, expected.inode):

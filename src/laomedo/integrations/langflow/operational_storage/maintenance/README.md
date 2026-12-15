@@ -171,6 +171,13 @@ while a guard remains at an installed name.
 
 ## Interrupted guard release
 
+`DatabaseCutover.finish` starts release only from `IDENTITY_REWRITTEN` with
+the exact database pair and all six bound, held guards. It records release
+intent before any move, uses each guard's held handle to move it to its private
+release name without replacement, and verifies the cold pair before recording
+`COMPLETED`. Existing intent or a partial release requires a separate recovery
+decision. The pending marker still blocks startup after successful completion.
+
 `GuardRelease.record` in `guard_release.py` records release intent without
 releasing files. It requires the exact published database pair, retained
 backup and identity stage, preserved signing key, catalog marker, and six

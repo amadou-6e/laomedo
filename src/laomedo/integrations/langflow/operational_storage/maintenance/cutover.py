@@ -1,5 +1,6 @@
 """Publish the paired databases under continuous Windows maintenance custody."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from typing import BinaryIO, Iterator
 from uuid import UUID
@@ -15,6 +16,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.backup import
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.guard_release import (
+    GuardRelease,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.journal import (
     MaintenanceJournal,
@@ -33,11 +37,15 @@ from laomedo.integrations.langflow.operational_storage.maintenance.recovery impo
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_NAME,
     DIRECTORY_NAME,
+    GUARD_RELEASE_INTENT_NAME,
     IDENTITY_STAGE_NAME,
     ORIGINAL_PROFILE_MARKER_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
     SIDECAR_MANIFEST_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     read_record,
@@ -126,6 +134,30 @@ class DatabaseCutover:
             ):
                 raise MaintenanceError()
             return self.journal.advance(pending, MaintenancePhase.IDENTITY_REWRITTEN)
+
+    def finish(
+        self,
+        expected: MaintenanceRecord,
+        identity: BinaryIO,
+        operations: BinaryIO,
+        guards: Mapping[SidecarSlot, BinaryIO],
+    ) -> MaintenanceRecord:
+        """Release only this cutover's guards and verify the pair before completion."""
+        operation = expected.operation_id
+        directory = self.journal.root / DIRECTORY_NAME / str(operation)
+        with (
+            self._hold_evidence(operation),
+            WindowsFileAccess.readonly_view(identity) as rewritten,
+            WindowsFileAccess.readonly_view(operations) as published,
+        ):
+            GuardRelease(self.journal).release_all(
+                expected, rewritten, published, guards
+            )
+            with WindowsFileAccess.open(
+                directory / GUARD_RELEASE_INTENT_NAME, allow_readers=True
+            ):
+                verified = self.journal.verify_released(expected, rewritten, published)
+                return self.journal.advance(verified, MaintenancePhase.COMPLETED)
 
     @contextmanager
     def _hold_evidence(

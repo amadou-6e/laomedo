@@ -1,5 +1,6 @@
 """Verify exact stopped-state evidence before an operator can consider release."""
 
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from typing import BinaryIO
@@ -20,6 +21,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     ArtifactMeasurement,
     MaintenancePhase,
+    MaintenanceRecord,
     PreparationOrigin,
     PreparedDatabases,
 )
@@ -37,8 +39,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     GuardReleaseIntent,
+    SidecarManifest,
     SidecarObservation,
     SidecarPlacement,
+    SidecarSlot,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
     SidecarCustody,
@@ -47,6 +51,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.utils import 
     checked_file,
     publish_record,
     read_record,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
+    WindowsFileRename,
 )
 
 
@@ -85,6 +93,56 @@ class GuardRelease:
             if recorded != current or read_record(path) != payload:
                 raise MaintenanceError()
             return observed
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
+
+    def release_all(
+        self,
+        expected: MaintenanceRecord,
+        identity: BinaryIO,
+        operations: BinaryIO,
+        guards: Mapping[SidecarSlot, BinaryIO],
+    ) -> None:
+        """Release one fresh, fully held set; leave any interruption for reconciliation."""
+        try:
+            operation = expected.operation_id
+            if (
+                expected.phase is not MaintenancePhase.IDENTITY_REWRITTEN
+                or set(guards) != set(SidecarSlot)
+                or self.journal.read(operation) != expected
+            ):
+                raise MaintenanceError()
+            directory = self._directory(operation)
+            manifest_path = directory / SIDECAR_MANIFEST_NAME
+            manifest_bytes = read_record(manifest_path)
+            manifest = SidecarManifest.model_validate_json(manifest_bytes)
+            for binding in manifest.bindings:
+                slot = binding.slot
+                SidecarCustody.require_held(
+                    slot.installed(self.journal.root), guards[slot], binding.guard
+                )
+            self.record(operation, identity, operations)
+            intent_path = directory / GUARD_RELEASE_INTENT_NAME
+            with WindowsFileAccess.open(intent_path, allow_readers=True):
+                first = self.observe(operation, identity, operations)
+                if (
+                    set(first.placements.values()) != {SidecarPlacement.GUARD_LIVE}
+                    or read_record(manifest_path) != manifest_bytes
+                ):
+                    raise MaintenanceError()
+                for binding in manifest.bindings:
+                    slot = binding.slot
+                    handle = guards[slot]
+                    live = slot.installed(self.journal.root)
+                    destination = slot.released(directory)
+                    SidecarCustody.require_held(live, handle, binding.guard)
+                    if self.journal.read(operation) != expected:
+                        raise MaintenanceError()
+                    WindowsFileRename.move_without_replacement(handle, destination)
+                    SidecarCustody.require_held(destination, handle, binding.guard)
+                last = self.observe(operation, identity, operations)
+                if set(last.placements.values()) != {SidecarPlacement.GUARD_RELEASED}:
+                    raise MaintenanceError()
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None
 
