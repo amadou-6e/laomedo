@@ -3,6 +3,8 @@
 The current test profile pins the installed, signature-verified Docker Desktop
 29.10.1 client and engine. The export and receipts below describe the earlier
 27.3.1 run. The same image and container checks apply to the current profile.
+Docker 29 can omit the image's optional `Volumes` key, so the image projections
+use a map lookup that treats absence as no declared volumes.
 
 **Status: source reviewed at d1703e74; typed-ID correction recheck pending. The complete export workflow has
 NOT been executed.** The author wrote this source only. At initial author handoff nothing was run,

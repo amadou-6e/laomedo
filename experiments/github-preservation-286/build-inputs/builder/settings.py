@@ -193,7 +193,7 @@ DERIVED_LAYER_COUNT = len(COPY_DIRECTORIES)
 DERIVED_IMAGE_TEMPLATE = (
     '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
     '"diff_ids":{{json .RootFS.Layers}},'
-    '"volumes_present":{{if .Config.Volumes}}true{{else}}false{{end}}}'
+    '"volumes_present":{{if index .Config "Volumes"}}true{{else}}false{{end}}}'
 )
 
 # Fixed in-container bootstrap (the container Cmd, verified by inspect): the

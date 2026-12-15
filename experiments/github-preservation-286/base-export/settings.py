@@ -44,7 +44,7 @@ ENGINE_TEMPLATE = (
 IMAGE_TEMPLATE = (
     '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
     '"diff_ids":{{json .RootFS.Layers}},'
-    '"volumes_present":{{if .Config.Volumes}}true{{else}}false{{end}},'
+    '"volumes_present":{{if index .Config "Volumes"}}true{{else}}false{{end}},'
     '"pinned_digest_present":{{$matched := false}}{{range .RepoDigests}}'
     '{{if or (eq . "python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301") '
     '(eq . "library/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301") '

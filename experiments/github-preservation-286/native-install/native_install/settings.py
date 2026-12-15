@@ -46,7 +46,7 @@ CHILD_FILE_BYTES_MAX = 1024 * 1024
 IMAGE_TEMPLATE = (
     '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
     '"diff_ids":{{json .RootFS.Layers}},'
-    '"volumes_present":{{if .Config.Volumes}}true{{else}}false{{end}}}'
+    '"volumes_present":{{if index .Config "Volumes"}}true{{else}}false{{end}}}'
 )
 
 BOOTSTRAP = """\
