@@ -171,7 +171,7 @@ class DatabasePreparationTests(unittest.TestCase):
             )
             connection.execute(
                 "INSERT INTO flow(id,name,data,user_id) VALUES (?,?,?,?)",
-                ("flow", "Fixture flow", "{}", "owner"),
+                ("flow", "Fixture flow", '{"nodes":[],"edges":[]}', "owner"),
             )
             connection.execute(
                 "INSERT INTO message(id,timestamp,sender,sender_name,session_id,text,flow_id,user_id) "
@@ -200,7 +200,8 @@ class DatabasePreparationTests(unittest.TestCase):
         with patch.object(
             DatabasePreparation, "prepare", autospec=True, side_effect=verify_exclusion
         ):
-            self.assertEqual(operator.run_cutover(self.operation_id).status, "admitted")
+            report = operator.run_cutover(self.operation_id)
+            self.assertEqual(report.status, "admitted", report.refusal)
         self.assertTrue(os.path.samestat(original_info, database.stat()))
         self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), original)
         self.assertEqual(key.read_bytes(), key_bytes)
