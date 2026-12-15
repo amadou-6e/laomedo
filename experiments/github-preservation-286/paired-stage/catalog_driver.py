@@ -46,7 +46,13 @@ class PairedStageFixture:
     CREDENTIALS = ("fixture-password", "fixture-key")
     FLOW_DATA = '{"fixture":true}'
     CLASSIFIED_FLOW_DATA = '{"nodes":[],"edges":[]}'
-    GRAPH_CASES = {"github-graph", "github-graph-url", "github-graph-config"}
+    GRAPH_CASES = {
+        "github-graph",
+        "github-graph-url",
+        "github-graph-config",
+        "github-graph-raw-nul",
+        "github-graph-json5",
+    }
     NATIVE_CASES = {
         "classified",
         "unclassified-flow",
@@ -270,7 +276,7 @@ class PairedStageFixture:
             "inputTypes": ["Data", "Message"],
             "type": "other",
         }
-        return json.dumps(
+        stored = json.dumps(
             {
                 "nodes": nodes,
                 "viewport": {"x": 0, "y": 0, "zoom": 1},
@@ -287,6 +293,11 @@ class PairedStageFixture:
             },
             indent=2,
         )
+        if case == "github-graph-raw-nul":
+            return stored + "\x00"
+        if case == "github-graph-json5":
+            return stored.replace("owner/example", r"owner/example\x00", 1)
+        return stored
 
     @classmethod
     def seed(cls, case: str, flow_data: str) -> None:
