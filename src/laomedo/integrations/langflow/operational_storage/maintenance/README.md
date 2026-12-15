@@ -14,11 +14,22 @@ still needs to obtain its own custody and backup.
 
 ## Preparation from a held cold source
 
+`laomedo-maintenance prepare --state <absolute-profile-root> --operation <new-uuid>`
+starts a stopped Windows preparation explicitly. `MaintenanceInspection.prepare`
+claims the broker lock if present, opens the legacy main file exclusively for
+reading, and holds the version-1 marker and nonempty signing key against
+replacement. It refuses an existing operation, published operations store,
+or any SQLite sidecars. It records truncate-and-copy as the intended
+rewrite method and leaves the original database and version-1 marker in place.
+The pending marker blocks managed startup. The command does not publish either
+staged database.
+
 `DatabasePreparation` in `preparation.py` couples the existing maintenance
 journal, backup, native inspection, and stage verifiers. It accepts a read-only
 main-file handle whose caller already proved cold, excluded writers and
-accounted for SQLite sidecars. Its caller owns that proof and keeps it held
-through preparation. It checks the rollback-mode header before beginning,
+accounted for SQLite sidecars. Its caller keeps that custody through
+preparation. Qualification for rewriting the installed file is a separate
+check. Preparation checks the rollback-mode header before beginning,
 verifies an existing owner-only root and available space, and exclusively
 creates artifacts in the new journal operation directory. Inspection runs
 against the exact verified read-only backup and returns safe aggregate
@@ -41,14 +52,14 @@ checks for the marker before starting either managed launch mode. The Windows
 local-profile script checks the same marker before preparing directories or
 starting services. The journal and startup guard never modify databases or
 authorize publication. The preparation API only writes backup and stage files.
-The separate `laomedo-maintenance` command exposes read-only inspection on
-Windows. It requires the absolute private state root and exact pending
+The read-only inspection of a pending operation requires the absolute
+private state root and exact pending
 operation UUID. `status` reports the checkpoint. `check-release` also
 requires the two exclusive read-only database handles and reports verified
-guard placements. Both commands lock the same first byte of `broker.lock`
-as the private browser runtime and refuse if the broker holds it.
+guard placements. When `broker.lock` exists, both commands lock the same first
+byte as the private browser runtime and refuse if the broker holds it.
 Reports contain only safe status codes, phase and fixed
-sidecar labels. The command never applies changes, moves guards or clears
+sidecar labels. Inspection never applies changes, moves guards or clears
 maintenance intent.
 
 ## Observation after publication stops

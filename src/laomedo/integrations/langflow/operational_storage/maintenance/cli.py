@@ -1,4 +1,4 @@
-"""Inspect a stopped Windows installation or maintenance operation."""
+"""Prepare or inspect a stopped Windows installation."""
 
 import argparse
 import json
@@ -20,18 +20,24 @@ from laomedo.integrations.langflow.operational_storage.maintenance.operator impo
 def main() -> None:
     """Return one safe result using the selected root and operation."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("check", choices=("inspect-legacy", "status", "check-release"))
+    parser.add_argument(
+        "check", choices=("inspect-legacy", "prepare", "status", "check-release")
+    )
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--operation")
     args = parser.parse_args()
     if args.check == "inspect-legacy" and args.operation is not None:
-        parser.error("--operation is only for a pending operation")
+        parser.error("inspect-legacy does not take --operation")
     if args.check != "inspect-legacy" and args.operation is None:
-        parser.error("--operation is required for a pending operation")
+        parser.error("--operation is required for the selected command")
     inspection = MaintenanceInspection(args.state)
     try:
-        if args.check == "inspect-legacy":
-            report = inspection.inspect_legacy()
+        if args.check in ("inspect-legacy", "prepare"):
+            report = (
+                inspection.prepare(UUID(args.operation))
+                if args.check == "prepare"
+                else inspection.inspect_legacy()
+            )
             if report.refusal is not None:
                 print(
                     json.dumps({"status": "refused", "code": report.refusal.value}),
@@ -39,6 +45,8 @@ def main() -> None:
                 )
                 raise SystemExit(2)
             output = report.model_dump(mode="json", exclude_none=True)
+            if args.check == "prepare":
+                output["phase"] = "staged"
         elif args.check == "status":
             phase = inspection.status(UUID(args.operation))
             output = {"status": "observed", "phase": phase.value}

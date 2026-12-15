@@ -30,7 +30,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     CatalogObjectType,
     InspectionRefusal,
+    IdentityRewriteMethod,
     MaintenancePhase,
+    PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
     NativeInstallationInspection,
@@ -51,6 +53,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
+    intent_lock,
 )
 
 
@@ -102,6 +105,7 @@ class DatabasePreparationTests(unittest.TestCase):
         (self.root / PROFILE_RUNTIME_MARKER_NAME).write_text(
             marker.model_dump_json(), encoding="utf-8"
         )
+        database.with_name("secret_key").write_bytes(b"synthetic signing key")
         return database
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance inspection")
@@ -141,6 +145,54 @@ class DatabasePreparationTests(unittest.TestCase):
             inspection.inspect_legacy()
         self.assertEqual(sidecar.read_bytes(), b"fixture")
         self.assertEqual(database.read_bytes(), before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
+    def test_operator_stages_backup_without_replacing_installed_state(self):
+        database = self._install_legacy_fixture()
+        protected = (
+            database,
+            database.with_name("secret_key"),
+            self.root / PROFILE_RUNTIME_MARKER_NAME,
+        )
+        before = {path: path.read_bytes() for path in protected}
+        operator = MaintenanceInspection(self.root)
+        report = operator.prepare(self.operation_id)
+        self.assertEqual(report.status, "admitted")
+        self.assertIs(operator.status(self.operation_id), MaintenancePhase.STAGED)
+        self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), before[database])
+        self.assertTrue((self.operation / IDENTITY_STAGE_NAME).is_file())
+        self.assertTrue((self.operation / OPERATIONS_STAGE_NAME).is_file())
+        manifest = PreparedDatabases.model_validate_json(
+            (self.operation / PREPARATION_MANIFEST_NAME).read_bytes()
+        )
+        self.assertIs(
+            manifest.identity_rewrite_method, IdentityRewriteMethod.TRUNCATE_AND_COPY
+        )
+        self.assertEqual({path: path.read_bytes() for path in protected}, before)
+        self.assertFalse((self.root / "operations" / "flow.db").exists())
+        self.assertFalse((self.root / "private-github").exists())
+        with self.assertRaises(MaintenanceError):
+            operator.prepare(self.operation_id)
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
+    def test_operator_honors_broker_lock_and_preserves_backup_on_schema_refusal(self):
+        database = self._install_legacy_fixture(extra_table=True)
+        before = database.read_bytes()
+        operator = MaintenanceInspection(self.root)
+        lock = self.root / "private-github" / "broker.lock"
+        lock.parent.mkdir()
+        lock.write_bytes(b"0")
+        with intent_lock(lock), self.assertRaises(OSError):
+            operator.prepare(self.operation_id)
+        self.assertFalse((self.root / PENDING_NAME).exists())
+        report = operator.prepare(self.operation_id)
+        self.assertEqual(report.refusal, InspectionRefusal.EXTRA_OBJECTS)
+        self.assertIs(operator.status(self.operation_id), MaintenancePhase.BACKED_UP)
+        self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), before)
+        self.assertEqual(database.read_bytes(), before)
+        self.assertFalse((self.operation / IDENTITY_STAGE_NAME).exists())
 
     def test_refused_schema_keeps_a_verified_backup_and_no_stages(self):
         self._create_source(extra_table=True)

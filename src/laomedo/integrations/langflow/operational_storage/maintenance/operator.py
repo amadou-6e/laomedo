@@ -31,14 +31,19 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
     MaintenanceJournal,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
     NativeInstallationInspection,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.preparation import (
+    DatabasePreparation,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     LEGACY_INSPECTION_MAX_BYTES,
+    MAX_RECORD_BYTES,
     WINDOWS_OPEN_REPARSE_POINT,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
@@ -55,7 +60,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.utils import 
 
 
 class MaintenanceInspection:
-    """Inspect an existing installation without creating or changing files."""
+    """Inspect a stopped installation and prepare private recovery files on request."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -99,9 +104,48 @@ class MaintenanceInspection:
                 raise MaintenanceError()
         return report
 
+    def prepare(self, operation_id: UUID) -> InspectionReport:
+        """Stage a verified backup and both stores while the installed source stays read-only."""
+        policy = self._permission_policy()
+        verify_private_directory(self.root, policy=policy)
+        marker_path = self.root / PROFILE_RUNTIME_MARKER_NAME
+        key_path = self.root / "langflow" / "secret_key"
+        with (
+            self._broker_lock(),
+            self._read_store("langflow") as source,
+            self._read_file(marker_path, allow_readers=True) as marker,
+            self._read_file(key_path, allow_readers=True) as key,
+        ):
+            expected_marker = self._legacy_marker()
+            if (
+                marker.read(MAX_RECORD_BYTES + 1) != expected_marker
+                or not os.fstat(key.fileno()).st_size
+            ):
+                raise MaintenanceError()
+            journal = MaintenanceJournal(self.root, policy)
+            report = DatabasePreparation(journal).prepare(
+                operation_id,
+                source,
+                identity_rewrite_method=IdentityRewriteMethod.TRUNCATE_AND_COPY,
+            )
+            checked_file(self.root / "langflow" / "flow.db", source)
+            checked_file(marker_path, marker)
+            checked_file(key_path, key)
+            self._verify_legacy_layout()
+        return report
+
     def _legacy_marker(self) -> bytes:
         """Require a legacy marker and an installation free of recovery files."""
         assert_startable(self.root)
+        self._verify_legacy_layout()
+        marker = read_record(self.root / PROFILE_RUNTIME_MARKER_NAME)
+        ProfileRuntimeMarker.model_validate_json(
+            marker.decode("utf-8-sig"), strict=True
+        )
+        return marker
+
+    def _verify_legacy_layout(self) -> None:
+        """Require the untouched pre-cutover store layout and no recovery sidecars."""
         validate_private_path(self.root / "operations")
         for path in (
             self.root / "operations" / "flow.db",
@@ -112,11 +156,6 @@ class MaintenanceInspection:
             except FileNotFoundError:
                 continue
             raise MaintenanceError()
-        marker = read_record(self.root / PROFILE_RUNTIME_MARKER_NAME)
-        ProfileRuntimeMarker.model_validate_json(
-            marker.decode("utf-8-sig"), strict=True
-        )
-        return marker
 
     def check_release(self, operation_id: UUID) -> SidecarObservation:
         """Verify release evidence with both databases open exclusively for reading."""
@@ -131,10 +170,22 @@ class MaintenanceInspection:
     def _stopped_journal(self, operation_id: UUID) -> Iterator[MaintenanceJournal]:
         journal = MaintenanceJournal(self.root, self._permission_policy())
         journal.read(operation_id)
+        with self._broker_lock():
+            yield journal
+
+    @contextmanager
+    def _broker_lock(self) -> Iterator[None]:
+        """Claim the broker lock when present without creating a runtime directory."""
         broker = self.root / "private-github"
         validate_private_path(broker)
-        with intent_lock(broker / "broker.lock"):
-            yield journal
+        lock = broker / "broker.lock"
+        try:
+            lock.lstat()
+        except FileNotFoundError:
+            yield
+        else:
+            with intent_lock(lock):
+                yield
 
     @staticmethod
     def _permission_policy() -> DirectoryPermissionPolicy:
@@ -146,14 +197,20 @@ class MaintenanceInspection:
     def _read_store(
         self, folder: str, *, allow_readers: bool = False
     ) -> Iterator[BinaryIO]:
+        with self._read_file(
+            self.root / folder / "flow.db", allow_readers=allow_readers
+        ) as stream:
+            yield stream
+
+    @staticmethod
+    @contextmanager
+    def _read_file(path: Path, *, allow_readers: bool = False) -> Iterator[BinaryIO]:
         import msvcrt
         import pywintypes
         import win32con
         import win32file
 
-        parent = self.root / folder
-        validate_private_path(parent)
-        path = parent / "flow.db"
+        validate_private_path(path.parent)
         checked_metadata(path)
         try:
             native = win32file.CreateFile(

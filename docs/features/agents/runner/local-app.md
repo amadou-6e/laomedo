@@ -133,11 +133,20 @@ before migration. It reads a rollback-mode database of up to 64 MiB with no
 SQLite sidecars and reports catalog table counts or a fixed refusal code. It
 leaves the installation files in place.
 
+After shutting down the local app, run
+`laomedo-maintenance prepare --state <absolute-profile-root> --operation <new-uuid>`
+to make a verified backup and prepare both stores. Preparation creates the
+pending maintenance marker, so managed startup stays blocked. Keep the
+operation UUID and leave the installed database and private artifacts in place.
+If the schema is refused after the backup, the backup and pending marker are
+retained for inspection. Use `inspect-legacy` first to check admission before
+creating a pending operation.
+
 Inspect a stopped, pending preservation operation with
 `laomedo-maintenance status --state <absolute-profile-root> --operation <operation-uuid>`.
 Use `check-release` instead of `status` to verify the recorded release intent,
 both databases, and the current SQLite guard placements. The command reports
-fixed status and phase values. Inspection takes the existing broker lock and
+fixed status and phase values. Inspection takes the broker lock when present and
 leaves the pending marker and all files in place.
 
 If the first start stops after creating only `local-profiles.json`, before a
