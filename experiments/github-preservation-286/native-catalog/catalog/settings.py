@@ -174,6 +174,27 @@ VARIANTS = (
     "version_missing",
     "corrupt_page",
 )
+# Exact trailing constraint bytes from the two native 386662af02e9 candidates.
+REORDERABLE_CONSTRAINT_HASHES = {
+    "flow": frozenset(
+        {
+            "c7a6233e1643964722dc745e9011147ec6d084c4db4c81eb92516cb21c2be31c",
+            "2cf67cded36bf21b5dbc75e39fd74dae4bdf31ef2997f95dcde9ede7a20e3b4e",
+            "2384585127248e95d807fdd4af3b635993d7b066a92856a9a635fbaadb87d251",
+            "1da2c12cea0961a2e38deec0a4944398af33a8d70e36f1062a8665b838de49ff",
+            "0d7f6a868dbddaffe72a847fdda14e5f3050d6bdb6f3ef8e55e877a741cf0970",
+        }
+    ),
+    "sso_config": frozenset(
+        {
+            "6f00149462c5410cf10df77a7598c6c9ebeea748229baf5308c2013cfafe6160",
+            "6f14c0bbb6f035bbdfbab7fe635fa886ff909384a0b1a56a7162400da9e8d1e6",
+            "20bd17c9cc99bd0c47c4ea8db5d8b37a6472bebc1db83c64ac5af6cb74d7ce51",
+            "4c516387adce41e940f96b3d5ae8961c188f4bafb1caacb433867787636086f4",
+            "409f001f96e98ccb57b293ecc82a44adda47f6f32834ed49cec512df03c4f005",
+        }
+    ),
+}
 VARIANT_SQL = {
     "extra_view": ("CREATE VIEW catalog_variant_view AS SELECT 1",),
     "version_wrong": ("UPDATE alembic_version SET version_num = '000000000000'",),

@@ -1126,7 +1126,7 @@ class TestVariantDriver(unittest.TestCase):
                 driver, name, mock.MagicMock(side_effect=lambda n=name: order.append(n))
             )
         driver.inspect = mock.MagicMock(
-            side_effect=lambda: order.append("inspect") or "admitted"
+            side_effect=lambda expected: order.append("inspect") or "admitted"
         )
         patches = (
             mock.patch(
@@ -1289,7 +1289,9 @@ class TestSchemaExporter(unittest.TestCase):
         with mock.patch(
             "catalog.variants.sqlite3.connect", return_value=self.connection
         ):
-            self.assertEqual(driver.inspect(), "secret_configuration_unclassified")
+            self.assertEqual(
+                driver.inspect(sealed.candidate), "secret_configuration_unclassified"
+            )
 
 
 class TestColdFiles(unittest.TestCase):

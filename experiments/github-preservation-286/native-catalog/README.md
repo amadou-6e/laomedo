@@ -163,12 +163,18 @@ no classification (seeded tables still require explicit schema-bound classificat
    valid failure envelope keeps its fixed phase/code only with exit 1. Every
    other pairing refuses: `exit_status_mismatch`, `container_exit_invalid`
    for unparsable output with exit ∉ {0,1}, otherwise `envelope_invalid`.
-7. **Sealing:** two candidates from two fresh containers must be byte-equal on
+7. **Sealing:** two candidates from two fresh containers must match on
    objects, FKs, AUTOINCREMENT, counts, seeded tables, cold state, file sets,
-   entry points and runtime versions, and match the manifest; then
+   entry points and runtime versions, and each must match the manifest. The
+   only exception to exact object equality is the order of the five trailing
+   constraints in the pinned native `flow` and `sso_config` tables. The
+   exact clause hashes come from the two independent native candidates. The
+   table prefix and every other field must still match. Then
    `SealedCatalog(complete=True)` is written. Otherwise nothing is written.
 8. **Variants:** inject the previously sealed artifact over stdin; the fresh
-   baseline must equal it before anything is copied; after a cold check the DB
+   baseline must match it under the same rule before anything is copied.
+   The production inspector then receives this verified baseline's exact SQL
+   so its comparison of the mutated copy stays byte-for-byte. After a cold check the DB
    is copied within tmpfs, the copy is set to `journal_mode=DELETE` (copy only,
    so a read-only open needs no shared-memory file), one mutation is applied,
    and the reviewed core inspects the copy with `classified_tables` empty and

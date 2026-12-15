@@ -410,12 +410,13 @@ class CatalogCoordinator:
         return envelope.candidate
 
     def seal(self) -> SealedCatalog:
-        """Two independent fresh candidates must be equal and match the manifest."""
+        """Two independent fresh candidates must match each other and the manifest."""
         first = self.candidate()
         second = self.candidate()
-        if first != second:
+        if not first.matches(second):
             raise CatalogFailure(CatalogPhase.SEAL, "candidates_differ")
         self.manifest.verify(first)
+        self.manifest.verify(second)
         return SealedCatalog(
             version=1,
             complete=True,

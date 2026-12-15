@@ -12,6 +12,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 )
 
 from catalog.errors import CatalogFailure, CatalogPhase
+from catalog.schema_comparison import schema_objects_match
 from catalog.settings import (
     BASE_ENGINE_PATHS,
     BASE_ENGINE_PROFILE,
@@ -254,6 +255,21 @@ class CatalogCandidate(BaseModel):
     entry_points: tuple[str, ...] = Field(description="Observed lfx.services names.")
     python_version: VersionText = Field(description="Interpreter version.")
     sqlite_version: VersionText = Field(description="sqlite3 library version.")
+
+    def matches_fields(self, observed: dict) -> bool:
+        """Match supplied candidate fields, allowing the pinned SQL order variance."""
+        return all(
+            (
+                schema_objects_match(self.objects, value)
+                if name == "objects"
+                else getattr(self, name) == value
+            )
+            for name, value in observed.items()
+        )
+
+    def matches(self, other: "CatalogCandidate") -> bool:
+        """Match the entire candidate, including file and runtime provenance."""
+        return self.matches_fields(dict(other))
 
     @model_validator(mode="after")
     def check_inventory(self) -> "CatalogCandidate":

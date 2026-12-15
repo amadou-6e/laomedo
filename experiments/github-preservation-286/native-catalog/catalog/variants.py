@@ -27,7 +27,12 @@ from laomedo.integrations.langflow.operational_storage.settings import (
 
 from catalog.bootstrap import FileSetCollector, NativeCatalogBootstrap, StdoutGuard
 from catalog.errors import CatalogFailure, CatalogPhase
-from catalog.models import CandidateEnvelope, SealedCatalog, VariantOutcome
+from catalog.models import (
+    CandidateEnvelope,
+    CatalogCandidate,
+    SealedCatalog,
+    VariantOutcome,
+)
 from catalog.settings import (
     ALTERED_DDL_SQL,
     COPY_DIRECTORY,
@@ -96,14 +101,15 @@ class CatalogVariantDriver:
         bootstrap = NativeCatalogBootstrap(self.guard)
         fields = bootstrap.native_fields()
         expected = self.sealed.candidate
-        if any(getattr(expected, name) != value for name, value in fields.items()):
+        if not expected.matches_fields(fields):
             raise CatalogFailure(CatalogPhase.VARIANT, "baseline_mismatch")
+        observed = expected.model_copy(update={"objects": fields["objects"]})
         self.copy()
         self.convert()
         self.mutate()
-        outcome = self.inspect()
+        outcome = self.inspect(observed)
         candidate = bootstrap.candidate(fields, FileSetCollector().collect())
-        if candidate != expected:
+        if candidate != observed:
             raise CatalogFailure(CatalogPhase.BINDING, "baseline_binding_mismatch")
         return VariantOutcome(variant=self.variant, outcome=outcome)
 
@@ -168,9 +174,8 @@ class CatalogVariantDriver:
         ):
             raise CatalogFailure(CatalogPhase.VARIANT, "copy_sidecar_present")
 
-    def inspect(self) -> str:
-        """Run the reviewed core against the sealed catalog; empty classification."""
-        expected = self.sealed.candidate
+    def inspect(self, expected: CatalogCandidate) -> str:
+        """Inspect the copy against the exact SQL of the verified fresh baseline."""
         try:
             catalog = InstallationCatalog(
                 native_revision=NATIVE_MIGRATION_HEAD,
