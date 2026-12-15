@@ -29,11 +29,15 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
         test = test_guard_release.GuardReleaseTests()
         self.addCleanup(test.doCleanups)
         test.setUp()
+        self.release_fixture = test
         self.fixture = test.fixture
         self.operation = test.operation
         self.lock = self.fixture.root / "private-github" / "broker.lock"
         self.lock.parent.mkdir()
         self.lock.write_bytes(b"0")
+
+    def _leave_partial_release(self):
+        test = self.release_fixture
         with test._held_pair() as pair:
             test.release.record(self.operation, *pair)
         slot = SidecarSlot.OPERATIONS_WAL
@@ -61,6 +65,7 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
         return 0, stdout.getvalue(), stderr.getvalue()
 
     def test_status_and_release_check_report_only_safe_facts(self):
+        self._leave_partial_release()
         code, stdout, stderr = self._invoke("status")
         self.assertEqual((code, stderr), (0, ""))
         self.assertEqual(
@@ -82,6 +87,7 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
             PrivateBrowserRuntime,
         )
 
+        self._leave_partial_release()
         runtime = PrivateBrowserRuntime(
             PrivateBrowserSettings(
                 origin="http://127.0.0.1:17867", runtime_root=self.lock.parent
@@ -109,9 +115,45 @@ class MaintenanceInspectionCommandTests(unittest.TestCase):
         self.assertEqual(self.lock.read_bytes(), b"0")
 
     def test_open_database_refuses_without_modifying_it(self):
+        self._leave_partial_release()
         original = self.fixture.identity.read_bytes()
         with self.fixture.identity.open("rb"):
             code, stdout, stderr = self._invoke("check-release")
         self.assertEqual((code, stdout), (2, ""))
         self.assertEqual(json.loads(stderr)["status"], "refused")
         self.assertEqual(self.fixture.identity.read_bytes(), original)
+
+    def test_check_rewrite_reports_only_bound_state_and_preserves_pending(self):
+        files = {
+            path: path.read_bytes()
+            for path in self.fixture.root.rglob("*")
+            if path.is_file()
+        }
+        code, stdout, stderr = self._invoke("check-rewrite")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(
+            json.loads(stdout),
+            {
+                "status": "observed",
+                "phase": "identity_rewritten",
+                "identity": "complete",
+                "operations": "published",
+            },
+        )
+        self.assertEqual(
+            {path: path.read_bytes() for path in files},
+            files,
+        )
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.fixture.root)
+
+    def test_check_rewrite_refuses_changed_and_released_guards(self):
+        guard = SidecarSlot.IDENTITY_WAL.installed(self.fixture.root)
+        with guard.open("r+b"):
+            self.assertEqual(self._invoke("check-rewrite")[0], 2)
+        guard.write_bytes(b"unexpected WAL")
+        self.assertEqual(self._invoke("check-rewrite")[0], 2)
+        self.assertEqual(guard.read_bytes(), b"unexpected WAL")
+        guard.write_bytes(b"")
+        self._leave_partial_release()
+        self.assertEqual(self._invoke("check-rewrite")[0], 2)

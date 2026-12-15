@@ -1,6 +1,6 @@
 """Host-only inspection of a stopped Windows installation or operation."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -34,6 +34,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
+    RecoveryObservation,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
     NativeInstallationInspection,
@@ -41,10 +42,19 @@ from laomedo.integrations.langflow.operational_storage.maintenance.native import
 from laomedo.integrations.langflow.operational_storage.maintenance.preparation import (
     DatabasePreparation,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.recovery import (
+    DatabaseRecovery,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    BACKUP_NAME,
+    DIRECTORY_NAME,
+    IDENTITY_STAGE_NAME,
     LEGACY_INSPECTION_MAX_BYTES,
     MAX_RECORD_BYTES,
     PENDING_NAME,
+    PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
+    SIDECAR_MANIFEST_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarObservation,
@@ -195,6 +205,39 @@ class MaintenanceInspection:
             self._read_store("operations") as operations,
         ):
             return GuardRelease(journal).observe(operation_id, identity, operations)
+
+    def check_rewrite(self, operation_id: UUID) -> RecoveryObservation:
+        """Observe the held database pair while all six live guards remain fenced."""
+        with (
+            self._stopped_journal(operation_id) as journal,
+            ExitStack() as held,
+        ):
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            for path in (
+                self.root,
+                directory.parent,
+                directory,
+                self.root / "langflow",
+                self.root / "operations",
+            ):
+                held.enter_context(WindowsFileAccess.hold_directory(path))
+            identity = held.enter_context(self._read_store("langflow"))
+            operations = held.enter_context(self._read_store("operations"))
+            for path in (
+                self.root / PROFILE_RUNTIME_MARKER_NAME,
+                self.root / "langflow" / "secret_key",
+                directory / PREPARATION_MANIFEST_NAME,
+                directory / PREPARATION_ORIGIN_NAME,
+                directory / SIDECAR_MANIFEST_NAME,
+                directory / BACKUP_NAME,
+                directory / IDENTITY_STAGE_NAME,
+            ):
+                held.enter_context(WindowsFileAccess.open(path, allow_readers=True))
+            for slot in SidecarSlot:
+                held.enter_context(WindowsFileAccess.open(slot.installed(self.root)))
+            return DatabaseRecovery(journal).observe_guarded(
+                operation_id, identity, operations
+            )
 
     @contextmanager
     def _stopped_journal(self, operation_id: UUID) -> Iterator[MaintenanceJournal]:

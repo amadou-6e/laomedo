@@ -98,6 +98,17 @@ does not identify the cause. Any live sidecar, wrong file, changing checkpoint,
 or impossible phase and file placement refuses observation. The report never
 grants permission to resume service or clear pending intent.
 
+`laomedo-maintenance check-rewrite --state <absolute-profile-root> --operation <operation-uuid>`
+reports identity content and operations placement at the rewrite-pending or
+identity-rewritten checkpoint while all six exact guards remain installed.
+`MaintenanceInspection.check_rewrite` holds both database files and the guards
+exclusively for reading. `DatabaseRecovery.observe_guarded` additionally
+requires the operation's published profile marker, original signing key and
+matching preparation and sidecar records. It verifies those records around the
+same database comparisons as the cold observer. An unknown, changed, or
+released guard refuses this report. Use `check-release` for a release already
+in progress. The new report contains only phase and fixed state labels.
+
 The preparation manifest records the intended identity rewrite method. Older
 staged manifests whose method is absent retain the overwrite interpretation.
 For explicitly recorded truncate-and-copy, only an empty original file object

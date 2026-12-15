@@ -24,8 +24,12 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     IdentityRewriteMethod,
     MaintenancePhase,
     OperationsRecoveryState,
+    PreparationOrigin,
     PreparedDatabases,
     RecoveryObservation,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     BACKUP_CHUNK_BYTES,
@@ -34,6 +38,14 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     IDENTITY_STAGE_NAME,
     OPERATIONS_STAGE_NAME,
     PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
+    SIDECAR_MANIFEST_NAME,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
+    SidecarPlacement,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.sidecars import (
+    SidecarCustody,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     checked_file,
@@ -65,11 +77,63 @@ class DatabaseRecovery:
         except (OSError, PrivateStateError, ValidationError, ValueError):
             raise MaintenanceError() from None
 
+    def observe_guarded(
+        self, operation_id: UUID, identity: BinaryIO, published_operations: BinaryIO
+    ) -> RecoveryObservation:
+        """Classify a stopped rewrite with all operation-bound guards still installed.
+
+        The caller holds the database pair and exact guards read-only, excluding
+        mutation or replacement while the bound manifests and files are checked.
+        """
+        try:
+            record = self.journal.read(operation_id)
+            if record.phase not in (
+                MaintenancePhase.IDENTITY_REWRITE_PENDING,
+                MaintenancePhase.IDENTITY_REWRITTEN,
+            ):
+                raise MaintenanceError()
+            root = self.journal.root
+            directory = root / DIRECTORY_NAME / str(operation_id)
+            sidecars = directory / SIDECAR_MANIFEST_NAME
+            origin_path = directory / PREPARATION_ORIGIN_NAME
+            manifest = read_record(sidecars)
+            origin_payload = read_record(origin_path)
+            origin = PreparationOrigin.model_validate_json(origin_payload)
+            key = root / "langflow" / "secret_key"
+            fence = ProfileMarkerTransition(self.journal)
+            fence.require_published(operation_id)
+            custody = SidecarCustody(self.journal)
+            guards = custody.observe(operation_id)
+            if (
+                guards.phase is not record.phase
+                or set(guards.placements.values()) != {SidecarPlacement.GUARD_LIVE}
+                or ColdDatabaseBackup.measure_named(key) != origin.signing_key
+            ):
+                raise MaintenanceError()
+
+            observation = self._observe(
+                operation_id, identity, published_operations, guarded=True
+            )
+            fence.require_published(operation_id)
+            if (
+                observation.phase is not record.phase
+                or custody.observe(operation_id) != guards
+                or read_record(sidecars) != manifest
+                or read_record(origin_path) != origin_payload
+                or ColdDatabaseBackup.measure_named(key) != origin.signing_key
+            ):
+                raise MaintenanceError()
+            return observation
+        except (OSError, PrivateStateError, ValidationError, ValueError):
+            raise MaintenanceError() from None
+
     def _observe(
         self,
         operation_id: UUID,
         identity: BinaryIO,
         published_operations: BinaryIO | None,
+        *,
+        guarded: bool = False,
     ) -> RecoveryObservation:
         record = self.journal.read(operation_id)
         phases = tuple(MaintenancePhase)
@@ -92,13 +156,9 @@ class DatabaseRecovery:
         operations_stage = directory / OPERATIONS_STAGE_NAME
         identity_stage = directory / IDENTITY_STAGE_NAME
         backup_path = directory / BACKUP_NAME
-        paths = (
-            identity_path,
-            destination,
-            operations_stage,
-            identity_stage,
-            backup_path,
-        )
+        paths = (operations_stage, identity_stage, backup_path)
+        if not guarded:
+            paths += (identity_path, destination)
         self._verify_sidecar_absence(paths)
         with ExitStack() as stack:
             backup = self._open(stack, backup_path)

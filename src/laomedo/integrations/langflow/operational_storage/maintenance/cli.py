@@ -22,7 +22,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "check",
-        choices=("inspect-legacy", "prepare", "abandon", "status", "check-release"),
+        choices=(
+            "inspect-legacy",
+            "prepare",
+            "abandon",
+            "status",
+            "check-release",
+            "check-rewrite",
+        ),
     )
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--operation")
@@ -54,6 +61,14 @@ def main() -> None:
         elif args.check == "abandon":
             phase = inspection.abandon_preparation(UUID(args.operation))
             output = {"status": "abandoned", "phase": phase.value}
+        elif args.check == "check-rewrite":
+            rewrite = inspection.check_rewrite(UUID(args.operation))
+            output = {
+                "status": "observed",
+                "phase": rewrite.phase.value,
+                "identity": rewrite.identity.value,
+                "operations": rewrite.operations.value,
+            }
         else:
             release = inspection.check_release(UUID(args.operation))
             output = {
