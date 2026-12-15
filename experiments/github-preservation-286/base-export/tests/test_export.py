@@ -193,7 +193,7 @@ class ExportFixture:
         )
         self.workspace = Path(self.root, "run")
         self.engine = {
-            "server_version": "27.3.1",
+            "server_version": "29.10.1",
             "os": "linux",
             "architecture": "x86_64",
             "storage_driver": "overlayfs",

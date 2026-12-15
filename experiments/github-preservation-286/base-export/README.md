@@ -1,5 +1,9 @@
 # R1 phase B: bounded rootfs export from one owned, never-started container
 
+The current test profile pins the installed, signature-verified Docker Desktop
+29.10.1 client and engine. The export and receipts below describe the earlier
+27.3.1 run. The same image and container checks apply to the current profile.
+
 **Status: source reviewed at d1703e74; typed-ID correction recheck pending. The complete export workflow has
 NOT been executed.** The author wrote this source only. At initial author handoff nothing was run,
 imported, tested or formatted, and no Docker command was issued. Writing or
@@ -44,7 +48,7 @@ acceptance.
 - **Fields fixed to `settings` values** (`Literal` or an exact-equality
   validator): the client SHA-256, the `npipe:////./pipe/docker_engine` host, the
   reference, the image ID (the root digest, as the containerd-store rule
-  requires), the ordered R0 diff IDs, and server version `27.3.1`.
+  requires), the ordered R0 diff IDs, and the pinned server version in settings.
 - **No proxy values are accepted from the caller.** The known default proxy sets
   are fixed inside the reviewed Phase A template (CE1).
 - No ID or store rule is chosen at run time.
@@ -119,7 +123,7 @@ acceptance.
   2. **`_verify_engine`:** `info --format ENGINE_TEMPLATE`. The template is the
      exact reviewed and executed Phase A `infoTemplate`, held in `settings.py`
      (CE1). It requires all of these, or refuses with `engine_unqualified`:
-     - `server_version` `27.3.1`, OS `linux`, architecture `x86_64` and storage
+     - the pinned server version, OS `linux`, architecture `x86_64` and storage
        driver `overlayfs`;
      - `docker_desktop` true;
      - `containerd_snapshotter` true. This is a boolean predicate over
