@@ -130,3 +130,21 @@ A SQLite driver failure or an unexpected result shape raises the existing
 `MaintenanceError` without chaining or diagnostics. Read-only SQLite can still
 touch sidecars and take locks; this core proves no exclusion, custody, native
 bootstrap fidelity or personal-data acceptance.
+
+## Verified cold backup
+
+`backup.py` owns `ColdDatabaseBackup.copy(source, destination)`. The caller
+supplies two continuously held, distinct regular files. The source must have
+passed cold SQLite admission and consistency checks under exclusion, including
+proof that no sidecar or pending recovery contributes data. The destination
+must be a new empty read/write file held in the admitted private maintenance
+directory. This operation does not accept paths or discover, open, or close
+files.
+
+`copy` writes the complete main file as opaque bytes, flushes it, then compares
+both streams byte for byte. It checks handle identities, sizes and link counts
+before and after copying. It returns only the verified length. Short reads,
+short writes, a changed source, or any mismatch raise `MaintenanceError`;
+the partial file stays in custody. The caller owns stage and backup identity
+binding, directory durability, SQL checks, state transitions and recovery.
+The helper does not establish writer exclusion or validate live WAL data.

@@ -4,6 +4,7 @@ PENDING_NAME = "maintenance-pending.json"
 DIRECTORY_NAME = "maintenance"
 JOURNAL_NAME = "journal.json"
 MAX_RECORD_BYTES = 4096
+BACKUP_CHUNK_BYTES = 1024 * 1024
 
 # Installation inspection: pinned native source and its single migration head.
 NATIVE_SOURCE_REVISION = "fec71dca901949c09ed4d63315804337cd2eb13d"
