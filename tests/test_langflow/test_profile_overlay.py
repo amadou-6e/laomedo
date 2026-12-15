@@ -37,6 +37,7 @@ class ProfileOverlayTests(unittest.TestCase):
             "customization/components/custom-settings-password-form-gate.tsx": "  return <>{children}</>;\n",
             "pages/SettingsPage/pages/GeneralPage/index.tsx": "          <ProfilePictureFormComponent\n            userData={userData}\n          />\n",
             "pages/MainPage/pages/empty-page.tsx": "  const handleUserTrack = (key: string) => () => {\n",
+            "hooks/flows/use-add-flow.ts": "    const newFlow = createNewFlow(flowData!, folder_id, flow);\n",
             "controllers/API/api.tsx": (
                 'import * as fetchIntercept from "fetch-intercept";\n'
                 "      request: (url, config) => {\n"
@@ -70,6 +71,7 @@ class ProfileOverlayTests(unittest.TestCase):
                 "profile_picture_gate_anchor_missing",
             ),
             ("pages/MainPage/pages/empty-page.tsx", "profile_tracking_anchor_missing"),
+            ("hooks/flows/use-add-flow.ts", "profile_new_flow_anchor_missing"),
             ("pages/SettingsPage/index.tsx", "connection_settings_anchor_missing"),
             ("controllers/API/api.tsx", "profile_private_graph_anchor_missing"),
             (
@@ -120,6 +122,10 @@ class ProfileOverlayTests(unittest.TestCase):
             "      useAuthStore.getState().setUserData(sessionData.user);\n"
             "      setIsAuthenticated(true);",
             (self.frontend / "pages/AppInitPage/index.tsx").read_text(),
+        )
+        self.assertIn(
+            "if (await connectionCapability()) newFlow.mcp_enabled = false;",
+            (self.frontend / "hooks/flows/use-add-flow.ts").read_text(),
         )
         self.assertEqual(
             (self.frontend / "components/laomedoProfiles/Profile.tsx").read_bytes(),

@@ -9,6 +9,8 @@ neither native cookies nor provider credentials are read by this helper.
 The app initializer publishes the validated session user to the native auth
 store before marking the browser authenticated. The graph adapters can then
 bind requests to that profile after a full navigation, including a GitHub return.
+New flows in the catalog-only runtime start with MCP publication disabled.
+The host continues to reject requests that attempt to publish a flow there.
 The same guard covers workflow preparation. For actual workflow POSTs, both
 native transports then call the GitHub-owned run approval adapter with the exact
 body and request-local admission. Preparation cannot recursively prepare itself.

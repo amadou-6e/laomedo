@@ -149,6 +149,19 @@ def apply_profiles(checkout: Path, source: Path):
             "    if (await profileMode().catch(() => true)) return;",
         )
     )
+    add_flow = frontend / "hooks/flows/use-add-flow.ts"
+    add_flow_text = add_flow.read_text(encoding="utf-8")
+    new_flow_anchor = "    const newFlow = createNewFlow(flowData!, folder_id, flow);\n"
+    if add_flow_text.count(new_flow_anchor) != 1:
+        raise SystemExit("profile_new_flow_anchor_missing")
+    add_flow_text = (
+        'import { connectionCapability } from "@/components/laomedoGitHubConnections/api";\n'
+        + add_flow_text.replace(
+            new_flow_anchor,
+            new_flow_anchor
+            + "    if (await connectionCapability()) newFlow.mcp_enabled = false;\n",
+        )
+    )
     text, settings, settings_text, connection_target = prepare_connections(
         checkout, source, text
     )
@@ -165,6 +178,7 @@ def apply_profiles(checkout: Path, source: Path):
         (password_gate, gate_text),
         (general, general_text),
         (empty_page, empty_text),
+        (add_flow, add_flow_text),
         (settings, settings_text),
         *graph_files,
     ):
