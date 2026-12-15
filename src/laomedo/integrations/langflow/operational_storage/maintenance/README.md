@@ -24,10 +24,12 @@ maintenance state and is omitted from the inspection report.
 This preparation API is exercised with disposable data. Launcher exclusion
 and recovery of the installed pair still require their own verified path.
 
-This owner records offline maintenance intent and ordered progress. It also owns
-the read-only startup refusal used by both maintained launch modes. It does not
-copy, replace, delete or restore a database, open a vault, execute a graph, or
-approve an operation. There is no maintenance HTTP route or CLI in this block.
+The journal records offline intent and ordered progress. The startup guard
+checks for the marker before starting either managed launch mode. The Windows
+local-profile script checks the same marker before preparing directories or
+starting services. The journal and startup guard never modify databases or
+authorize publication. The preparation API only writes backup and stage files.
+There is no maintenance HTTP route or CLI in this block.
 
 ## Objects and outcomes (design before implementation)
 
