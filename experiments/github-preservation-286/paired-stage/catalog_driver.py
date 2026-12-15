@@ -52,6 +52,9 @@ class PairedStageFixture:
         "github-graph-config",
         "github-graph-raw-nul",
         "github-graph-json5",
+        "mixed-graph",
+        "mixed-connection-literal",
+        "mixed-bridge-override",
     }
     NATIVE_CASES = {
         "classified",
@@ -94,7 +97,9 @@ class PairedStageFixture:
                 if case in {"classified", "unclassified-profile"}
                 else cls.FLOW_DATA
             )
-            if case in cls.GRAPH_CASES:
+            if case.startswith("mixed-"):
+                flow_data = cls.saved_mixed_graph(case, overlay["native"])
+            elif case in cls.GRAPH_CASES:
                 flow_data = cls.saved_github_graph(case, overlay["native"])
             cls.seed(case, flow_data)
             phase = "admission"
@@ -126,7 +131,7 @@ class PairedStageFixture:
                 admission = inspector.inspect(original)
             if cls.digest(cls.ORIGINAL) != initial_digest:
                 raise ValueError()
-            if case not in {"paired", "classified", "github-graph"}:
+            if case not in {"paired", "classified", "github-graph", "mixed-graph"}:
                 refusal = (
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED
                     if case in cls.NATIVE_CASES
@@ -298,6 +303,106 @@ class PairedStageFixture:
         if case == "github-graph-json5":
             return stored.replace("owner/example", r"owner/example\x00", 1)
         return stored
+
+    @classmethod
+    def saved_mixed_graph(cls, case: str, native) -> str:
+        """Add provider and pinned Skill references to the shipped GitHub fixture."""
+        graph = json.loads(cls.saved_github_graph("github-graph", native))
+        templates = json.loads(native.NativeInstallationInspection()._graph_templates)
+        account = "12345678-9abc-4def-8012-3456789abcde"
+        revision = "sha256:" + "a" * 64
+        for node_id, kind in (
+            ("codex", "LaomedoCodexAgent"),
+            ("claude", "LaomedoClaudeAgent"),
+            ("opencode", "LaomedoOpenCodeAgent"),
+            ("skill", "LaomedoLocalSkill"),
+        ):
+            component = templates[kind]
+            fields = component["template"]
+            if node_id == "skill":
+                fields["skill_id"]["value"] = "fixture-review"
+                fields["revision_id"]["value"] = revision
+                binding = {
+                    "resources": [
+                        {"kind": "skill", "id": "fixture-review", "version": revision}
+                    ]
+                }
+            else:
+                fields["provider_connection"].update(
+                    value=account,
+                    show=True,
+                    options=[account],
+                    options_metadata=[
+                        {
+                            "id": account,
+                            "display_name": "Fixture account",
+                            "laomedo_connection": True,
+                        }
+                    ],
+                )
+                fields["model"].update(value="default", options=["default"])
+                fields["effort"].update(value="low", options=["low"])
+                fields["task"]["value"] = "Summarize the issue."
+                binding = {"connection_id": account, "generation": 1}
+            if node_id == "codex" and case == "mixed-connection-literal":
+                fields["provider_connection"]["value"] = "fixture-opaque"
+            if node_id == "claude" and case == "mixed-bridge-override":
+                fields["bridge_url"]["value"] = "https://fixture.invalid"
+            graph["nodes"].append(
+                {
+                    "id": node_id,
+                    "type": "genericNode",
+                    "position": {"x": len(graph["nodes"]) * 400, "y": 260},
+                    "data": {
+                        "id": node_id,
+                        "type": kind,
+                        "node": component,
+                        "laomedo_authoring_bindings": binding,
+                    },
+                }
+            )
+        for source, kind, output, target, port, types in (
+            ("issue", "LaomedoGitHubIssue", "task", "codex", "task", ["Message"]),
+            (
+                "skill",
+                "LaomedoLocalSkill",
+                "skill",
+                "codex",
+                "skill_reference",
+                ["JSON"],
+            ),
+            (
+                "codex",
+                "LaomedoCodexAgent",
+                "run",
+                "claude",
+                "verified_changes",
+                ["JSON"],
+            ),
+        ):
+            outgoing = {
+                "id": source,
+                "dataType": kind,
+                "name": output,
+                "output_types": types,
+            }
+            incoming = {
+                "id": target,
+                "fieldName": port,
+                "type": "other",
+                "inputTypes": types,
+            }
+            graph["edges"].append(
+                {
+                    "id": f"{source}-{target}-{port}",
+                    "source": source,
+                    "target": target,
+                    "sourceHandle": json.dumps(outgoing),
+                    "targetHandle": json.dumps(incoming),
+                    "data": {"sourceHandle": outgoing, "targetHandle": incoming},
+                }
+            )
+        return json.dumps(graph, indent=2)
 
     @classmethod
     def seed(cls, case: str, flow_data: str) -> None:

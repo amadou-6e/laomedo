@@ -1,7 +1,7 @@
 # Paired staging on a disposable native database
 
 The fixture runs the production preparation helpers from Laomedo
-`571cd19485ea8ec13cd99947f62b9fe646ad1161` over the pinned native Langflow
+`af4a11220acff1d261d799a0a6c2ac20ea7df5a2` over the pinned native Langflow
 build. It receives the sealed native catalog on stdin. The inherited image
 must match the catalog, and the fixture runtime adds only exact, hash-checked
 files from the production revision and this driver.
@@ -34,6 +34,12 @@ inline operation data. They verify that admission refuses with the source
 database bytes unchanged. The separate `github-graph-raw-nul` and
 `github-graph-json5` cases verify refusals for malformed wire data on the
 pinned native SQLite.
+
+The `mixed-graph` case verifies byte-exact staging with shipped Issue, PR,
+Codex, Claude, OpenCode, and pinned Local Skill nodes. It carries synthetic
+saved-account IDs, a pinned Skill revision and normal task and review
+routing. `mixed-connection-literal` and `mixed-bridge-override` verify
+that unclassified authority refuses and the source bytes remain unchanged.
 
 `graph_catalog.py` is a separate offline template inventory. It validates the
 image-bound shipped GitHub Issue and PR component source bytes, invokes their
