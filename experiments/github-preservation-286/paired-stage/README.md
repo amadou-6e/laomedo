@@ -29,6 +29,7 @@ cannot classify. These cases do not use fixture-only table classification.
 `graph_catalog.py` is a separate offline template inventory. It validates the
 image-bound shipped GitHub Issue and PR component source bytes, invokes their
 native template builder, and compares the resulting template fields with the
-production trusted field lists. It reports names and default value types
+production trusted field lists. It reports names, default value types and the
+public default templates from the two fixed shipped source files
 without running a graph, discovering GitHub resources, or accepting saved
 component code. This inventory is input to a future saved-graph field policy.

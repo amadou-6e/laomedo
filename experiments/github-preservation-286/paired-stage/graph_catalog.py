@@ -36,7 +36,7 @@ class ShippedGraphCatalog:
 
     @classmethod
     def describe(cls, filename: str, kind: str, pin: str) -> dict:
-        """Report canonical keys and value types without emitting values or code."""
+        """Report public defaults from exact shipped source only."""
         from lfx.custom.custom_component.component import Component
         from lfx.custom.utils import build_custom_component_template
         from laomedo.integrations.langflow.graph_admission.settings import (
@@ -58,6 +58,7 @@ class ShippedGraphCatalog:
         return {
             "component": kind,
             "source_sha256": pin,
+            "rendered": rendered,
             "node_keys": sorted(rendered),
             "fields": {
                 name: (
