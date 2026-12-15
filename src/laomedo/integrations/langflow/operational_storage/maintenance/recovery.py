@@ -21,6 +21,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     IdentityRecoveryState,
+    IdentityRewriteMethod,
     MaintenancePhase,
     OperationsRecoveryState,
     PreparedDatabases,
@@ -164,7 +165,14 @@ class DatabaseRecovery:
         metadata: os.stat_result,
         prepared: PreparedDatabases,
     ) -> IdentityRecoveryState:
+        truncate = (
+            prepared.identity_rewrite_method is IdentityRewriteMethod.TRUNCATE_AND_COPY
+        )
         if not metadata.st_size:
+            if truncate:
+                if os.fstat(identity.fileno()) != metadata:
+                    raise MaintenanceError()
+                return IdentityRecoveryState.POSSIBLE_INTERRUPTED_TRUNCATION
             return IdentityRecoveryState.UNRECOGNIZED
         measured = ColdDatabaseBackup.measure(identity)
         if (measured.device, measured.inode) != (metadata.st_dev, metadata.st_ino):
@@ -181,10 +189,21 @@ class DatabaseRecovery:
             )
         if complete:
             return IdentityRecoveryState.COMPLETE
-        if cls._possible_partial(identity, backup, stage, measured.size, prepared):
+        if truncate:
+            partial = (
+                measured.size < prepared.identity.size
+                and cls._matches_stage_prefix(identity, stage, measured.size)
+            )
+            state = IdentityRecoveryState.POSSIBLE_INTERRUPTED_TRUNCATION
+        else:
+            partial = cls._matches_overwrite(
+                identity, backup, stage, measured.size, prepared
+            )
+            state = IdentityRecoveryState.POSSIBLE_PARTIAL_REWRITE
+        if partial:
             if ColdDatabaseBackup.measure(identity) != measured:
                 raise MaintenanceError()
-            return IdentityRecoveryState.POSSIBLE_PARTIAL_REWRITE
+            return state
         return IdentityRecoveryState.UNRECOGNIZED
 
     @staticmethod
@@ -232,7 +251,22 @@ class DatabaseRecovery:
         raise MaintenanceError()
 
     @staticmethod
-    def _possible_partial(
+    def _matches_stage_prefix(identity: BinaryIO, stage: BinaryIO, size: int) -> bool:
+        """Check that the shortened original object contains only staged bytes."""
+        identity.seek(0)
+        stage.seek(0)
+        for offset in range(0, size, BACKUP_CHUNK_BYTES):
+            length = min(BACKUP_CHUNK_BYTES, size - offset)
+            observed = identity.read(length)
+            replacement = stage.read(length)
+            if len(observed) != length or len(replacement) != length:
+                raise MaintenanceError()
+            if observed != replacement:
+                return False
+        return True
+
+    @staticmethod
+    def _matches_overwrite(
         identity: BinaryIO,
         backup: BinaryIO,
         stage: BinaryIO,

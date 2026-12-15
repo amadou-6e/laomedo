@@ -103,6 +103,13 @@ class ArtifactMeasurement(BaseModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$", repr=False)
 
 
+class IdentityRewriteMethod(str, Enum):
+    """A planned, same-file rewrite and its matching recovery interpretation."""
+
+    OVERWRITE = "overwrite"
+    TRUNCATE_AND_COPY = "truncate_and_copy"
+
+
 class PreparedDatabases(MaintenanceIntent):
     """Bind the exact preparation artifacts before the staged checkpoint."""
 
@@ -110,6 +117,7 @@ class PreparedDatabases(MaintenanceIntent):
     backup: ArtifactMeasurement = Field(repr=False)
     identity: ArtifactMeasurement = Field(repr=False)
     operations: ArtifactMeasurement = Field(repr=False)
+    identity_rewrite_method: IdentityRewriteMethod = IdentityRewriteMethod.OVERWRITE
 
     @model_validator(mode="after")
     def verify_distinct_artifacts(self) -> "PreparedDatabases":
@@ -130,6 +138,7 @@ class IdentityRecoveryState(str, Enum):
     COMPLETE = "complete"
     ORIGINAL_AND_COMPLETE = "original_and_complete"
     POSSIBLE_PARTIAL_REWRITE = "possible_partial_rewrite"
+    POSSIBLE_INTERRUPTED_TRUNCATION = "possible_interrupted_truncation"
     UNRECOGNIZED = "unrecognized"
 
 

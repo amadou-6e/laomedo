@@ -20,6 +20,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
     MaintenanceJournal,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    IdentityRewriteMethod,
     InspectionReport,
     MaintenancePhase,
     PreparedDatabases,
@@ -53,7 +54,13 @@ class DatabasePreparation:
         """Use the journal's admitted installation root and permission policy."""
         self.journal = journal
 
-    def prepare(self, operation_id: UUID, source: BinaryIO) -> InspectionReport:
+    def prepare(
+        self,
+        operation_id: UUID,
+        source: BinaryIO,
+        *,
+        identity_rewrite_method: IdentityRewriteMethod = IdentityRewriteMethod.OVERWRITE,
+    ) -> InspectionReport:
         """Prepare or refuse, retaining the pending marker and all artifacts.
 
         The caller holds a read-only handle to the cold, non-WAL main file,
@@ -63,13 +70,20 @@ class DatabasePreparation:
         to publish. The source handle remains owned by the caller.
         """
         try:
-            return self._prepare(operation_id, source)
+            if not isinstance(identity_rewrite_method, IdentityRewriteMethod):
+                raise MaintenanceError()
+            return self._prepare(operation_id, source, identity_rewrite_method)
         except MaintenanceError:
             raise
         except (ImportError, OSError, sqlite3.Error, PrivateStateError, ValueError):
             raise MaintenanceError() from None
 
-    def _prepare(self, operation_id: UUID, source: BinaryIO) -> InspectionReport:
+    def _prepare(
+        self,
+        operation_id: UUID,
+        source: BinaryIO,
+        identity_rewrite_method: IdentityRewriteMethod,
+    ) -> InspectionReport:
         validate_private_path(self.journal.root)
         source.seek(0)
         header = source.read(100)
@@ -138,6 +152,7 @@ class DatabasePreparation:
                     backup=current_backup,
                     identity=ColdDatabaseBackup.measure(identity),
                     operations=ColdDatabaseBackup.measure(operations),
+                    identity_rewrite_method=identity_rewrite_method,
                 )
                 flush_directory(directory)
                 destination = directory / PREPARATION_MANIFEST_NAME

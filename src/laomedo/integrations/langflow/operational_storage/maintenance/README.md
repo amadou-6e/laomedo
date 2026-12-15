@@ -44,6 +44,16 @@ does not identify the cause. Any live sidecar, wrong file, changing checkpoint,
 or impossible phase and file placement refuses observation. The report never
 grants permission to resume service or clear pending intent.
 
+The preparation manifest records the intended identity rewrite method. Older
+staged manifests whose method is absent retain the overwrite interpretation.
+For explicitly recorded truncate-and-copy, only an empty original file object
+or a strict byte-for-byte prefix of the verified identity stage can be reported
+as a possible interrupted truncation. For overwrite, the observer checks for a
+staged prefix followed by an original suffix. Both interpretations require
+matching file identities, verified retained artifacts, and the rewrite-pending
+phase or later. These observations describe contents and cannot prove which
+process wrote them. No rewrite or replay is enabled by selecting the method.
+
 ## Profile launcher fence
 
 `ProfileMarkerTransition` in `profile_marker.py` records the exact original

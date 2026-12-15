@@ -22,6 +22,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.journal impor
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     IdentityRecoveryState,
+    IdentityRewriteMethod,
     MaintenancePhase,
     OperationsRecoveryState,
     PreparedDatabases,
@@ -72,7 +73,7 @@ class DatabaseRecoveryTests(unittest.TestCase):
         self._write_manifest()
         self._advance(MaintenancePhase.STAGED)
 
-    def _write_manifest(self):
+    def _write_manifest(self, method=IdentityRewriteMethod.OVERWRITE):
         with ExitStack() as stack:
             source, backup, identity, operations = (
                 ColdDatabaseBackup.measure(stack.enter_context(path.open("rb")))
@@ -85,6 +86,7 @@ class DatabaseRecoveryTests(unittest.TestCase):
             backup=backup,
             identity=identity,
             operations=operations,
+            identity_rewrite_method=method,
         )
         self.manifest.write_text(manifest.model_dump_json(), encoding="utf-8")
 
@@ -146,6 +148,30 @@ class DatabaseRecoveryTests(unittest.TestCase):
         self.assertEqual(
             self._observe().identity, IdentityRecoveryState.ORIGINAL_AND_COMPLETE
         )
+
+    def test_truncate_and_copy_reports_only_short_exact_prefixes(self):
+        self._write_manifest(IdentityRewriteMethod.TRUNCATE_AND_COPY)
+        self.operations.rename(self.destination)
+        self._advance(MaintenancePhase.IDENTITY_REWRITE_PENDING)
+        for payload, expected in (
+            (b"", IdentityRecoveryState.POSSIBLE_INTERRUPTED_TRUNCATION),
+            (b"xyzc", IdentityRecoveryState.POSSIBLE_INTERRUPTED_TRUNCATION),
+            (b"xyzabb", IdentityRecoveryState.UNRECOGNIZED),
+            (b"xyzccc-tail", IdentityRecoveryState.UNRECOGNIZED),
+            (b"xyzccc", IdentityRecoveryState.COMPLETE),
+        ):
+            with self.subTest(payload=payload):
+                self.identity.write_bytes(payload)
+                self.assertEqual(self._observe(published=True).identity, expected)
+                self.assertEqual(self.identity.read_bytes(), payload)
+
+    def test_empty_truncate_and_copy_before_rewrite_pending_refuses(self):
+        self._write_manifest(IdentityRewriteMethod.TRUNCATE_AND_COPY)
+        self.operations.rename(self.destination)
+        self._advance(MaintenancePhase.OPERATIONS_PUBLISHED)
+        self.identity.write_bytes(b"")
+        with self.assertRaises(MaintenanceError):
+            self._observe(published=True)
 
     def test_sidecar_and_modified_backup_each_refuse(self):
         sidecar = self.identity.with_suffix(".db-wal")
