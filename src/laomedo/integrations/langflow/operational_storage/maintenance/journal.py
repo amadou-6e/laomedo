@@ -169,27 +169,59 @@ class MaintenanceJournal:
                 or ColdDatabaseBackup.measure(key) != origin.signing_key
             ):
                 raise MaintenanceError()
-            for name in (
-                ORIGINAL_PROFILE_MARKER_NAME,
-                SIDECAR_MANIFEST_NAME,
-                GUARD_RELEASE_INTENT_NAME,
-                ABANDONED_INTENT_NAME,
-                RELEASED_INTENT_NAME,
-            ):
-                try:
-                    (directory / name).lstat()
-                except FileNotFoundError:
-                    continue
-                raise MaintenanceError()
-            if self._read(operation_id, pending) != record:
-                raise MaintenanceError()
-            archive = directory / ABANDONED_INTENT_NAME
-            WindowsFileRename.move_without_replacement(pending, archive)
-            checked_file(archive, pending)
-            assert_startable(self.root)
-            return record.phase
+            with ExitStack() as held:
+                held.enter_context(WindowsFileAccess.hold_directory(directory.parent))
+                held.enter_context(WindowsFileAccess.hold_directory(directory))
+                self._hold_unpublished_marker_archive(held, record, directory, origin)
+                for name in (
+                    SIDECAR_MANIFEST_NAME,
+                    GUARD_RELEASE_INTENT_NAME,
+                    ABANDONED_INTENT_NAME,
+                    RELEASED_INTENT_NAME,
+                ):
+                    try:
+                        (directory / name).lstat()
+                    except FileNotFoundError:
+                        continue
+                    raise MaintenanceError()
+                if self._read(operation_id, pending) != record:
+                    raise MaintenanceError()
+                archive = directory / ABANDONED_INTENT_NAME
+                WindowsFileRename.move_without_replacement(pending, archive)
+                checked_file(archive, pending)
+                assert_startable(self.root)
+                return record.phase
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None
+
+    @staticmethod
+    def _hold_unpublished_marker_archive(
+        held: ExitStack,
+        record: MaintenanceRecord,
+        directory: Path,
+        origin: PreparationOrigin,
+    ) -> None:
+        """Admit an exact archive copy when the installed legacy marker is still original."""
+        archive_path = directory / ORIGINAL_PROFILE_MARKER_NAME
+        try:
+            archive_path.lstat()
+        except FileNotFoundError:
+            return
+        if record.phase is not MaintenancePhase.STAGED:
+            raise MaintenanceError()
+        archive = held.enter_context(WindowsFileAccess.open(archive_path))
+        manifest_path = directory / PREPARATION_MANIFEST_NAME
+        manifest = held.enter_context(WindowsFileAccess.open(manifest_path))
+        data = manifest.read(MAX_RECORD_BYTES + 1)
+        if len(data) > MAX_RECORD_BYTES:
+            raise MaintenanceError()
+        prepared = PreparedDatabases.model_validate_json(data)
+        if not origin.matches_preparation(prepared) or not origin.matches_marker_bytes(
+            archive.read(MAX_RECORD_BYTES + 1)
+        ):
+            raise MaintenanceError()
+        checked_file(archive_path, archive)
+        checked_file(manifest_path, manifest)
 
     def verify_released(
         self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO

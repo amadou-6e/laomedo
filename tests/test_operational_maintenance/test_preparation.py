@@ -44,6 +44,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.operator impo
 from laomedo.integrations.langflow.operational_storage.maintenance.preparation import (
     DatabasePreparation,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     ABANDONED_INTENT_NAME,
     BACKUP_NAME,
@@ -277,6 +280,38 @@ class DatabasePreparationTests(unittest.TestCase):
             operator.prepare(self.operation_id)
         with self.assertRaises(MaintenanceError):
             assert_startable(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
+    def test_operator_abandons_after_the_legacy_marker_copy_only(self):
+        database = self._install_legacy_fixture()
+        operator = MaintenanceInspection(self.root)
+        self.assertIsNone(operator.prepare(self.operation_id).refusal)
+        legacy = self.root / PROFILE_RUNTIME_MARKER_NAME
+        pending = self.root / PENDING_NAME
+        archive = self.operation / ORIGINAL_PROFILE_MARKER_NAME
+        with (
+            patch(
+                "laomedo.integrations.langflow.operational_storage.maintenance.profile_marker.publish_record",
+                side_effect=OSError,
+            ),
+            self.assertRaises(MaintenanceError),
+        ):
+            ProfileMarkerTransition(self.journal).publish(self.operation_id)
+        paths = (legacy, archive, database, database.with_name("secret_key"))
+        before = {path: ColdDatabaseBackup.measure_named(path) for path in paths}
+        intent = ColdDatabaseBackup.measure_named(pending)
+        self.assertIs(
+            operator.abandon_preparation(self.operation_id), MaintenancePhase.STAGED
+        )
+        self.assertFalse(pending.exists())
+        self.assertEqual(
+            ColdDatabaseBackup.measure_named(self.operation / ABANDONED_INTENT_NAME),
+            intent,
+        )
+        self.assertEqual(
+            {path: ColdDatabaseBackup.measure_named(path) for path in paths}, before
+        )
+        assert_startable(self.root)
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
     def test_operator_honors_broker_lock_and_preserves_backup_on_schema_refusal(self):

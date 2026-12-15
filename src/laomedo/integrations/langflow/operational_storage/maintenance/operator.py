@@ -252,6 +252,8 @@ class MaintenanceInspection:
         key_path = self.root / "langflow" / "secret_key"
         with (
             self._broker_lock(),
+            WindowsFileAccess.hold_directory(self.root),
+            WindowsFileAccess.hold_directory(key_path.parent),
             self._read_store("langflow") as source,
             WindowsFileAccess.open(marker_path, allow_readers=True) as marker,
             WindowsFileAccess.open(key_path, allow_readers=True) as key,

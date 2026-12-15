@@ -36,8 +36,11 @@ an exact recorded preparation origin, the original version-1 marker, and
 no installed operations database, SQLite sidecars or cutover records. The
 operator holds the original files while the journal archives the exact pending
 marker by its Windows handle to `abandoned-intent.json` without replacement.
-Recovery artifacts stay in their private operation directory. An interrupted
-preparation that never wrote its origin record still requires separate review.
+If the operation stopped after copying the original marker to its archive, the
+command also accepts that exact copy while the installed marker still matches
+its original file identity and contents. Recovery artifacts stay in their
+private operation directory. An interrupted preparation that never wrote its
+origin record still requires separate review.
 
 `DatabasePreparation` in `preparation.py` couples the existing maintenance
 journal, backup, native inspection, and stage verifiers. It accepts a read-only
