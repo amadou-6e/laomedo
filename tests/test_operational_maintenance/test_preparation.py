@@ -237,6 +237,9 @@ class DatabasePreparationTests(unittest.TestCase):
         assert_startable(self.root)
         with self.assertRaises(MaintenanceError):
             operator.abandon_preparation(self.operation_id)
+        with self.assertRaises(MaintenanceError):
+            operator.prepare(self.operation_id)
+        assert_startable(self.root)
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
     def test_operator_refuses_abandon_with_a_changed_origin_or_cutover_evidence(self):

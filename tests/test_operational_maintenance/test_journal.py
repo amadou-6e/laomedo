@@ -246,7 +246,7 @@ class MaintenanceTests(unittest.TestCase):
             self.journal.begin(self.operation_id)
         self.assertEqual(note.read_text(), "existing artifact")
         self.assertFalse((operation / JOURNAL_NAME).exists())
-        self.assertTrue((self.root / PENDING_NAME).is_file())
+        assert_startable(self.root)
 
     def test_rename_failure_retains_flushed_temporary_and_prior_journal(self):
         record = self.journal.begin(self.operation_id)

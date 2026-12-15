@@ -13,6 +13,7 @@ from laomedo.host.private_state.errors import PrivateStateError
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
 from laomedo.host.private_state.utils import (
     prepare_private_directory,
+    validate_private_path,
     verify_private_directory,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
@@ -75,15 +76,18 @@ class MaintenanceJournal:
         try:
             intent = MaintenanceIntent(version=2, operation_id=operation_id)
             self._admit_root()
+            directory = self.root / DIRECTORY_NAME
+            validate_private_path(directory)
+            operation = directory / str(operation_id)
+            if os.path.lexists(operation):
+                raise MaintenanceError()
             with (self.root / PENDING_NAME).open("xb") as handle:
                 handle.write(intent.model_dump_json().encode("utf-8"))
                 handle.flush()
                 os.fsync(handle.fileno())
             flush_directory(self.root)
             with intent_lock(self.root / PENDING_NAME):
-                directory = self.root / DIRECTORY_NAME
                 prepare_private_directory(directory, policy=self.permission_policy)
-                operation = directory / str(operation_id)
                 # Never adopt even an empty directory from an earlier attempt.
                 if os.path.lexists(operation):
                     raise MaintenanceError()
