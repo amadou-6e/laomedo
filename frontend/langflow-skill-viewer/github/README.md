@@ -20,3 +20,7 @@ only when it is absent, or when the selected account cannot access its repositor
 The empty editor prompt does not change execution defaults: as confirmed by the
 owner, a blank value retains the existing host/public path. A nonempty saved
 account selection never falls back to either path.
+
+`interface/GitHubRunApprovalDialog.tsx` renders the decision in a separate
+React root with the tooltip context required by the native modal. Closing,
+aborting, or failing to render the dialog declines the pending run.

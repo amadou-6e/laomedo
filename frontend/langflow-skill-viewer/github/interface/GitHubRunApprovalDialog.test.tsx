@@ -2,13 +2,6 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import GitHubRunApprovalDialog, { showGitHubRunApproval } from "./GitHubRunApprovalDialog";
 import type { GitHubRunPlan } from "../models";
 
-jest.mock("@/modals/baseModal", () => {
-  const Modal = ({ open, children }: any) => open ? <div role="dialog">{children}</div> : null;
-  Modal.Header = ({ children, description }: any) => <header>{children}<p>{description}</p></header>;
-  Modal.Content = ({ children }: any) => <main>{children}</main>;
-  Modal.Footer = ({ children }: any) => <footer>{children}</footer>;
-  return { __esModule: true, default: Modal };
-});
 const plan: GitHubRunPlan = { reference: "p".repeat(43), nodes: [
   { principal: { id: 1, login: "owner" }, generation: 1, selection: { vertex_id: "pr", connection_id: "account", kind: "pr", repository: { id: 2, full_name: "owner/private", private: true }, number: 12, operations: ["modify", "close"] } },
   { principal: { id: 3, login: "other" }, generation: 2, selection: { vertex_id: "issue", connection_id: "other-account", kind: "issue", repository: { id: 4, full_name: "other/repo", private: true }, number: 8, operations: ["modify"] } },
