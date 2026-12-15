@@ -45,7 +45,6 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     LEGACY_INSPECTION_MAX_BYTES,
     MAX_RECORD_BYTES,
     PENDING_NAME,
-    WINDOWS_OPEN_REPARSE_POINT,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarObservation,
@@ -54,9 +53,11 @@ from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_model
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
     checked_file,
-    checked_metadata,
     intent_lock,
     read_record,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileAccess,
 )
 
 
@@ -114,8 +115,8 @@ class MaintenanceInspection:
         with (
             self._broker_lock(),
             self._read_store("langflow") as source,
-            self._read_file(marker_path, allow_readers=True) as marker,
-            self._read_file(key_path, allow_readers=True) as key,
+            WindowsFileAccess.open(marker_path, allow_readers=True) as marker,
+            WindowsFileAccess.open(key_path, allow_readers=True) as key,
         ):
             expected_marker = self._legacy_marker()
             if (
@@ -146,9 +147,11 @@ class MaintenanceInspection:
         with (
             self._broker_lock(),
             self._read_store("langflow") as source,
-            self._read_file(marker_path, allow_readers=True) as marker,
-            self._read_file(key_path, allow_readers=True) as key,
-            self._read_file(self.root / PENDING_NAME, allow_rename=True) as pending,
+            WindowsFileAccess.open(marker_path, allow_readers=True) as marker,
+            WindowsFileAccess.open(key_path, allow_readers=True) as key,
+            WindowsFileAccess.open(
+                self.root / PENDING_NAME, allow_rename=True
+            ) as pending,
         ):
             self._verify_legacy_layout()
             ProfileRuntimeMarker.model_validate_json(
@@ -224,46 +227,7 @@ class MaintenanceInspection:
     def _read_store(
         self, folder: str, *, allow_readers: bool = False
     ) -> Iterator[BinaryIO]:
-        with self._read_file(
+        with WindowsFileAccess.open(
             self.root / folder / "flow.db", allow_readers=allow_readers
         ) as stream:
-            yield stream
-
-    @staticmethod
-    @contextmanager
-    def _read_file(
-        path: Path, *, allow_readers: bool = False, allow_rename: bool = False
-    ) -> Iterator[BinaryIO]:
-        import msvcrt
-        import pywintypes
-        import win32con
-        import win32file
-
-        validate_private_path(path.parent)
-        try:
-            checked_metadata(path)
-            native = win32file.CreateFile(
-                str(path),
-                win32con.GENERIC_READ | (win32con.DELETE if allow_rename else 0),
-                win32con.FILE_SHARE_READ if allow_readers else 0,
-                None,
-                win32con.OPEN_EXISTING,
-                WINDOWS_OPEN_REPARSE_POINT,
-                None,
-            )
-        except (FileNotFoundError, pywintypes.error):
-            raise MaintenanceError() from None
-        try:
-            descriptor = msvcrt.open_osfhandle(int(native), os.O_RDONLY | os.O_BINARY)
-        except BaseException:
-            native.Close()
-            raise
-        native.Detach()
-        try:
-            stream = os.fdopen(descriptor, "rb")
-        except BaseException:
-            os.close(descriptor)
-            raise
-        with stream:
-            checked_file(path, stream)
             yield stream

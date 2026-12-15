@@ -62,6 +62,14 @@ maintenance state and is omitted from the inspection report.
 This preparation API is exercised with disposable data. Launcher exclusion
 and recovery of the installed pair still require their own verified path.
 
+`WindowsFileAccess` opens existing maintenance files with explicit sharing,
+creates new files exclusively, and checks that the opened file is still at
+the expected name. Its read-only duplicate lets verifiers read the held file
+without permitting another process to open it. The duplicate shares the file
+position, so use both handles sequentially. The class can also hold a
+directory against rename and truncate a writable file by its held handle.
+These are custody primitives for the cutover. The CLI has no apply command.
+
 The journal records offline intent and ordered progress. The startup guard
 checks for the marker before starting either managed launch mode. The Windows
 local-profile script checks the same marker before preparing directories or
