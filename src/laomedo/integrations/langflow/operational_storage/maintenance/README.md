@@ -26,10 +26,18 @@ and signing-key measurements in the private preparation directory. A refused
 schema retains this origin record alongside its backup. None of those
 measurements is emitted in a command report.
 The pending marker blocks managed startup even if preparation refuses after
-backup or is interrupted. There is no command to abandon a pending preparation
-in this version. Use `inspect-legacy` first to check admission without creating
-a pending operation. Successful preparation leaves both databases at their
-staged names.
+backup or is interrupted. Use `inspect-legacy` first to check admission without
+creating a pending operation. Successful preparation leaves both databases at
+their staged names.
+
+`laomedo-maintenance abandon --state <absolute-profile-root> --operation <operation-uuid>`
+releases the startup guard only for `INTENT`, `BACKED_UP` or `STAGED` with
+an exact recorded preparation origin, the original version-1 marker, and
+no installed operations database, SQLite sidecars or cutover records. The
+operator holds the original files while the journal archives the exact pending
+marker by its Windows handle to `abandoned-intent.json` without replacement.
+Recovery artifacts stay in their private operation directory. An interrupted
+preparation that never wrote its origin record still requires separate review.
 
 `DatabasePreparation` in `preparation.py` couples the existing maintenance
 journal, backup, native inspection, and stage verifiers. It accepts a read-only

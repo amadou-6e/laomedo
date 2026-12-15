@@ -44,6 +44,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.preparation i
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     LEGACY_INSPECTION_MAX_BYTES,
     MAX_RECORD_BYTES,
+    PENDING_NAME,
     WINDOWS_OPEN_REPARSE_POINT,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
@@ -135,6 +136,31 @@ class MaintenanceInspection:
             self._verify_legacy_layout()
         return report
 
+    def abandon_preparation(self, operation_id: UUID) -> MaintenancePhase:
+        """Release the pending gate only for a proven, unchanged legacy profile."""
+        policy = self._permission_policy()
+        verify_private_directory(self.root, policy=policy)
+        journal = MaintenanceJournal(self.root, policy)
+        marker_path = self.root / PROFILE_RUNTIME_MARKER_NAME
+        key_path = self.root / "langflow" / "secret_key"
+        with (
+            self._broker_lock(),
+            self._read_store("langflow") as source,
+            self._read_file(marker_path, allow_readers=True) as marker,
+            self._read_file(key_path, allow_readers=True) as key,
+            self._read_file(self.root / PENDING_NAME, allow_rename=True) as pending,
+        ):
+            self._verify_legacy_layout()
+            ProfileRuntimeMarker.model_validate_json(
+                marker.read(MAX_RECORD_BYTES + 1).decode("utf-8-sig"), strict=True
+            )
+            checked_file(self.root / "langflow" / "flow.db", source)
+            checked_file(marker_path, marker)
+            checked_file(key_path, key)
+            return journal.abandon_preparation(
+                operation_id, pending, source, marker, key
+            )
+
     def _legacy_marker(self) -> bytes:
         """Require a legacy marker and an installation free of recovery files."""
         assert_startable(self.root)
@@ -205,25 +231,27 @@ class MaintenanceInspection:
 
     @staticmethod
     @contextmanager
-    def _read_file(path: Path, *, allow_readers: bool = False) -> Iterator[BinaryIO]:
+    def _read_file(
+        path: Path, *, allow_readers: bool = False, allow_rename: bool = False
+    ) -> Iterator[BinaryIO]:
         import msvcrt
         import pywintypes
         import win32con
         import win32file
 
         validate_private_path(path.parent)
-        checked_metadata(path)
         try:
+            checked_metadata(path)
             native = win32file.CreateFile(
                 str(path),
-                win32con.GENERIC_READ,
+                win32con.GENERIC_READ | (win32con.DELETE if allow_rename else 0),
                 win32con.FILE_SHARE_READ if allow_readers else 0,
                 None,
                 win32con.OPEN_EXISTING,
                 WINDOWS_OPEN_REPARSE_POINT,
                 None,
             )
-        except pywintypes.error:
+        except (FileNotFoundError, pywintypes.error):
             raise MaintenanceError() from None
         try:
             descriptor = msvcrt.open_osfhandle(int(native), os.O_RDONLY | os.O_BINARY)

@@ -1,6 +1,7 @@
 """Fixed offline-maintenance protocol names; no environment configuration."""
 
 PENDING_NAME = "maintenance-pending.json"
+ABANDONED_INTENT_NAME = "abandoned-intent.json"
 DIRECTORY_NAME = "maintenance"
 JOURNAL_NAME = "journal.json"
 MAX_RECORD_BYTES = 4096
@@ -15,6 +16,7 @@ ORIGINAL_PROFILE_MARKER_NAME = "original-profile-marker.json"
 SIDECAR_MANIFEST_NAME = "sidecars.json"
 GUARD_RELEASE_INTENT_NAME = "guard-release.json"
 WINDOWS_OPEN_REPARSE_POINT = 0x00200000
+WINDOWS_FILE_RENAME_INFO_CLASS = 3
 LEGACY_INSPECTION_MAX_BYTES = 64 * 1024 * 1024
 
 # Installation inspection: pinned native source and its single migration head.

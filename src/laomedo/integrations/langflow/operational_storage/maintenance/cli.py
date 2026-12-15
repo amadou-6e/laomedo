@@ -1,4 +1,4 @@
-"""Prepare or inspect a stopped Windows installation."""
+"""Prepare or inspect a stopped Windows installation, or abandon its preparation."""
 
 import argparse
 import json
@@ -21,7 +21,8 @@ def main() -> None:
     """Return one safe result using the selected root and operation."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
-        "check", choices=("inspect-legacy", "prepare", "status", "check-release")
+        "check",
+        choices=("inspect-legacy", "prepare", "abandon", "status", "check-release"),
     )
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--operation")
@@ -50,6 +51,9 @@ def main() -> None:
         elif args.check == "status":
             phase = inspection.status(UUID(args.operation))
             output = {"status": "observed", "phase": phase.value}
+        elif args.check == "abandon":
+            phase = inspection.abandon_preparation(UUID(args.operation))
+            output = {"status": "abandoned", "phase": phase.value}
         else:
             release = inspection.check_release(UUID(args.operation))
             output = {

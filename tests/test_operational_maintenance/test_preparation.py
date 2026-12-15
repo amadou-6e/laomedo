@@ -45,10 +45,12 @@ from laomedo.integrations.langflow.operational_storage.maintenance.preparation i
     DatabasePreparation,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    ABANDONED_INTENT_NAME,
     BACKUP_NAME,
     DIRECTORY_NAME,
     IDENTITY_STAGE_NAME,
     OPERATIONS_STAGE_NAME,
+    ORIGINAL_PROFILE_MARKER_NAME,
     PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
@@ -209,6 +211,57 @@ class DatabasePreparationTests(unittest.TestCase):
         self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), before)
         self.assertEqual(database.read_bytes(), before)
         self.assertFalse((self.operation / IDENTITY_STAGE_NAME).exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
+    def test_operator_abandons_a_refused_preparation_and_preserves_the_evidence(self):
+        database = self._install_legacy_fixture(extra_table=True)
+        before = ColdDatabaseBackup.measure_named(database)
+        operator = MaintenanceInspection(self.root)
+        self.assertEqual(
+            operator.prepare(self.operation_id).refusal, InspectionRefusal.EXTRA_OBJECTS
+        )
+        pending = self.root / PENDING_NAME
+        exact_intent = ColdDatabaseBackup.measure_named(pending)
+        self.assertIs(
+            operator.abandon_preparation(self.operation_id), MaintenancePhase.BACKED_UP
+        )
+        self.assertFalse(pending.exists())
+        self.assertEqual(
+            ColdDatabaseBackup.measure_named(self.operation / ABANDONED_INTENT_NAME),
+            exact_intent,
+        )
+        self.assertEqual(ColdDatabaseBackup.measure_named(database), before)
+        self.assertEqual(
+            (self.operation / BACKUP_NAME).read_bytes(), database.read_bytes()
+        )
+        assert_startable(self.root)
+        with self.assertRaises(MaintenanceError):
+            operator.abandon_preparation(self.operation_id)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
+    def test_operator_refuses_abandon_with_a_changed_origin_or_cutover_evidence(self):
+        database = self._install_legacy_fixture()
+        operator = MaintenanceInspection(self.root)
+        operator.prepare(self.operation_id)
+        pending = self.root / PENDING_NAME
+        exact_intent = ColdDatabaseBackup.measure_named(pending)
+        with self.assertRaises(MaintenanceError):
+            operator.abandon_preparation(uuid4())
+        key = database.with_name("secret_key")
+        known_key = key.read_bytes()
+        key.write_bytes(b"changed key")
+        with self.assertRaises(MaintenanceError):
+            operator.abandon_preparation(self.operation_id)
+        key.write_bytes(known_key)
+        (self.operation / ORIGINAL_PROFILE_MARKER_NAME).write_bytes(
+            b"earlier fence attempt"
+        )
+        with self.assertRaises(MaintenanceError):
+            operator.abandon_preparation(self.operation_id)
+        self.assertEqual(ColdDatabaseBackup.measure_named(pending), exact_intent)
+        self.assertFalse((self.operation / ABANDONED_INTENT_NAME).exists())
+        with self.assertRaises(MaintenanceError):
+            assert_startable(self.root)
 
     def test_refused_schema_keeps_a_verified_backup_and_no_stages(self):
         self._create_source(extra_table=True)

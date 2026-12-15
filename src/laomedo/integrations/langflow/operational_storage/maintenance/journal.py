@@ -1,4 +1,4 @@
-"""Record offline progress without any database publication or marker-clear API."""
+"""Record offline progress and preserve explicitly abandoned preparation markers."""
 
 import os
 from pathlib import Path
@@ -25,28 +25,38 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     MaintenanceIntent,
     MaintenancePhase,
     MaintenanceRecord,
+    PreparationOrigin,
     PreparedDatabases,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.restart import (
     CatalogRestartAdmission,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    ABANDONED_INTENT_NAME,
     DIRECTORY_NAME,
+    GUARD_RELEASE_INTENT_NAME,
     IDENTITY_STAGE_NAME,
     JOURNAL_NAME,
     MAX_RECORD_BYTES,
+    ORIGINAL_PROFILE_MARKER_NAME,
     PENDING_NAME,
     PREPARATION_MANIFEST_NAME,
+    PREPARATION_ORIGIN_NAME,
+    SIDECAR_MANIFEST_NAME,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.sidecar_models import (
     SidecarPlacement,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
+    assert_startable,
     checked_file,
     flush_directory,
     intent_lock,
     publish_record,
     read_record,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.windows import (
+    WindowsFileRename,
 )
 
 
@@ -111,6 +121,62 @@ class MaintenanceJournal:
 
             ProfileMarkerTransition(self).require_published(expected.operation_id)
         return self._advance(expected, phase)
+
+    def abandon_preparation(
+        self,
+        operation_id: UUID,
+        pending: BinaryIO,
+        identity: BinaryIO,
+        marker: BinaryIO,
+        key: BinaryIO,
+    ) -> MaintenancePhase:
+        """Archive an exclusive pending marker after confirming the pre-cutover origin.
+
+        The operator holds all original files and has checked the legacy layout
+        and absence of SQLite sidecars. Keep the pending handle exclusive until
+        the move and archive identity confirmation have returned.
+        """
+        try:
+            self._admit_root()
+            record = self._read(operation_id, pending)
+            if record.phase not in (
+                MaintenancePhase.INTENT,
+                MaintenancePhase.BACKED_UP,
+                MaintenancePhase.STAGED,
+            ):
+                raise MaintenanceError()
+            directory = self.root / DIRECTORY_NAME / str(operation_id)
+            origin = PreparationOrigin.model_validate_json(
+                read_record(directory / PREPARATION_ORIGIN_NAME)
+            )
+            if (
+                origin.operation_id != record.operation_id
+                or origin.version != record.version
+                or ColdDatabaseBackup.measure(identity) != origin.source
+                or ColdDatabaseBackup.measure(marker) != origin.profile_marker
+                or ColdDatabaseBackup.measure(key) != origin.signing_key
+            ):
+                raise MaintenanceError()
+            for name in (
+                ORIGINAL_PROFILE_MARKER_NAME,
+                SIDECAR_MANIFEST_NAME,
+                GUARD_RELEASE_INTENT_NAME,
+                ABANDONED_INTENT_NAME,
+            ):
+                try:
+                    (directory / name).lstat()
+                except FileNotFoundError:
+                    continue
+                raise MaintenanceError()
+            if self._read(operation_id, pending) != record:
+                raise MaintenanceError()
+            archive = directory / ABANDONED_INTENT_NAME
+            WindowsFileRename.move_without_replacement(pending, archive)
+            checked_file(archive, pending)
+            assert_startable(self.root)
+            return record.phase
+        except (OSError, PrivateStateError, ValidationError):
+            raise MaintenanceError() from None
 
     def verify_released(
         self, expected: MaintenanceRecord, identity: BinaryIO, operations: BinaryIO
