@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 from typing import BinaryIO
 from uuid import UUID
 
@@ -17,6 +18,9 @@ from laomedo.host.private_state.utils import (
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
+    ColdDatabaseBackup,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
     MaintenanceIntent,
     MaintenancePhase,
@@ -28,6 +32,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.restart impor
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     DIRECTORY_NAME,
+    IDENTITY_STAGE_NAME,
     JOURNAL_NAME,
     MAX_RECORD_BYTES,
     PENDING_NAME,
@@ -112,9 +117,9 @@ class MaintenanceJournal:
     ) -> MaintenanceRecord:
         """Publish VERIFIED after fresh paired checks under uninterrupted custody.
 
-        The caller holds both installed files read-only, excludes writes and
-        replacement, and permits the verifier's own read-only SQLite opens.
-        The pending marker remains in place.
+        The caller retains both installed handles read-only and excludes writes
+        and replacement. SQLite opens private proven copies, so neither installed
+        file needs to be reopened. The pending marker remains in place.
         """
         from laomedo.integrations.langflow.operational_storage.maintenance.guard_release import (
             GuardRelease,
@@ -131,7 +136,7 @@ class MaintenanceJournal:
                 raise MaintenanceError()
             payload = read_record(manifest)
             prepared = PreparedDatabases.model_validate_json(payload)
-            CatalogRestartAdmission(self.root).verify_pair(prepared, cold=True)
+            self._verify_released_stores(manifest.parent, prepared, operations)
             if (
                 release.observe(operation, identity, operations) != first
                 or read_record(manifest) != payload
@@ -140,6 +145,29 @@ class MaintenanceJournal:
             return self._advance(expected, MaintenancePhase.VERIFIED)
         except (OSError, PrivateStateError, sqlite3.Error, ValidationError):
             raise MaintenanceError() from None
+
+    def _verify_released_stores(
+        self, directory: Path, prepared: PreparedDatabases, operations: BinaryIO
+    ) -> None:
+        """Use the retained identity stage and a streamed copy of the held operations file."""
+        identity_stage = directory / IDENTITY_STAGE_NAME
+        with TemporaryDirectory(prefix="verification-", dir=directory) as scratch:
+            snapshot = Path(scratch) / "flow.db"
+            with snapshot.open("x+b", buffering=0) as copied:
+                ColdDatabaseBackup.copy(operations, copied)
+                checked_file(snapshot, copied)
+                measured = ColdDatabaseBackup.measure(copied)
+                if (measured.size, measured.sha256) != (
+                    prepared.operations.size,
+                    prepared.operations.sha256,
+                ):
+                    raise MaintenanceError()
+                CatalogRestartAdmission(self.root).verify_cold_pair(
+                    identity_stage, prepared.identity, snapshot, measured
+                )
+                checked_file(snapshot, copied)
+                if ColdDatabaseBackup.measure(copied) != measured:
+                    raise MaintenanceError()
 
     def _advance(
         self, expected: MaintenanceRecord, phase: MaintenancePhase

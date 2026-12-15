@@ -106,13 +106,13 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
         fixture._advance(MaintenancePhase.IDENTITY_REWRITTEN)
         inspection = MaintenanceInspection(fixture.root)
         with (
-            inspection._read_store("langflow", allow_readers=True) as identity,
-            inspection._read_store("operations", allow_readers=True) as operations,
+            inspection._read_store("langflow") as identity,
+            inspection._read_store("operations") as operations,
         ):
             with self.assertRaises(PermissionError):
-                with fixture.identity.open("r+b"):
+                with fixture.identity.open("rb"):
                     self.fail(
-                        "The identity store admitted a writer during verification"
+                        "The identity store admitted another open during verification"
                     )
             GuardRelease(fixture.journal).record(
                 fixture.operation_id, identity, operations
@@ -125,6 +125,9 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
                 fixture.record, identity, operations
             )
             self.assertIs(fixture.record.phase, MaintenancePhase.VERIFIED)
+            self.assertFalse(any(fixture.manifest.parent.glob("verification-*")))
+            with self.assertRaises(PermissionError), fixture.destination.open("rb"):
+                self.fail("The operations store lost its exclusive handle")
             fixture._advance(MaintenancePhase.COMPLETED)
             with self.assertRaises(MaintenanceError):
                 assert_startable(fixture.root)

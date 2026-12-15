@@ -139,8 +139,9 @@ to make a verified backup and prepare both stores. Preparation creates the
 pending maintenance marker, so managed startup stays blocked. Keep the
 operation UUID and leave the installed database and private artifacts in place.
 If the schema is refused after the backup, the backup and pending marker are
-retained for inspection. Use `inspect-legacy` first to check admission before
-creating a pending operation.
+retained for inspection, and managed startup remains blocked. This version
+has no command to abandon a pending preparation. Use `inspect-legacy` first
+to check admission before creating a pending operation.
 
 Inspect a stopped, pending preservation operation with
 `laomedo-maintenance status --state <absolute-profile-root> --operation <operation-uuid>`.

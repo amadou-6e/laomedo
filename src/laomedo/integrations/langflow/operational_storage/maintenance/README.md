@@ -21,8 +21,11 @@ reading, and holds the version-1 marker and nonempty signing key against
 replacement. It refuses an existing operation, published operations store,
 or any SQLite sidecars. It records truncate-and-copy as the intended
 rewrite method and leaves the original database and version-1 marker in place.
-The pending marker blocks managed startup. The command does not publish either
-staged database.
+The pending marker blocks managed startup even if preparation refuses after
+backup or is interrupted. There is no command to abandon a pending preparation
+in this version. Use `inspect-legacy` first to check admission without creating
+a pending operation. Successful preparation leaves both databases at their
+staged names.
 
 `DatabasePreparation` in `preparation.py` couples the existing maintenance
 journal, backup, native inspection, and stage verifiers. It accepts a read-only
@@ -125,12 +128,15 @@ read-only database handles. Neither moves a file, replays a release, clears
 maintenance intent, or establishes custody for its caller.
 
 `MaintenanceJournal.verify_released` is the transition to `VERIFIED`. It
-requires all six guards at their recorded release names, opens both installed
-stores read-only for fresh SQLite integrity, foreign-key and store-ownership
-checks, then rechecks the release evidence before advancing the journal. Keep
-the installed files held against writes and replacement while permitting those
-read-only opens. The ordinary `advance` method refuses a direct `VERIFIED`
-transition. Verification and journal advancement leave pending intent in place.
+requires all six guards at their recorded release names and keeps the installed
+files held against writes and replacement. The verified identity stage and a
+byte-verified, streamed copy of the held operations database feed fresh SQLite
+integrity, foreign-key and store-ownership checks. The copy lives in a temporary
+directory inside the private operation directory. Interruption can leave that
+copy behind. SQLite opens these two files read-only without reopening the
+installed paths. The journal rechecks the held installed files and release
+evidence before recording verification. Verification leaves pending intent in
+place.
 
 ## Profile launcher fence
 

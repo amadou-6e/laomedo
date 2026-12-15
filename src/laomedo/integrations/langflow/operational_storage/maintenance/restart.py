@@ -97,18 +97,29 @@ class CatalogRestartAdmission:
             raise MaintenanceError()
         assert_startable(self.root)
 
-    def verify_pair(self, prepared: PreparedDatabases, *, cold: bool = False) -> None:
-        """Verify distinct store identities and ownership in SQLite.
-
-        For cold verification the caller holds both stores against writes and
-        replacement and has already verified that no sidecars remain.
-        """
+    def verify_pair(self, prepared: PreparedDatabases) -> None:
+        """Verify installed stores at restart, including SQLite recovery state."""
         identity = self.root / "langflow" / "flow.db"
         operations = self.root / "operations" / "flow.db"
         validate_private_path(identity.parent)
         validate_private_path(operations.parent)
-        self._verify_store(identity, prepared.source, operational=False, cold=cold)
-        self._verify_store(operations, prepared.operations, operational=True, cold=cold)
+        self._verify_store(identity, prepared.source, operational=False, cold=False)
+        self._verify_store(
+            operations, prepared.operations, operational=True, cold=False
+        )
+
+    def verify_cold_pair(
+        self,
+        identity: Path,
+        identity_measurement: ArtifactMeasurement,
+        operations: Path,
+        operations_measurement: ArtifactMeasurement,
+    ) -> None:
+        """Verify proven copies while the caller retains both installed handles."""
+        self._verify_store(identity, identity_measurement, operational=False, cold=True)
+        self._verify_store(
+            operations, operations_measurement, operational=True, cold=True
+        )
 
     @staticmethod
     def _verify_store(
