@@ -75,6 +75,16 @@ export async function profileMode(signal?: AbortSignal): Promise<boolean> {
 	return body.enabled;
 }
 
+export async function renewProfileSession(): Promise<boolean> {
+	if (!(await profileMode())) return false;
+	const response = await request("/api/v1/refresh", {
+		method: "POST",
+		credentials: "same-origin",
+		cache: "no-store",
+	});
+	return response.ok;
+}
+
 export async function listProfiles(
 	signal?: AbortSignal,
 ): Promise<ProfileIndex> {

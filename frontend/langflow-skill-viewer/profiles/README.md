@@ -8,6 +8,12 @@ checks the authenticated identity before restoring the cookie session in a fresh
 document. This discards old query/mutation/store callbacks on profile entry. It does
 not store PINs, mint tokens or introduce another authentication protocol.
 
+On page entry, a negative native session probe can indicate an expired access
+token while the browser still has a valid refresh cookie. The profile overlay
+attempts the existing same-origin refresh once and probes the session again
+before routing to PIN entry. The browser manages the cookies and the startup
+probe still determines the identity. Ordinary Langflow leaves this path alone.
+
 The pinned upstream auth-guard adapter preserves the full same-site path, query
 and fragment in its encoded login return URL. Revalidating a cookie on reload
 must not drop the assistant conversation identity or other route parameters.

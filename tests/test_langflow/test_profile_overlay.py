@@ -28,6 +28,7 @@ class ProfileOverlayTests(unittest.TestCase):
             "components/core/appHeaderComponent/components/HeaderMenu/index.tsx": 'export const HeaderMenuItemButton = ({ icon = "", onClick, children }) => (\n    onClick={onClick}\n',
             "controllers/API/queries/auth/use-post-logout.ts": 'console.error(error);\n    if (autoLogin) {\napi.post(`${getURL("LOGOUT")}`)\n',
             "contexts/authContext.tsx": "      {children}\n",
+            "controllers/API/queries/auth/use-get-auth-session.ts": '      const response = await api.get<SessionResponse>(getURL("SESSION"));\n',
             "customization/components/custom-settings-password-form-gate.tsx": "  return <>{children}</>;\n",
             "pages/SettingsPage/pages/GeneralPage/index.tsx": "          <ProfilePictureFormComponent\n            userData={userData}\n          />\n",
             "pages/MainPage/pages/empty-page.tsx": "  const handleUserTrack = (key: string) => () => {\n",
@@ -40,6 +41,10 @@ class ProfileOverlayTests(unittest.TestCase):
     def test_missing_late_anchor_preserves_every_file_and_adds_no_profile_assets(self):
         for relative, code in (
             ("contexts/authContext.tsx", "profile_auth_context_anchor_missing"),
+            (
+                "controllers/API/queries/auth/use-get-auth-session.ts",
+                "profile_session_renewal_anchor_missing",
+            ),
             (
                 "customization/components/custom-settings-password-form-gate.tsx",
                 "profile_password_gate_anchor_missing",
@@ -87,6 +92,12 @@ class ProfileOverlayTests(unittest.TestCase):
         self.assertIn(
             "<ProfileSessionSync />",
             (self.frontend / "contexts/authContext.tsx").read_text(),
+        )
+        self.assertIn(
+            "response.data.authenticated === false && await renewProfileSession()",
+            (
+                self.frontend / "controllers/API/queries/auth/use-get-auth-session.ts"
+            ).read_text(),
         )
         self.assertEqual(
             (self.frontend / "components/laomedoProfiles/Profile.tsx").read_bytes(),
