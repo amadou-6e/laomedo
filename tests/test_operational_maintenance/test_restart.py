@@ -15,6 +15,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.guard_release
     GuardRelease,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.models import (
+    IdentityRewriteMethod,
     MaintenancePhase,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.operator import (
@@ -74,7 +75,7 @@ class CatalogRestartAdmissionTests(unittest.TestCase):
                     database.execute(statement)
         self.fixture.backup.write_bytes(self.fixture.identity.read_bytes())
         self.fixture.stage.write_bytes(self.fixture.identity.read_bytes())
-        self.fixture._write_manifest()
+        self.fixture._write_manifest(IdentityRewriteMethod.TRUNCATE_AND_COPY)
         test.transition.publish(self.fixture.operation_id)
         directory = self.fixture.manifest.parent
         for slot in SidecarSlot:
