@@ -308,3 +308,176 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                 self.inspector.inspect(self.connection).refusal,
                 InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
             )
+
+    @classmethod
+    def _saved_mixed_flow(cls):
+        graph = cls._saved_github_flow()
+        templates = json.loads(
+            files("laomedo.integrations.langflow.operational_storage.maintenance")
+            .joinpath("native_graph_templates.json")
+            .read_bytes()
+        )
+        account_id = "12345678-9abc-4def-8012-3456789abcde"
+        revision = "sha256:" + "a" * 64
+        for node_id, kind in (
+            ("codex", "LaomedoCodexAgent"),
+            ("claude", "LaomedoClaudeAgent"),
+            ("opencode", "LaomedoOpenCodeAgent"),
+            ("skill", "LaomedoLocalSkill"),
+        ):
+            component = templates[kind]
+            template = component["template"]
+            if node_id == "skill":
+                template["skill_id"]["value"] = "review-notes"
+                template["revision_id"]["value"] = revision
+                binding = {
+                    "connection_id": None,
+                    "generation": None,
+                    "resources": [
+                        {"kind": "skill", "id": "review-notes", "version": revision}
+                    ],
+                }
+            else:
+                template["task"]["value"] = "Summarize the selected issue."
+                template["model"].update(value="default", options=["default"])
+                template["effort"].update(value="low", options=["low"])
+                template["provider_connection"].update(
+                    value=account_id,
+                    show=True,
+                    options=[account_id],
+                    options_metadata=[
+                        {
+                            "id": account_id,
+                            "display_name": "Fixture account",
+                            "laomedo_connection": True,
+                        }
+                    ],
+                )
+                template["runner_url"]["show"] = False
+                binding = {
+                    "connection_id": account_id,
+                    "generation": 1,
+                    "resources": [],
+                }
+            graph["nodes"].append(
+                {
+                    "id": node_id,
+                    "type": "genericNode",
+                    "position": {"x": 400, "y": 120},
+                    "data": {
+                        "id": node_id,
+                        "type": kind,
+                        "node": component,
+                        "laomedo_authoring_bindings": binding,
+                    },
+                }
+            )
+        for source, kind, output, target, port, types in (
+            ("issue", "LaomedoGitHubIssue", "task", "codex", "task", ["Message"]),
+            (
+                "skill",
+                "LaomedoLocalSkill",
+                "skill",
+                "codex",
+                "skill_reference",
+                ["JSON"],
+            ),
+            (
+                "codex",
+                "LaomedoCodexAgent",
+                "run",
+                "claude",
+                "verified_changes",
+                ["JSON"],
+            ),
+        ):
+            outgoing = {
+                "id": source,
+                "dataType": kind,
+                "name": output,
+                "output_types": types,
+            }
+            incoming = {
+                "id": target,
+                "fieldName": port,
+                "type": "other",
+                "inputTypes": types,
+            }
+            graph["edges"].append(
+                {
+                    "id": f"{source}-{target}-{port}",
+                    "source": source,
+                    "target": target,
+                    "sourceHandle": json.dumps(outgoing),
+                    "targetHandle": json.dumps(incoming),
+                    "data": {"sourceHandle": outgoing, "targetHandle": incoming},
+                }
+            )
+        return graph
+
+    def test_preserves_saved_mixed_agent_and_skill_graph(self):
+        stored = json.dumps(self._saved_mixed_flow(), indent=2)
+        self.connection.execute("UPDATE flow SET data = ?", (stored,))
+        self.connection.execute("PRAGMA query_only=ON")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        self.assertEqual(
+            self.connection.execute("SELECT data FROM flow").fetchone(), (stored,)
+        )
+
+    def test_refuses_unclassified_mixed_graph_authority(self):
+        for path, replacement in (
+            (
+                (
+                    "nodes",
+                    3,
+                    "data",
+                    "node",
+                    "template",
+                    "provider_connection",
+                    "value",
+                ),
+                "literal-secret",
+            ),
+            (
+                ("nodes", 3, "data", "node", "template", "runner_url", "value"),
+                "https://fixture.invalid",
+            ),
+            (
+                (
+                    "nodes",
+                    3,
+                    "data",
+                    "node",
+                    "template",
+                    "provider_connection",
+                    "options",
+                ),
+                {"fixture-secret": ""},
+            ),
+            (
+                ("nodes", 3, "data", "node", "template", "run_reference_json", "value"),
+                '{"secret":"fixture"}',
+            ),
+            (("nodes", 3, "data", "laomedo_authoring_bindings", "generation"), "1"),
+            (
+                ("nodes", 6, "data", "node", "template", "revision_id", "value"),
+                "latest",
+            ),
+            (
+                ("nodes", 6, "data", "node", "template", "source", "value"),
+                "/fixture/skill",
+            ),
+        ):
+            with self.subTest(path=path):
+                graph = self._saved_mixed_flow()
+                owner = graph
+                for key in path[:-1]:
+                    owner = owner[key]
+                owner[path[-1]] = replacement
+                self.connection.execute(
+                    "UPDATE flow SET data = ?", (json.dumps(graph),)
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).refusal,
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                )

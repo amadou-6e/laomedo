@@ -8,7 +8,12 @@ WITH graphs AS MATERIALIZED (
     FROM flow
 ),
 definitions AS (
-    SELECT key AS kind, value AS definition FROM json_each(?)
+    SELECT key AS kind, value AS definition, CASE
+        WHEN key IN ('LaomedoCodexAgent','LaomedoClaudeAgent','LaomedoOpenCodeAgent') THEN 'agent'
+        WHEN key = 'LaomedoLocalSkill' THEN 'skill'
+        WHEN key IN ('LaomedoGitHubIssue','LaomedoGitHubPR') THEN 'github'
+    END AS family
+    FROM json_each(?)
 ),
 nodes AS MATERIALIZED (
     SELECT g.id AS flow_id, n.value ->> '$.id' AS node_id,
@@ -18,33 +23,48 @@ nodes AS MATERIALIZED (
     WHERE n.type = 'object'
 ),
 node_values AS MATERIALIZED (
-    SELECT n.*, d.definition,
+    SELECT n.*, d.definition, d.family,
+           n.component -> '$.template' AS template,
+           n.node -> '$.data.laomedo_authoring_bindings' AS binding,
            n.component ->> '$.template.github_connection.value' AS connection,
            n.component ->> '$.template.repository_url.value' AS repository,
            substr(n.component ->> '$.template.repository_url.value', 20) AS repo_path
     FROM nodes n LEFT JOIN definitions d USING (kind)
 ),
 component_documents AS (
-    SELECT flow_id, node_id, 0 AS installed, component AS document FROM node_values
+    SELECT flow_id, node_id, family, 0 AS installed, component AS document FROM node_values
     UNION ALL
-    SELECT flow_id, node_id, 1, definition FROM node_values
+    SELECT flow_id, node_id, family, 1, definition FROM node_values
 ),
 -- Remove only the fields validated below. Compare remaining typed leaves and
 -- containers independently of JSON whitespace and object key ordering.
 fixed_components AS MATERIALIZED (
-    SELECT flow_id, node_id, installed, json_remove(
-        document, '$.template.github_connection.value', '$.template.repository_url.value',
-        '$.template.labels.value', '$.template.labels.options', '$.template.state.value',
-        '$.template.issue_choice.value', '$.template.issue_choice.options',
-        '$.template.pr_choice.value', '$.template.pr_choice.options',
-        '$.template.pr_choice.options_metadata', '$.template.discovery_status.value'
-    ) AS document
+    SELECT flow_id, node_id, installed, CASE family
+        WHEN 'github' THEN json_remove(
+            document, '$.template.github_connection.value', '$.template.repository_url.value',
+            '$.template.labels.value', '$.template.labels.options', '$.template.state.value',
+            '$.template.issue_choice.value', '$.template.issue_choice.options',
+            '$.template.pr_choice.value', '$.template.pr_choice.options',
+            '$.template.pr_choice.options_metadata', '$.template.discovery_status.value'
+        )
+        WHEN 'agent' THEN json_remove(
+            document, '$.template.provider_connection.value', '$.template.provider_connection.show',
+            '$.template.provider_connection.advanced', '$.template.provider_connection.options',
+            '$.template.provider_connection.options_metadata',
+            '$.template.runner_url.show', '$.template.bridge_url.show',
+            '$.template.model.value', '$.template.model.options', '$.template.model.options_metadata',
+            '$.template.effort.value', '$.template.effort.options',
+            '$.template.operation.value', '$.template.task.value',
+            '$.template.timeout_seconds.value', '$.template.run_timeout_seconds.value'
+        )
+        WHEN 'skill' THEN json_remove(document, '$.template.skill_id.value', '$.template.revision_id.value')
+    END AS document
     FROM component_documents
 ),
 invalid_nodes AS (
     SELECT n.flow_id
     FROM node_values n
-    WHERE n.definition IS NULL
+    WHERE n.family IS NULL
        OR json_type(n.node, '$.id') IS NOT 'text'
        OR length(n.node_id) NOT BETWEEN 1 AND 256
        OR n.node_id GLOB '*[^a-zA-Z0-9_-]*'
@@ -71,14 +91,29 @@ invalid_nodes AS (
        )
        OR EXISTS (
            SELECT 1 FROM json_each(n.node, '$.data')
-           WHERE key NOT IN ('id','type','node','description','display_name','selected_output')
+           WHERE key NOT IN (
+                  'id','type','node','description','display_name','selected_output','laomedo_authoring_bindings'
+              )
               OR (key IN ('description','display_name') AND type <> 'text')
               OR (key = 'selected_output' AND NOT EXISTS (
                   SELECT 1 FROM json_each(n.definition, '$.outputs') o
                   WHERE o.value ->> '$.name' = json_each.value
               ))
        )
-       OR json_type(n.component, '$.template.github_connection.value') IS NOT 'text'
+       OR EXISTS (
+           SELECT 1 FROM fixed_components a JOIN fixed_components b USING (flow_id,node_id)
+           WHERE a.flow_id = n.flow_id AND a.node_id = n.node_id AND a.installed <> b.installed
+             AND EXISTS (
+                 SELECT fullkey, type, atom FROM json_tree(a.document)
+                 EXCEPT
+                 SELECT fullkey, type, atom FROM json_tree(b.document)
+             )
+       )
+),
+invalid_github AS (
+    SELECT n.flow_id FROM node_values n
+    WHERE n.family = 'github' AND (
+          json_type(n.template, '$.github_connection.value') IS NOT 'text'
        OR (n.connection NOT IN ('','host') AND (
            length(n.connection) <> 36 OR length(replace(n.connection, '-', '')) <> 32
            OR replace(n.connection, '-', '') GLOB '*[^0-9a-fA-F]*'
@@ -135,15 +170,141 @@ invalid_nodes AS (
                  OR EXISTS (SELECT 1 FROM json_each(m.value,'$.labels') WHERE type <> 'text')
              ) ELSE 0 END)
        )
+    )
+),
+-- Provider selections and generated picker IDs are references, never tokens.
+provider_ids AS (
+    SELECT flow_id, template ->> '$.provider_connection.value' AS value
+    FROM node_values WHERE family = 'agent'
+    UNION ALL
+    SELECT n.flow_id, p.atom
+    FROM node_values n, json_each(n.template, '$.provider_connection.options') p
+    WHERE n.family = 'agent'
+    UNION ALL
+    SELECT n.flow_id, CASE WHEN p.type = 'object' THEN p.value ->> '$.id' END
+    FROM node_values n, json_each(n.template, '$.provider_connection.options_metadata') p
+    WHERE n.family = 'agent' AND p.type <> 'null'
+    UNION ALL
+    SELECT flow_id, binding ->> '$.connection_id'
+    FROM node_values WHERE family = 'agent' AND json_type(binding, '$.connection_id') = 'text'
+),
+invalid_provider_ids AS (
+    SELECT flow_id FROM provider_ids
+    WHERE value IS NULL OR (value <> '' AND (
+        length(value) <> 36 OR length(replace(value, '-', '')) <> 32
+        OR replace(value, '-', '') GLOB '*[^0-9a-fA-F]*'
+        OR substr(value,9,1) <> '-' OR substr(value,14,1) <> '-'
+        OR substr(value,19,1) <> '-' OR substr(value,24,1) <> '-'
+    ))
+),
+invalid_agents AS (
+    SELECT n.flow_id FROM node_values n
+    WHERE n.family = 'agent' AND (
+          json_type(n.template, '$.provider_connection.value') IS NOT 'text'
+       OR json_type(n.template, '$.task.value') IS NOT 'text'
+       OR length(CAST(n.template ->> '$.task.value' AS BLOB)) > 1048576
+       OR json_type(n.template, '$.model.value') IS NOT 'text'
+       OR json_type(n.template, '$.effort.value') IS NOT 'text'
+       OR COALESCE(n.template ->> '$.operation.value','') NOT IN ('fresh','start')
+       OR json_type(n.template, '$.timeout_seconds.value') IS NOT 'integer'
+       OR (n.template ->> '$.timeout_seconds.value') NOT BETWEEN 1 AND 86400
+       OR (n.kind = 'LaomedoClaudeAgent' AND (
+           json_type(n.template, '$.run_timeout_seconds.value') IS NOT 'integer'
+           OR (n.template ->> '$.run_timeout_seconds.value') NOT BETWEEN 1 AND 86400
+       ))
        OR EXISTS (
-           SELECT 1 FROM fixed_components a JOIN fixed_components b USING (flow_id,node_id)
-           WHERE a.flow_id = n.flow_id AND a.node_id = n.node_id AND a.installed <> b.installed
-             AND EXISTS (
-                 SELECT fullkey, type, atom FROM json_tree(a.document)
-                 EXCEPT
-                 SELECT fullkey, type, atom FROM json_tree(b.document)
-             )
+           SELECT 1 FROM json_each(n.template) f
+           WHERE f.key IN ('provider_connection','model','effort','runner_url','bridge_url')
+             AND CASE WHEN f.type = 'object' THEN (
+                 (f.key IN ('model','effort') AND (
+                     length(f.value ->> '$.value') > 256 OR f.value ->> '$.value' GLOB '*[^a-zA-Z0-9_./:-]*'
+                     OR EXISTS (
+                         SELECT 1 FROM json_each(f.value,'$.options') o
+                         WHERE o.type <> 'text' OR length(o.atom) > 256 OR o.atom GLOB '*[^a-zA-Z0-9_./:-]*'
+                     )
+                 ))
+                 OR COALESCE(json_type(f.value,'$.options'),'array') <> 'array'
+                 OR COALESCE(json_type(f.value,'$.options_metadata'),'array') <> 'array'
+                 OR COALESCE(json_type(f.value,'$.show'),'false') NOT IN ('true','false')
+                 OR COALESCE(json_type(f.value,'$.advanced'),'false') NOT IN ('true','false')
+             ) ELSE 1 END
        )
+       OR EXISTS (
+           SELECT 1 FROM json_each(n.template,'$.provider_connection.options') p
+           WHERE p.type <> 'text' OR p.atom = ''
+       )
+       OR EXISTS (
+           SELECT 1 FROM json_each(n.template,'$.provider_connection.options_metadata') p
+           WHERE CASE WHEN p.type = 'object' THEN
+               (SELECT count(*) FROM json_each(p.value)) <> 3
+               OR json_type(p.value,'$.id') IS NOT 'text' OR p.value ->> '$.id' = ''
+               OR json_type(p.value,'$.display_name') IS NOT 'text'
+               OR json_type(p.value,'$.laomedo_connection') IS NOT 'true'
+           ELSE 1 END
+       )
+       OR EXISTS (
+           SELECT 1 FROM json_each(n.template,'$.model.options_metadata') m
+           WHERE CASE WHEN m.type = 'object' THEN
+               EXISTS (
+                   SELECT 1 FROM json_each(m.value)
+                   WHERE key NOT IN ('id','display_name','resolved_model','laomedo_native_model')
+                      OR (key = 'laomedo_native_model' AND type <> 'true')
+                      OR (key <> 'laomedo_native_model' AND type <> 'text')
+                      OR (key IN ('id','resolved_model') AND (
+                          length(atom) NOT BETWEEN 1 AND 256
+                          OR atom GLOB '*[^a-zA-Z0-9_./:-]*'
+                      ))
+               )
+           ELSE 1 END
+       )
+    )
+),
+invalid_skills AS (
+    SELECT n.flow_id FROM node_values n
+    WHERE n.family = 'skill' AND (
+          json_type(n.template, '$.skill_id.value') IS NOT 'text'
+       OR json_type(n.template, '$.revision_id.value') IS NOT 'text'
+       OR ((n.template ->> '$.skill_id.value' = '') <> (n.template ->> '$.revision_id.value' = ''))
+       OR (n.template ->> '$.skill_id.value' <> '' AND (
+           length(n.template ->> '$.skill_id.value') > 64
+           OR n.template ->> '$.skill_id.value' NOT GLOB '[a-z0-9]*'
+           OR n.template ->> '$.skill_id.value' GLOB '*[^a-z0-9_-]*'
+           OR length(n.template ->> '$.revision_id.value') <> 71
+           OR substr(n.template ->> '$.revision_id.value',1,7) <> 'sha256:'
+           OR substr(n.template ->> '$.revision_id.value',8) GLOB '*[^a-f0-9]*'
+       ))
+    )
+),
+invalid_bindings AS (
+    SELECT n.flow_id FROM node_values n
+    WHERE n.binding IS NOT NULL AND json_type(n.binding) IS NOT 'null' AND (
+          n.family NOT IN ('agent','skill') OR json_type(n.binding) IS NOT 'object'
+       OR EXISTS (
+           SELECT 1 FROM json_each(n.binding)
+           WHERE key NOT IN ('connection_id','generation','resources')
+       )
+       OR COALESCE(json_type(n.binding,'$.connection_id'),'null') NOT IN ('text','null')
+       OR COALESCE(json_type(n.binding,'$.generation'),'null') NOT IN ('integer','null')
+       OR COALESCE(json_type(n.binding,'$.resources'),'array') <> 'array'
+       OR (n.binding ->> '$.connection_id' IS NULL AND n.binding ->> '$.generation' IS NOT NULL)
+       OR (n.binding ->> '$.connection_id' IS NOT NULL AND (
+           n.family <> 'agent' OR n.binding ->> '$.connection_id' = ''
+           OR COALESCE(n.binding ->> '$.generation',0) < 1
+           OR (n.template ->> '$.provider_connection.value' <> ''
+               AND lower(n.template ->> '$.provider_connection.value') <> lower(n.binding ->> '$.connection_id'))
+       ))
+       OR COALESCE(json_array_length(n.binding,'$.resources'),0) > CASE WHEN n.family = 'skill' THEN 1 ELSE 0 END
+       OR EXISTS (
+           SELECT 1 FROM json_each(n.binding,'$.resources') r
+           WHERE CASE WHEN r.type = 'object' THEN (
+               (SELECT count(*) FROM json_each(r.value)) <> 3
+               OR r.value ->> '$.kind' IS NOT 'skill'
+               OR r.value ->> '$.id' IS NOT n.template ->> '$.skill_id.value'
+               OR r.value ->> '$.version' IS NOT n.template ->> '$.revision_id.value'
+               OR n.template ->> '$.skill_id.value' = ''
+           ) ELSE 1 END
+       )
+    )
 ),
 edges AS MATERIALIZED (
     SELECT g.id AS flow_id, e.value AS edge,
@@ -155,8 +316,8 @@ edges AS MATERIALIZED (
 invalid_edges AS (
     SELECT e.flow_id
     FROM edges e
-    LEFT JOIN nodes s ON s.flow_id = e.flow_id AND s.node_id = e.edge ->> '$.source'
-    LEFT JOIN nodes t ON t.flow_id = e.flow_id AND t.node_id = e.edge ->> '$.target'
+    LEFT JOIN node_values s ON s.flow_id = e.flow_id AND s.node_id = e.edge ->> '$.source'
+    LEFT JOIN node_values t ON t.flow_id = e.flow_id AND t.node_id = e.edge ->> '$.target'
     WHERE s.node_id IS NULL OR t.node_id IS NULL
        OR json_type(e.edge, '$.id') IS NOT 'text' OR length(e.edge ->> '$.id') = 0
        OR json_type(e.outgoing) IS NOT 'object' OR json_type(e.incoming) IS NOT 'object'
@@ -166,10 +327,24 @@ invalid_edges AS (
            SELECT 1 FROM json_each(s.component, '$.outputs') o
            WHERE o.value ->> '$.name' = e.outgoing ->> '$.name'
        )
-       OR COALESCE(e.incoming ->> '$.fieldName','') NOT IN (
-           CASE WHEN t.kind = 'LaomedoGitHubIssue' THEN 'issue_reference' ELSE 'pr_context' END,
-           CASE WHEN t.kind = 'LaomedoGitHubIssue' THEN 'operation' ELSE 'pr_context' END
-       )
+       OR CASE
+           WHEN s.family = 'skill' THEN NOT (
+               t.family = 'agent'
+               AND e.outgoing ->> '$.name' IS 'skill'
+               AND e.incoming ->> '$.fieldName' IS 'skill_reference'
+           )
+           WHEN t.family = 'agent' THEN NOT (
+               e.incoming ->> '$.fieldName' IS 'task' OR (
+                   t.kind = 'LaomedoClaudeAgent' AND s.family = 'agent'
+                   AND e.outgoing ->> '$.name' IS 'run'
+                   AND e.incoming ->> '$.fieldName' IS 'verified_changes'
+               )
+           )
+           WHEN t.kind = 'LaomedoGitHubIssue' THEN
+               COALESCE(e.incoming ->> '$.fieldName','') NOT IN ('issue_reference','operation')
+           WHEN t.kind = 'LaomedoGitHubPR' THEN e.incoming ->> '$.fieldName' IS NOT 'pr_context'
+           ELSE 1
+       END
        OR EXISTS (
            SELECT 1 FROM json_each(e.edge)
            WHERE key NOT IN ('id','source','target','sourceHandle','targetHandle','data',
@@ -226,5 +401,10 @@ WHERE json_type(g.graph) <> 'null' AND (
     OR EXISTS (SELECT 1 FROM nodes n WHERE n.flow_id = g.id GROUP BY n.node_id HAVING count(*) > 1)
     OR EXISTS (SELECT 1 FROM edges e WHERE e.flow_id = g.id GROUP BY e.edge ->> '$.id' HAVING count(*) > 1)
     OR EXISTS (SELECT 1 FROM invalid_nodes n WHERE n.flow_id = g.id)
+    OR EXISTS (SELECT 1 FROM invalid_github n WHERE n.flow_id = g.id)
+    OR EXISTS (SELECT 1 FROM invalid_provider_ids n WHERE n.flow_id = g.id)
+    OR EXISTS (SELECT 1 FROM invalid_agents n WHERE n.flow_id = g.id)
+    OR EXISTS (SELECT 1 FROM invalid_skills n WHERE n.flow_id = g.id)
+    OR EXISTS (SELECT 1 FROM invalid_bindings n WHERE n.flow_id = g.id)
     OR EXISTS (SELECT 1 FROM invalid_edges e WHERE e.flow_id = g.id)
 )

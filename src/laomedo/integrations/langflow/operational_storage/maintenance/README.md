@@ -89,16 +89,19 @@ tables, and the SSO policy singleton. The native model declarations at
 `NATIVE_SOURCE_REVISION` define these field names and JSON types. Known profile
 and provider credentials are retained without decryption or retrieval.
 The operational rules currently cover folders with empty authentication,
-private workflows with the shipped GitHub Issue and PR nodes, trace summaries,
-and plain messages with no structured properties, content blocks or session
-metadata. For graphs, `native_graph.sql` compares saved nodes with the exact
-public defaults in `native_graph_templates.json`. It allows only the reviewed
-selector values and discovery metadata to differ. It checks wrapper and edge
+private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
+and pinned Local Skill nodes, trace summaries, and plain messages with no
+structured properties, content blocks or session metadata. For graphs,
+`native_graph.sql` compares saved nodes with the exact
+public defaults in `native_graph_templates.json`. Each node kind has explicit
+rules for edited settings. Saved provider connections are UUID references,
+imported Skills carry registry names and content digests, and runner URLs or
+inline operation data must retain their shipped defaults. It checks wrapper and edge
 shapes, requires unique node and edge IDs, and returns a count without
 selecting graph values or constructing a graph. The packaged SQL and
 template defaults must match their pinned byte counts and SHA-256 digests.
-The defaults come from native template rendering of the two
-shipped source files. Unknown nodes, inline operation payloads, graph groups,
+The defaults come from native template rendering of the six shipped source
+files. Unknown nodes, inline operation payloads, graph groups,
 and unclassified history or checkpoints still refuse. Retained
 declared and semantic incoming references still refuse before field checks.
 
