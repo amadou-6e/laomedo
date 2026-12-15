@@ -121,6 +121,14 @@ class ProfileMarkerTransition:
         except (OSError, ValidationError, UnicodeError):
             raise MaintenanceError() from None
 
+    def require_published(self, operation_id: UUID) -> None:
+        """Require the operation's archived origin and its installed projection."""
+        if (
+            self.observe(operation_id)
+            is not ProfileMarkerState.CATALOG_MARKER_PUBLISHED
+        ):
+            raise MaintenanceError()
+
     def _staged_operation(self, operation_id: UUID) -> tuple[MaintenanceRecord, Path]:
         record = self.journal.read(operation_id)
         if record.phase in (MaintenancePhase.INTENT, MaintenancePhase.BACKED_UP):

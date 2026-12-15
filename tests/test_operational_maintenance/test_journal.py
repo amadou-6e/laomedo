@@ -109,14 +109,14 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(marker.is_symlink())
         self.assertFalse(target.exists())
 
-    def test_intent_is_exclusive_and_ordinary_transitions_keep_startup_blocked(self):
+    def test_intent_is_exclusive_and_preparation_transitions_keep_startup_blocked(self):
         record = self.journal.begin(self.operation_id)
         self.assertEqual(self.journal.read(self.operation_id), record)
         marker = (self.root / PENDING_NAME).read_bytes()
         with self.assertRaises(MaintenanceError):
             self.journal.begin(uuid4())
         phases = tuple(MaintenancePhase)
-        for phase in phases[1 : phases.index(MaintenancePhase.VERIFIED)]:
+        for phase in phases[1 : phases.index(MaintenancePhase.OPERATIONS_WAL_ARCHIVED)]:
             previous = record
             record = self.journal.advance(record, phase)
             self.assertEqual(record.phase, phase)
@@ -162,7 +162,12 @@ class MaintenanceTests(unittest.TestCase):
                 original[:-1] + b',"token":"forbidden"}'
             )
 
-    def test_publication_requires_rollback_custody_and_a_pending_checkpoint(self):
+    @patch(
+        "laomedo.integrations.langflow.operational_storage.maintenance.profile_marker.ProfileMarkerTransition.require_published"
+    )
+    def test_publication_requires_rollback_custody_and_a_pending_checkpoint(
+        self, fence
+    ):
         record = self.journal.begin(self.operation_id)
         for phase in (
             MaintenancePhase.BACKED_UP,
@@ -203,6 +208,7 @@ class MaintenanceTests(unittest.TestCase):
         with self.assertRaises(MaintenanceError):
             self.journal.advance(record, MaintenancePhase.VERIFIED)
         self.assertEqual(self.journal.read(self.operation_id), record)
+        fence.assert_called_with(self.operation_id)
 
     def test_missing_journal_directory_is_not_recreated_by_read(self):
         self.journal.begin(self.operation_id)

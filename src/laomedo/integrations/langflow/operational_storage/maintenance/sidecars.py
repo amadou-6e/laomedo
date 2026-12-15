@@ -23,6 +23,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     MaintenanceRecord,
     PreparedDatabases,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     DIRECTORY_NAME,
     PREPARATION_MANIFEST_NAME,
@@ -61,6 +64,8 @@ class SidecarCustody:
             record, directory = self._operation(operation_id)
             if record.phase is not MaintenancePhase.STAGED:
                 raise MaintenanceError()
+            fence = ProfileMarkerTransition(self.journal)
+            fence.require_published(operation_id)
             destination = directory / SIDECAR_MANIFEST_NAME
             if self._metadata(destination) is not None:
                 raise MaintenanceError()
@@ -73,6 +78,7 @@ class SidecarCustody:
             )
             if self.journal.read(operation_id) != record:
                 raise MaintenanceError()
+            fence.require_published(operation_id)
             publish_record(destination, manifest.model_dump_json(), replace=False)
         except (OSError, PrivateStateError, ValidationError):
             raise MaintenanceError() from None

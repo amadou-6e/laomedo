@@ -11,6 +11,9 @@ from uuid import uuid4
 
 from laomedo.host.private_state.models import DirectoryPermissionPolicy
 from laomedo.host.private_state.utils import prepare_private_directory
+from laomedo.integrations.langflow.local_profiles.settings import (
+    PROFILE_RUNTIME_MARKER_NAME,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.backup import (
     ColdDatabaseBackup,
 )
@@ -26,6 +29,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     MaintenancePhase,
     OperationsRecoveryState,
     PreparedDatabases,
+    ProfileMarkerState,
+)
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.recovery import (
     DatabaseRecovery,
@@ -70,6 +77,11 @@ class DatabaseRecoveryTests(unittest.TestCase):
         self.backup.write_bytes(b"aaaabb")
         self.stage.write_bytes(b"xyzccc")
         self.operations.write_bytes(b"operations fixture")
+        (root / PROFILE_RUNTIME_MARKER_NAME).write_text(
+            '{"purpose":"laomedo-local-profiles","version":1,"port":17867}',
+            encoding="utf-8",
+        )
+        self.identity.with_name("secret_key").write_bytes(b"synthetic fixture")
         self._write_manifest()
         self._advance(MaintenancePhase.STAGED)
 
@@ -95,6 +107,10 @@ class DatabaseRecoveryTests(unittest.TestCase):
         for phase in phases[
             phases.index(self.record.phase) + 1 : phases.index(last) + 1
         ]:
+            if phase is MaintenancePhase.OPERATIONS_WAL_ARCHIVED:
+                fence = ProfileMarkerTransition(self.journal)
+                if fence.observe(self.operation_id) is ProfileMarkerState.ORIGINAL:
+                    fence.publish(self.operation_id)
             self.record = self.journal.advance(self.record, phase)
 
     def _observe(self, *, published=False):

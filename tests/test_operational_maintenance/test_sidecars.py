@@ -5,6 +5,9 @@ import unittest
 from laomedo.integrations.langflow.operational_storage.maintenance.errors import (
     MaintenanceError,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+    ProfileMarkerTransition,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
     SIDECAR_MANIFEST_NAME,
 )
@@ -32,6 +35,16 @@ class SidecarCustodyTests(unittest.TestCase):
         self.directory = fixture.manifest.parent
         for slot in SidecarSlot:
             slot.staged(self.directory).touch()
+        self.fence = ProfileMarkerTransition(fixture.journal)
+        self.original = self.fence.marker.read_bytes()
+        self.fence.publish(fixture.operation_id)
+
+    def test_binding_refuses_when_the_legacy_marker_is_still_installed(self):
+        self.fence.marker.write_bytes(self.original)
+        with self.assertRaises(MaintenanceError):
+            self.custody.bind(self.fixture.operation_id)
+        self.assertFalse((self.directory / SIDECAR_MANIFEST_NAME).exists())
+        self.assertEqual(self.fence.marker.read_bytes(), self.original)
 
     def test_observes_archive_and_guard_move_boundaries(self):
         slot = SidecarSlot.OPERATIONS_WAL

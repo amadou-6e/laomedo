@@ -21,7 +21,6 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
     ArtifactMeasurement,
     MaintenancePhase,
     PreparedDatabases,
-    ProfileMarkerState,
 )
 from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
     ProfileMarkerTransition,
@@ -106,10 +105,9 @@ class GuardRelease:
         if (
             prepared.operation_id != record.operation_id
             or prepared.version != record.version
-            or ProfileMarkerTransition(self.journal).observe(operation_id)
-            is not ProfileMarkerState.CATALOG_MARKER_PUBLISHED
         ):
             raise MaintenanceError()
+        ProfileMarkerTransition(self.journal).require_published(operation_id)
         observed = SidecarCustody(self.journal).observe(operation_id)
         if not set(observed.placements.values()) <= {
             SidecarPlacement.GUARD_LIVE,

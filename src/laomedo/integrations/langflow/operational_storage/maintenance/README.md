@@ -78,8 +78,9 @@ authority.
 ## Sidecar custody record
 
 `SidecarCustody.bind` in `sidecars.py` records all six SQLite auxiliary
-names while both stores are stopped at `STAGED`. Each guard is created first
-under its fixed private staged name. The record binds that empty file's
+names while both stores are stopped at `STAGED` and the installed profile
+marker matches the version-2 projection for the operation. Each guard is
+created first under its fixed private staged name. The record binds that empty file's
 identity and the exact existing sidecar, or its absence, to the operation.
 It is published without replacement before changing any installed sidecar
 name. The caller holds storage custody throughout. A competing writer,
@@ -130,6 +131,9 @@ replacement yet, and a published replacement whose bytes match the archived
 original's expected projection. Missing, changed, or ambiguous state refuses.
 Publication refuses a second attempt after an archive exists. The startup guard
 continues to require pending intent until separate database reconciliation.
+The journal checks the published marker before recording any publication or
+rewrite checkpoint. Sidecar binding checks it before recording the bound
+names. An original, missing, or changed marker stops the sequence.
 The prior profile launcher refuses version 2. The marker identifies the
 maintenance operation, and its operation directory retains the signing key's
 private measurement. A marker never establishes writer or mapping exclusion.

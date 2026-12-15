@@ -98,6 +98,13 @@ class MaintenanceJournal:
         """Publish one immediate successor only if the exact prior record remains."""
         if phase is MaintenancePhase.VERIFIED:
             raise MaintenanceError()
+        phases = tuple(MaintenancePhase)
+        if phase in phases[phases.index(MaintenancePhase.OPERATIONS_WAL_ARCHIVED) :]:
+            from laomedo.integrations.langflow.operational_storage.maintenance.profile_marker import (
+                ProfileMarkerTransition,
+            )
+
+            ProfileMarkerTransition(self).require_published(expected.operation_id)
         return self._advance(expected, phase)
 
     def verify_released(

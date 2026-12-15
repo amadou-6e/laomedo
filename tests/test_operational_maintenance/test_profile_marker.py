@@ -98,11 +98,31 @@ class ProfileMarkerTransitionTests(unittest.TestCase):
         with self.assertRaises(MaintenanceError):
             self.transition.publish(operation)
         self.fixture.manifest.write_bytes(manifest)
+        self.transition.publish(operation)
+        published = self.marker.read_bytes()
         self.fixture._advance(MaintenancePhase.OPERATIONS_WAL_ARCHIVED)
         with self.assertRaises(MaintenanceError):
             self.transition.publish(operation)
-        self.assertFalse(self.archive.exists())
-        self.assertEqual(self.marker.read_bytes(), self.original)
+        self.assertEqual(self.archive.read_bytes(), self.original)
+        self.assertEqual(self.marker.read_bytes(), published)
+
+    def test_journal_requires_the_fence_to_publish_and_to_remain_in_place(self):
+        fixture = self.fixture
+        before = fixture.identity.read_bytes()
+        with self.assertRaises(MaintenanceError):
+            fixture.journal.advance(
+                fixture.record, MaintenancePhase.OPERATIONS_WAL_ARCHIVED
+            )
+        self.assertEqual(fixture.journal.read(fixture.operation_id), fixture.record)
+        self.transition.publish(fixture.operation_id)
+        fixture._advance(MaintenancePhase.OPERATIONS_WAL_ARCHIVED)
+        self.marker.write_bytes(self.original)
+        with self.assertRaises(MaintenanceError):
+            fixture.journal.advance(
+                fixture.record, MaintenancePhase.OPERATIONS_SHM_ARCHIVED
+            )
+        self.assertEqual(fixture.journal.read(fixture.operation_id), fixture.record)
+        self.assertEqual(fixture.identity.read_bytes(), before)
 
     def test_refuses_changed_marker_or_incomplete_archive(self):
         operation = self.fixture.operation_id
