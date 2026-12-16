@@ -1,0 +1,181 @@
+{
+  "sqlite_integrity_ok": true,
+  "revision": "386662af02e9",
+  "counts": {
+    "flow": 1,
+    "job": 1,
+    "job_events": 8,
+    "message": 2,
+    "span": 2,
+    "trace": 1,
+    "transaction": 2,
+    "vertex_build": 2,
+    "execution_signals": 0,
+    "job_checkpoints": 0
+  },
+  "terminal_status": "completed",
+  "message_senders": [
+    "User",
+    "Machine"
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "kind": "vertices_sorted",
+      "data_keys": [
+        "ids",
+        "to_run"
+      ]
+    },
+    {
+      "seq": 2,
+      "kind": "build_start",
+      "data_keys": []
+    },
+    {
+      "seq": 3,
+      "kind": "add_message",
+      "data_keys": [
+        "category",
+        "content_blocks",
+        "context_id",
+        "data",
+        "default_value",
+        "duration",
+        "edit",
+        "error",
+        "files",
+        "flow_id",
+        "id",
+        "properties",
+        "run_id",
+        "sender",
+        "sender_name",
+        "session_id",
+        "session_metadata",
+        "text",
+        "text_key",
+        "timestamp"
+      ]
+    },
+    {
+      "seq": 4,
+      "kind": "end_vertex",
+      "data_keys": [
+        "build_data",
+        "output_meta"
+      ]
+    },
+    {
+      "seq": 5,
+      "kind": "add_message",
+      "data_keys": [
+        "category",
+        "content_blocks",
+        "context_id",
+        "data",
+        "default_value",
+        "duration",
+        "edit",
+        "error",
+        "files",
+        "flow_id",
+        "id",
+        "properties",
+        "run_id",
+        "sender",
+        "sender_name",
+        "session_id",
+        "session_metadata",
+        "text",
+        "text_key",
+        "timestamp"
+      ]
+    },
+    {
+      "seq": 6,
+      "kind": "end_vertex",
+      "data_keys": [
+        "build_data",
+        "output_meta"
+      ]
+    },
+    {
+      "seq": 7,
+      "kind": "output",
+      "data_keys": [
+        "component_id",
+        "content",
+        "display_name",
+        "metadata",
+        "status",
+        "type"
+      ]
+    },
+    {
+      "seq": 8,
+      "kind": "end",
+      "data_keys": [
+        "build_duration"
+      ]
+    }
+  ],
+  "builds": [
+    {
+      "component": "ChatInput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "files",
+        "message",
+        "sender",
+        "sender_name",
+        "type"
+      ],
+      "has_display": true
+    },
+    {
+      "component": "ChatOutput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "files",
+        "message",
+        "sender",
+        "sender_name",
+        "type"
+      ],
+      "has_display": true
+    }
+  ],
+  "admission": {
+    "status": "refused",
+    "refusal": "secret_configuration_unclassified"
+  },
+  "populated_unclassified_tables": [
+    "flow",
+    "job_events",
+    "message",
+    "span",
+    "transaction",
+    "vertex_build"
+  ]
+}
