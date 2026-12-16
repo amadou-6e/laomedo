@@ -20,3 +20,16 @@ admitted the fresh ordinary-retention database with all 51 jobs and only the
 counts and classifications only. No source was changed during inspection.
 The focused Windows preparation test separately checks exact retained row
 values and original source/backup equality. No model or GitHub call was made.
+
+## Both pinned background protocols
+
+The Langflow protocol reproduced the same refusal under accelerated retention.
+Its retained `end_vertex` frame also holds the display YAML. The final installed
+candidate `a0edc7a36b8c3097e57427f1b57318a9be807c4a` verifies that display
+against the exact native renderer before admitting the output. Its wheel
+SHA-256 is `5d28eb3669d7383d359fbebc69f0bfbd168561608d8173f937954805b6f43394`.
+Fresh runs with the archived probe admitted 51 jobs for each protocol at default
+retention, with 100 remaining builds, 102 messages, 102 spans, and 102
+transactions in each. AG-UI stored 663 events and Langflow stored 408 events.
+The focused installed preparation checks retain both accelerated cases without
+recreating pruned build entries.
