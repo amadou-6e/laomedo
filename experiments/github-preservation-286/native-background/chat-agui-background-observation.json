@@ -1,0 +1,213 @@
+{
+  "sqlite_integrity_ok": true,
+  "revision": "386662af02e9",
+  "counts": {
+    "flow": 1,
+    "job": 1,
+    "job_events": 13,
+    "message": 2,
+    "span": 2,
+    "trace": 1,
+    "transaction": 2,
+    "vertex_build": 2,
+    "execution_signals": 0,
+    "job_checkpoints": 0
+  },
+  "terminal_status": "completed",
+  "message_senders": [
+    "User",
+    "Machine"
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "kind": "RUN_STARTED",
+      "wire_keys": [
+        "runId",
+        "threadId",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 2,
+      "kind": "STATE_SNAPSHOT",
+      "wire_keys": [
+        "snapshot",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 3,
+      "kind": "STATE_SNAPSHOT",
+      "wire_keys": [
+        "snapshot",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 4,
+      "kind": "CUSTOM",
+      "wire_keys": [
+        "name",
+        "type",
+        "value"
+      ],
+      "custom_event_name": "langflow.event",
+      "value_type": "dict"
+    },
+    {
+      "seq": 5,
+      "kind": "STEP_FINISHED",
+      "wire_keys": [
+        "stepName",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 6,
+      "kind": "STATE_DELTA",
+      "wire_keys": [
+        "delta",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 7,
+      "kind": "CUSTOM",
+      "wire_keys": [
+        "name",
+        "type",
+        "value"
+      ],
+      "custom_event_name": "langflow.event",
+      "value_type": "dict"
+    },
+    {
+      "seq": 8,
+      "kind": "TEXT_MESSAGE_START",
+      "wire_keys": [
+        "messageId",
+        "role",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 9,
+      "kind": "TEXT_MESSAGE_END",
+      "wire_keys": [
+        "messageId",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 10,
+      "kind": "STEP_FINISHED",
+      "wire_keys": [
+        "stepName",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 11,
+      "kind": "STATE_DELTA",
+      "wire_keys": [
+        "delta",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    },
+    {
+      "seq": 12,
+      "kind": "CUSTOM",
+      "wire_keys": [
+        "name",
+        "type",
+        "value"
+      ],
+      "custom_event_name": "langflow.event",
+      "value_type": "dict"
+    },
+    {
+      "seq": 13,
+      "kind": "RUN_FINISHED",
+      "wire_keys": [
+        "runId",
+        "threadId",
+        "type"
+      ],
+      "custom_event_name": null,
+      "value_type": "NoneType"
+    }
+  ],
+  "builds": [
+    {
+      "component": "ChatInput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "files",
+        "message",
+        "sender",
+        "sender_name",
+        "type"
+      ],
+      "has_display": true
+    },
+    {
+      "component": "ChatOutput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "files",
+        "message",
+        "sender",
+        "sender_name",
+        "type"
+      ],
+      "has_display": true
+    }
+  ],
+  "admission": {
+    "status": "refused",
+    "refusal": "secret_configuration_unclassified"
+  },
+  "populated_unclassified_tables": [
+    "job",
+    "job_events"
+  ]
+}

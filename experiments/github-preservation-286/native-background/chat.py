@@ -60,7 +60,7 @@ def graph_data(marker):
     }
 
 
-async def run(database):
+async def run(database, protocol):
     from langflow.api.v2.workflow import (
         execute_workflow_background,
         resolve_flow_for_execution,
@@ -106,7 +106,7 @@ async def run(database):
             None,
             actor,
             None,
-            "langflow",
+            protocol,
         )
         job_id = UUID(str(result.job_id))
         jobs = get_job_service()
@@ -173,9 +173,12 @@ def observation(database, job_id, flow_id):
                 {
                     "seq": seq,
                     "kind": kind,
-                    "data_keys": sorted((json.loads(payload) or {}).get("data", {})),
+                    "wire_keys": sorted(frame),
+                    "custom_event_name": frame.get("name"),
+                    "value_type": type(frame.get("value")).__name__,
                 }
-                for seq, kind, payload in events
+                for seq, kind, raw in events
+                for frame in [json.loads(raw)]
             ],
             "builds": [
                 {
@@ -190,6 +193,9 @@ def observation(database, job_id, flow_id):
 
 
 if __name__ == "__main__":
+    protocol = sys.argv[3] if len(sys.argv) == 4 else "langflow"
+    if protocol not in {"langflow", "agui"}:
+        raise SystemExit("Expected native langflow or agui protocol")
     launch_dir = Path.cwd()
     with TemporaryDirectory(prefix="laomedo-native-background-") as temp:
         root = Path(temp).resolve()
@@ -205,8 +211,8 @@ if __name__ == "__main__":
             HF_HUB_OFFLINE="1",
         )
         try:
-            evidence = asyncio.run(run(database))
-            if len(sys.argv) == 3:
+            evidence = asyncio.run(run(database, protocol))
+            if len(sys.argv) in (3, 4):
                 sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
                 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
                     NativeInstallationInspection,
