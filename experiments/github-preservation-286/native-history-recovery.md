@@ -1,0 +1,9 @@
+# Recovery of pruned native history on Windows
+
+Run `native-history-recovery.py <production-checkout> <installed-wheel-directory>` on Windows with the pinned maintenance dependencies and the native Langflow YAML renderer. The exact production revision was `344f18ff52f9b94e1ab9c0a6b9a5c1369a0eb446`. The installed wheel SHA-256 was `865b05b6ad4acfa59ece35257a80f2286d53924a3d70246acbd91c28c37a51fb`. This experiment creates its own temporary state, profile, signing key, and SQLite files. It does not open an existing installation.
+
+The fixture combines the retained AG-UI and Langflow text and chat histories after older vertex builds were pruned. The real cutover assembly reaches the identity rewrite, truncates the original file, and flushes the first 2,048 bytes of the admitted identity stage. The experiment then injects an interruption. The journal and startup guard remain in place and the retained backup exactly matches the source before cutover.
+
+An intentional one-byte change in that test backup makes recovery refuse without changing the incomplete identity file or the startup marker. Restoring the known backup bytes lets the standard recovery finish from the admitted identity stage on the original file object. History remains in the operational database, and the synthetic profile and API key stay in the identity database. Startup still requires the separate release procedure.
+
+A copy of the exact verified backup opened as an independent legacy SQLite database, passed `integrity_check`, and passed native classification. Its profile, flows and every captured history row matched the original fixture. The migrated operational database contained the same exact history rows, and the identity database contained none of them. The final installed test passed in 24.439 s. The interruption is injected, the source is synthetic, and this result does not qualify online Windows cutover or actual installation recovery.
