@@ -239,15 +239,13 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
         from langflow.services.database.models.message.model import MessageTable
         from laomedo.agents.activity.models import CaptureIdentity
         from laomedo.agents.activity.store import ActivityStore
-        from laomedo.integrations.langflow.execution.providers.history import (
-            ProviderGitHubHistory,
-        )
         from laomedo.integrations.langflow.operational_storage.routing import (
             RoutedSession,
         )
         from laomedo.integrations.langflow.operational_storage.schema import (
             OperationalSchema,
         )
+        from support.github_history import capture_disconnected_github_history
 
         await asyncio.to_thread(self.fixture.start)
         async with httpx.AsyncClient(
@@ -384,23 +382,6 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             )
             operations.commit()
         plan = SimpleNamespace(profile_id=UUID(profile_id), flow_id=UUID(flow_id))
-        captured = ProviderGitHubHistory(plan, job_id)
-        snapshot = {
-            "repository": "synthetic/private",
-            "number": 12,
-            "url": "https://github.com/synthetic/private/issues/12",
-            "node_id": "test-history",
-            "title": "Synthetic issue",
-            "body": "Private text retained by the broker",
-            "labels": ["test"],
-            "state": "open",
-            "updated_at": "2026-01-01T12:00:00Z",
-        }
-        captured.record(
-            "issue-fixture",
-            "private_github",
-            {"schema_version": "laomedo.github-issue.v1", "issue": snapshot},
-        )
         identity = create_async_engine(
             "sqlite+aiosqlite:///"
             + (self.fixture.settings.state / "langflow/flow.db").as_posix()
@@ -434,7 +415,9 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                     ]
                 )
             with patch("langflow.services.deps.session_scope", sessions.begin):
-                await captured.persist(completed=True)
+                captured, snapshot = await capture_disconnected_github_history(
+                    self, plan, job_id
+                )
                 await captured.persist(completed=True)
         finally:
             await operations.dispose()
