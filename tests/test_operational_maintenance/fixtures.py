@@ -75,6 +75,7 @@ def _native_history(variant):
         "agui-chat-session": "native_agui_chat_session_history.json",
         "agui-text": "native_agui_text_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
+        "streamed-chat-session": "native_streamed_chat_session_history.json",
     }[variant]
     return json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())
 

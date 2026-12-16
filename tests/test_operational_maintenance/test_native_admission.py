@@ -1111,6 +1111,28 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO session_check")
                     self.connection.execute("RELEASE session_check")
 
+    def test_requires_consistent_explicit_streamed_chat_session(self):
+        insert_native_history(self.connection, "owner", variant="streamed-chat-session")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+
+        other_session = "c132334c-b658-4266-aa77-c919f9b00361"
+        for mutation in (
+            "UPDATE trace SET session_id = ?",
+            "UPDATE message SET session_id = ? WHERE sender = 'Machine'",
+            """UPDATE "transaction" SET inputs = json_set(inputs, '$.session_id', ?)""",
+        ):
+            with self.subTest(mutation=mutation):
+                self.connection.execute("SAVEPOINT session_check")
+                try:
+                    self.connection.execute(mutation, (other_session,))
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO session_check")
+                    self.connection.execute("RELEASE session_check")
+
     def test_native_agui_background_events_match_the_flow_job_messages_and_builds(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")

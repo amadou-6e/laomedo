@@ -396,6 +396,7 @@ class DatabasePreparationTests(unittest.TestCase):
                 "text",
                 "chat",
                 "streamed-chat",
+                "streamed-chat-session",
                 "agui-chat",
                 "agui-text",
                 "agui-chat-session",

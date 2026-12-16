@@ -415,6 +415,9 @@ An explicit canonical UUID session is recognized for a completed background
 chat when its request and two owner-bound messages agree. The checked builds,
 trace, transaction outputs and AG-UI thread IDs must resolve to that session.
 An absent session in the request uses the flow ID.
+A live AG-UI stream without saved builds or events takes the explicit UUID
+from its stored chat trace and matching owner-bound message pair. The input
+or output vertex and its saved text bind each transaction to its message.
 Its predicates link the events to a single job, its stored result, and the
 two builds in their owner-bound flow. Chat messages
 must match the checked builds and their stored message identifiers. Event files,

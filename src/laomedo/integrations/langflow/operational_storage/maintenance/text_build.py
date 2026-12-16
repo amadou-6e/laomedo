@@ -94,7 +94,7 @@ class NativeTextBuild:
         ):
             return False
 
-    def accepts_chat_message(self, kind, flow_id, job_id, source_id, data):
+    def accepts_chat_message(self, kind, flow_id, job_id, session_id, source_id, data):
         """Verify a structured chat Message when no vertex build was persisted."""
         if (
             kind not in ("ChatInput", "ChatOutput")
@@ -106,7 +106,7 @@ class NativeTextBuild:
         try:
             actual = json.loads(data, object_pairs_hook=self._unique)
             expected = self._chat_from_record(
-                kind, flow_id, job_id, str(UUID(flow_id)), source_id, actual
+                kind, flow_id, job_id, session_id, source_id, actual
             )
             return self._json(actual, sort_keys=True) == self._json(
                 expected["results"]["message"], sort_keys=True

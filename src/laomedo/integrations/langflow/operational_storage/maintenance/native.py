@@ -190,7 +190,7 @@ class NativeInstallationInspection(InstallationInspection):
             return self._count(connection, query)
         build = NativeTextBuild()
         functions = (
-            (("laomedo_verified_chat_message", 5, build.accepts_chat_message),)
+            (("laomedo_verified_chat_message", 6, build.accepts_chat_message),)
             if table == "span"
             else (
                 ("laomedo_verified_text_build", 6, build.accepts),
@@ -379,7 +379,7 @@ class NativeInstallationInspection(InstallationInspection):
         )
 
     def _chat_transaction_session(self) -> str:
-        """Match a nondefault transaction session to an owner-bound vertex result."""
+        """Match a nondefault transaction session to its owning chat history."""
         flow_id = '"transaction".flow_id'
         session = "json_extract({field}, '$.session_id')"
         output = """CASE WHEN json_valid("transaction".outputs)
@@ -396,6 +396,20 @@ class NativeInstallationInspection(InstallationInspection):
                 AND json_extract({build}, '$.results.message.data.session_id') = {session}
                 AND json_extract({build}, '$.results.message.text')
                     = json_extract({output}, '$.message.message')
+            )
+            OR EXISTS (
+                SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
+                JOIN message AS saved ON saved.flow_id = flow.id AND saved.run_id = job.job_id
+                    AND saved.user_id = job.user_id
+                WHERE flow.id = {flow_id} AND saved.session_id = {session}
+                AND saved.text = json_extract({output}, '$.message.message')
+                AND EXISTS (SELECT 1 FROM trace WHERE trace.flow_id = flow.id
+                    AND trace.session_id = saved.session_id AND trace.status = 'ok')
+                AND CASE saved.sender
+                    WHEN 'User' THEN "transaction".vertex_id = {self._native_chat_edge("source")}
+                    WHEN 'Machine' THEN "transaction".vertex_id = {self._native_chat_edge("target")}
+                    ELSE 0 END
+                AND ({self._streamed_chat_job()})
             )
         """
 
@@ -567,11 +581,7 @@ class NativeInstallationInspection(InstallationInspection):
 
     def _native_streamed_chat_span(self, kind: str, recorded: str) -> str:
         """Classify the two persisted Messages of a live stream without build rows."""
-        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE json_object() END"
-        source_id = f"json_extract({graph}, '$.edges[0].source')"
-        sink_id = f"json_extract({graph}, '$.edges[0].target')"
-        source_kind = self._saved_vertex_kind(source_id, "trace.flow_id")
-        sink_kind = self._saved_vertex_kind(sink_id, "trace.flow_id")
+        source_id = self._native_chat_edge("source")
         result = "{field} -> '$.message'"
         incoming = f"({recorded}) -> '$.input_value'"
         matched_result = self._chat_message_matches_row(
@@ -586,16 +596,10 @@ class NativeInstallationInspection(InstallationInspection):
                 JOIN job ON job.flow_id = flow.id AND job.user_id = flow.user_id
                 JOIN message AS saved ON saved.flow_id = flow.id AND saved.run_id = job.job_id
                     AND saved.user_id = job.user_id AND saved.session_id = trace.session_id
-                WHERE trace.id = span.trace_id AND job.type = 'workflow' AND job.status = 'completed'
-                AND job.finished_timestamp IS NOT NULL AND COALESCE(job.job_metadata, 'null') = 'null'
-                AND COALESCE(job.result, 'null') = 'null'
-                AND json_array_length({graph}, '$.nodes') = 2 AND json_array_length({graph}, '$.edges') = 1
-                AND ({source_kind}) = 'ChatInput' AND ({sink_kind}) = 'ChatOutput'
-                AND NOT EXISTS (SELECT 1 FROM vertex_build WHERE vertex_build.job_id = job.job_id)
-                AND NOT EXISTS (SELECT 1 FROM job_events WHERE job_events.job_id = job.job_id)
-                AND (SELECT count(*) FROM message AS pair WHERE pair.run_id = job.job_id
-                    AND pair.flow_id = flow.id AND pair.user_id = job.user_id) = 2
-                AND laomedo_verified_chat_message(({kind}), flow.id, job.job_id, {source_id}, {result})
+                WHERE trace.id = span.trace_id AND ({self._streamed_chat_job()})
+                AND laomedo_verified_chat_message(
+                    ({kind}), flow.id, job.job_id, saved.session_id, {source_id}, {result}
+                )
                 AND ({matched_result})
                 AND CASE span.name WHEN 'Chat Input' THEN
                     json_extract({recorded}, '$.input_value') = json_extract({{field}}, '$.message.text')
@@ -603,9 +607,46 @@ class NativeInstallationInspection(InstallationInspection):
                         SELECT 1 FROM message AS incoming WHERE incoming.flow_id = flow.id
                         AND incoming.run_id = job.job_id AND incoming.user_id = job.user_id
                         AND incoming.session_id = saved.session_id
-                        AND laomedo_verified_chat_message('ChatInput', flow.id, job.job_id, {source_id}, {incoming})
+                        AND laomedo_verified_chat_message(
+                            'ChatInput', flow.id, job.job_id, saved.session_id, {source_id}, {incoming}
+                        )
                         AND ({matched_input})
                     ) ELSE 0 END
+            )
+        """
+
+    @staticmethod
+    def _native_chat_edge(endpoint: str) -> str:
+        """Resolve the input or output vertex of the pinned two-node graph."""
+        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
+        return f"json_extract({graph}, '$.edges[0].{endpoint}')"
+
+    def _streamed_chat_job(self) -> str:
+        """Bind a native live stream to a completed job and its two saved messages."""
+        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
+        source_kind = self._saved_vertex_kind(
+            self._native_chat_edge("source"), "job.flow_id"
+        )
+        sink_kind = self._saved_vertex_kind(
+            self._native_chat_edge("target"), "job.flow_id"
+        )
+        session = self._canonical_uuid("replace(saved.session_id, '-', '')")
+        return f"""
+            job.type = 'workflow' AND job.status = 'completed'
+            AND job.finished_timestamp IS NOT NULL AND COALESCE(job.job_metadata, 'null') = 'null'
+            AND COALESCE(job.result, 'null') = 'null'
+            AND json_array_length({graph}, '$.nodes') = 2 AND json_array_length({graph}, '$.edges') = 1
+            AND ({source_kind}) = 'ChatInput' AND ({sink_kind}) = 'ChatOutput'
+            AND saved.session_id = ({session})
+            AND NOT EXISTS (SELECT 1 FROM vertex_build WHERE vertex_build.job_id = job.job_id)
+            AND NOT EXISTS (SELECT 1 FROM job_events WHERE job_events.job_id = job.job_id)
+            AND EXISTS (
+                SELECT pair.run_id FROM message AS pair WHERE pair.run_id = job.job_id
+                AND pair.flow_id = flow.id AND pair.user_id = job.user_id
+                GROUP BY pair.run_id
+                HAVING count(*) = 2 AND count(DISTINCT pair.sender) = 2
+                AND min(pair.sender) = 'Machine' AND max(pair.sender) = 'User'
+                AND min(pair.session_id) = saved.session_id AND max(pair.session_id) = saved.session_id
             )
         """
 
