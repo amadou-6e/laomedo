@@ -1084,6 +1084,37 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_admits_pruned_chat_builds_using_exact_retained_agui_output(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        rows = insert_native_history(
+            self.connection, "owner", variant="agui-chat-pruned"
+        )
+        job_id = rows["job"][0]["job_id"]
+        self.assertNotIn(job_id, {build["job_id"] for build in rows["vertex_build"]})
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+
+        for field in (
+            "output",
+            "output.unclassified",
+            "output.results.message.data.id",
+        ):
+            with self.subTest(field=field):
+                self.connection.execute("SAVEPOINT retained_event")
+                try:
+                    self.connection.execute(
+                        "UPDATE job_events SET payload = json_set(payload, ?, 'unlinked') "
+                        "WHERE job_id = ? AND seq = 6",
+                        (f"$.delta[0].value.{field}", job_id),
+                    )
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO retained_event")
+                    self.connection.execute("RELEASE retained_event")
+
     def test_requires_consistent_explicit_background_chat_session(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")

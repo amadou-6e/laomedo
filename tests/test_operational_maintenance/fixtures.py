@@ -73,6 +73,7 @@ def _native_history(variant):
         "chat": "native_chat_history.json",
         "agui-chat": "native_agui_chat_history.json",
         "agui-chat-session": "native_agui_chat_session_history.json",
+        "agui-chat-pruned": "native_agui_chat_pruned_history.json",
         "agui-text": "native_agui_text_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
         "streamed-chat-session": "native_streamed_chat_session_history.json",
@@ -130,7 +131,7 @@ def insert_native_history(connection, owner, *, variant="text"):
     """Insert verbatim SQLite history from one synthetic completed native run."""
     history = _native_history(variant)
     flow_id = history["job"][0]["flow_id"]
-    vertices = [row["vertex_id"] for row in history["transaction"]]
+    vertices = list(dict.fromkeys(row["vertex_id"] for row in history["transaction"]))
     input_text = (
         json.loads(history["transaction"][0]["inputs"])["input_value"]
         if variant in ("text", "agui-text")
@@ -139,7 +140,8 @@ def insert_native_history(connection, owner, *, variant="text"):
     _insert_native_flow(
         connection, owner, flow_id, vertices, input_text, variant=variant
     )
-    history["job"][0]["user_id"] = owner
+    for row in history["job"]:
+        row["user_id"] = owner
     for row in history.get("message", ()):
         row["user_id"] = owner
     for table, rows in history.items():

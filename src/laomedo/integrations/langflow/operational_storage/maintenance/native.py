@@ -186,17 +186,27 @@ class NativeInstallationInspection(InstallationInspection):
     def _count_unclassified(self, connection, table, refusal):
         """Bind native record predicates only while counting their table's refusals."""
         query = f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
-        if table not in ("vertex_build", "span"):
+        if table not in ("vertex_build", "span", "job_events", "transaction"):
             return self._count(connection, query)
         build = NativeTextBuild()
-        functions = (
-            (("laomedo_verified_chat_message", 6, build.accepts_chat_message),)
-            if table == "span"
-            else (
+        if table == "vertex_build":
+            functions = (
                 ("laomedo_verified_text_build", 6, build.accepts),
                 ("laomedo_verified_chat_build", 8, build.accepts_chat),
             )
-        )
+        else:
+            query = f"WITH chat_build_evidence AS MATERIALIZED ({self._chat_build_evidence()}) {query}"
+            functions = (
+                (
+                    "laomedo_verified_chat_event_build",
+                    6,
+                    build.accepts_chat_event_build,
+                ),
+            )
+            if table == "span":
+                functions += (
+                    ("laomedo_verified_chat_message", 6, build.accepts_chat_message),
+                )
         for name, arity, verify in functions:
             connection.create_function(name, arity, verify, deterministic=True)
         try:
@@ -378,6 +388,50 @@ class NativeInstallationInspection(InstallationInspection):
             f"{cls._canonical_uuid('job.flow_id')})"
         )
 
+    def _chat_build_evidence(self) -> str:
+        """Use retained rows, or validate the AG-UI output when its build is absent."""
+        event = "CASE WHEN json_valid(delta.payload) THEN delta.payload ELSE 'null' END"
+        metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
+        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
+        source = self._native_chat_edge("source")
+        sink = self._native_chat_edge("target")
+        vertex = f"CASE delta.seq WHEN 6 THEN {source} ELSE {sink} END"
+        kind = "CASE delta.seq WHEN 6 THEN 'ChatInput' ELSE 'ChatOutput' END"
+        data = (
+            f"CASE WHEN json_type({event}, '$.delta[0].value.output') = 'object' "
+            f"THEN json_extract({event}, '$.delta[0].value.output') END"
+        )
+        message = f"({data}) -> '$.results.message.data'"
+        return f"""
+            SELECT id, flow_id, job_id, valid, data, params,
+                   params IS NOT NULL AS display_record
+            FROM vertex_build
+            UNION ALL
+            SELECT ({vertex}), flow.id, job.job_id, 1, {data}, NULL, 1
+            FROM job_events AS delta JOIN job ON job.job_id = delta.job_id
+            JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
+            WHERE delta.seq IN (6, 11) AND delta.event_type = 'STATE_DELTA'
+            AND job.type = 'workflow' AND job.status = 'completed' AND job.finished_timestamp IS NOT NULL
+            AND json_extract({metadata}, '$.request.stream_protocol') = 'agui'
+            AND json_type({metadata}, '$.request.persist_messages') = 'true'
+            AND json_array_length({graph}, '$.nodes') = 2 AND json_array_length({graph}, '$.edges') = 1
+            AND ({self._saved_vertex_kind(source, "job.flow_id")}) = 'ChatInput'
+            AND ({self._saved_vertex_kind(sink, "job.flow_id")}) = 'ChatOutput'
+            AND NOT EXISTS (SELECT 1 FROM vertex_build AS existing
+                WHERE existing.job_id = job.job_id AND existing.flow_id = flow.id AND existing.id = ({vertex}))
+            AND json_type({event}, '$.delta[0].value.output') = 'object'
+            AND json({event}) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
+                'op', 'add', 'path', '/nodes/' || ({vertex}),
+                'value', json_object('status', 'success', 'output', json({data}))
+            )))
+            AND EXISTS (SELECT 1 FROM message AS saved WHERE saved.run_id = job.job_id
+                AND saved.flow_id = flow.id AND saved.user_id = job.user_id
+                AND ({self._chat_message_matches_row(message, "saved")})
+                AND laomedo_verified_chat_event_build(
+                    ({kind}), flow.id, job.job_id, ({self._background_session()}), {source}, {data}
+                ))
+        """
+
     def _chat_transaction_session(self) -> str:
         """Match a nondefault transaction session to its owning chat history."""
         flow_id = '"transaction".flow_id'
@@ -389,9 +443,9 @@ class NativeInstallationInspection(InstallationInspection):
             {session} = ({self._canonical_uuid(flow_id)})
             OR EXISTS (
                 SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
-                JOIN vertex_build AS build ON build.job_id = job.job_id AND build.flow_id = flow.id
+                JOIN chat_build_evidence AS build ON build.job_id = job.job_id AND build.flow_id = flow.id
                 WHERE flow.id = {flow_id} AND job.type = 'workflow' AND job.status = 'completed'
-                AND job.finished_timestamp IS NOT NULL AND build.valid = 1 AND build.params IS NOT NULL
+                AND job.finished_timestamp IS NOT NULL AND build.valid = 1 AND build.display_record
                 AND build.id = "transaction".vertex_id AND ({self._background_session()}) = {session}
                 AND json_extract({build}, '$.results.message.data.session_id') = {session}
                 AND json_extract({build}, '$.results.message.text')
@@ -559,17 +613,17 @@ class NativeInstallationInspection(InstallationInspection):
             json_type({{field}}) = 'object' AND json_type({{field}}, '$.message') = 'object'
             AND (SELECT count(*) FROM json_each({{field}})) = 1
             AND (EXISTS (
-                SELECT 1 FROM trace JOIN vertex_build AS output ON output.flow_id = trace.flow_id
+                SELECT 1 FROM trace JOIN chat_build_evidence AS output ON output.flow_id = trace.flow_id
                 JOIN job ON job.job_id = output.job_id
-                WHERE trace.id = span.trace_id AND output.valid = 1 AND output.params IS NOT NULL
+                WHERE trace.id = span.trace_id AND output.valid = 1 AND output.display_record
                 AND output.job_id IS NOT NULL AND ({output_kind}) = ({kind})
                 AND ({self._background_session()}) = trace.session_id
                 AND json_extract({{field}}, '$.message') = json_extract({build}, '$.results.message')
                 AND CASE span.name WHEN 'Chat Input' THEN
                     json_extract({recorded}, '$.input_value') = json_extract({{field}}, '$.message.text')
                     WHEN 'Chat Output' THEN EXISTS (
-                        SELECT 1 FROM vertex_build AS source WHERE source.job_id = output.job_id
-                        AND source.flow_id = output.flow_id AND source.valid = 1 AND source.params IS NOT NULL
+                        SELECT 1 FROM chat_build_evidence AS source WHERE source.job_id = output.job_id
+                        AND source.flow_id = output.flow_id AND source.valid = 1 AND source.display_record
                         AND ({source_kind}) = 'ChatInput'
                         AND json_extract({recorded}, '$.input_value') = json_extract({source}, '$.results.message')
                     ) ELSE 0 END

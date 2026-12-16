@@ -55,20 +55,10 @@ class NativeTextBuild:
         ):
             return False
         try:
-            actual_data = json.loads(data, object_pairs_hook=self._unique)
-            actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
-            elapsed = actual_data["timedelta"]
-            if type(elapsed) not in (int, float) or elapsed < 0:
-                return False
-            expected = self._chat_from_record(
-                kind,
-                flow_id,
-                job_id,
-                session_id,
-                source_id,
-                actual_data["results"]["message"],
+            artifact = self._chat_build_artifact(
+                kind, flow_id, job_id, session_id, source_id, data
             )
-            artifact = expected["artifacts"]
+            actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
             display = {
                 "Message": artifact["message"],
                 "Sender": artifact["sender"],
@@ -76,13 +66,10 @@ class NativeTextBuild:
                 "Files": [],
                 "Type": "object",
             }
-            return (
-                self._json(actual_data, sort_keys=True)
-                == self._json(self._wrapped(expected, elapsed), sort_keys=True)
-                and self._json(actual_artifacts, sort_keys=True)
-                == self._json(artifact, sort_keys=True)
-                and params
-                == self.dump([display], default_flow_style=False, allow_unicode=True)
+            return self._json(actual_artifacts, sort_keys=True) == self._json(
+                artifact, sort_keys=True
+            ) and params == self.dump(
+                [display], default_flow_style=False, allow_unicode=True
             )
         except (
             AttributeError,
@@ -93,6 +80,47 @@ class NativeTextBuild:
             OverflowError,
         ):
             return False
+
+    def accepts_chat_event_build(
+        self, kind, flow_id, job_id, session_id, source_id, data
+    ):
+        """Verify the complete build data stored in a native AG-UI state delta."""
+        if (
+            kind not in ("ChatInput", "ChatOutput")
+            or not isinstance(data, str)
+            or len(data) > MAX_NATIVE_TEXT_BUILD_CHARS
+            or "\0" in data
+        ):
+            return False
+        try:
+            self._chat_build_artifact(
+                kind, flow_id, job_id, session_id, source_id, data
+            )
+            return True
+        except (
+            AttributeError,
+            KeyError,
+            TypeError,
+            ValueError,
+            RecursionError,
+            OverflowError,
+        ):
+            return False
+
+    def _chat_build_artifact(self, kind, flow_id, job_id, session_id, source_id, data):
+        """Validate the common complete build data before trusting its artifact."""
+        actual = json.loads(data, object_pairs_hook=self._unique)
+        elapsed = actual["timedelta"]
+        if type(elapsed) not in (int, float) or elapsed < 0:
+            raise ValueError("unrecognized_native_chat_build_duration")
+        expected = self._chat_from_record(
+            kind, flow_id, job_id, session_id, source_id, actual["results"]["message"]
+        )
+        if self._json(actual, sort_keys=True) != self._json(
+            self._wrapped(expected, elapsed), sort_keys=True
+        ):
+            raise ValueError("unrecognized_native_chat_build_data")
+        return expected["artifacts"]
 
     def accepts_chat_message(self, kind, flow_id, job_id, session_id, source_id, data):
         """Verify a structured chat Message when no vertex build was persisted."""
