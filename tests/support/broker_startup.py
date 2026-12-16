@@ -59,15 +59,18 @@ class BrokerStartupCheck:
             "/api/v1/laomedo/profiles",
             "/api/v1/laomedo/provider-connections",
             "/api/v1/laomedo/provider-connections/graphs/{flow_id}",
+            "/api/v1/laomedo/provider-connections/graphs/{flow_id}/limits/{connection_id}",
+            "/api/v1/laomedo/provider-connections/limits/{connection_id}",
             "/api/v1/laomedo/provider-connections/attempts",
             "/api/v1/laomedo/provider-connections/opencode-go",
             "/api/v1/laomedo/provider-connections/claude/attempts/{attempt_id}",
             "/api/v1/laomedo/provider-connections/claude/attempts/{attempt_id}/code",
+            "/api/v1/laomedo/provider-connections/codex/attempts/{attempt_id}",
+            "/api/v1/laomedo/provider-connections/codex/attempts/{attempt_id}/confirm",
             "/api/v1/laomedo/provider-connections/{connection_id}/disconnect",
             "/api/v1/laomedo/provider-connections/{connection_id}/cleanup",
             "/api/v1/laomedo/provider-connections/attempts/{attempt_id}",
             "/api/v1/laomedo/provider-connections/attempts/{attempt_id}/cancel",
-            "/auth/callback",
             "/api/v1/laomedo/private-session",
             "/api/v1/laomedo/github-connections-capability",
             "/api/v1/laomedo/github-connections",
@@ -98,10 +101,10 @@ class BrokerStartupCheck:
         root = Path(os.environ["LAOMEDO_LOCAL_PROFILE_RUNTIME"])
         origin = "http://127.0.0.1:27889"
         app = self.create_app(root, origin)
-        self.phase = "route_inventory"
-        self.verify_routes(app)
         self.phase = "native_service_startup"
         async with app.router.lifespan_context(app):
+            self.phase = "route_inventory"
+            self.verify_routes(app)
             async with AsyncClient(
                 transport=ASGITransport(app=app),
                 base_url=origin,
@@ -190,6 +193,11 @@ class ProviderBrokerStartupCheck(BrokerStartupCheck):
             "/api/v1/folders/",
             "/api/v1/projects/",
             "/api/v1/projects/{project_id}",
+            "/api/v1/monitor/builds",
+            "/api/v1/monitor/messages",
+            "/api/v1/monitor/messages/sessions",
+            "/api/v1/monitor/traces",
+            "/api/v1/monitor/traces/{trace_id}",
             "/api/v2/workflows",
             "/api/v2/workflows/prepare",
             "/api/v2/workflows/stop",
