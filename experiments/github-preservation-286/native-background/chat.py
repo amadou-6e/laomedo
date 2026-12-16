@@ -60,7 +60,7 @@ def graph_data(marker):
     }
 
 
-async def run(database, protocol):
+async def run(database, protocol, session_id):
     from langflow.api.v2.workflow import (
         execute_workflow_background,
         resolve_flow_for_execution,
@@ -100,7 +100,10 @@ async def run(database, protocol):
         saved = await resolve_flow_for_execution(str(flow_id), actor)
         result = await execute_workflow_background(
             ParsedWorkflowRun(
-                flow_id=str(flow_id), input_value=marker, mode="background"
+                flow_id=str(flow_id),
+                input_value=marker,
+                mode="background",
+                session_id=session_id,
             ),
             saved,
             None,
@@ -193,7 +196,8 @@ def observation(database, job_id, flow_id):
 
 
 if __name__ == "__main__":
-    protocol = sys.argv[3] if len(sys.argv) == 4 else "langflow"
+    protocol = sys.argv[3] if len(sys.argv) >= 4 else "langflow"
+    session_id = sys.argv[4] if len(sys.argv) == 5 else None
     if protocol not in {"langflow", "agui"}:
         raise SystemExit("Expected native langflow or agui protocol")
     launch_dir = Path.cwd()
@@ -211,8 +215,8 @@ if __name__ == "__main__":
             HF_HUB_OFFLINE="1",
         )
         try:
-            evidence = asyncio.run(run(database, protocol))
-            if len(sys.argv) in (3, 4):
+            evidence = asyncio.run(run(database, protocol, session_id))
+            if len(sys.argv) in (3, 4, 5):
                 sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
                 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
                     NativeInstallationInspection,
