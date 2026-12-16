@@ -1,5 +1,15 @@
 # Abstract Agent lifecycle
 
+## Host dispatch admission
+
+`BaseAgent.start_async` accepts an optional host-only `dispatch_guard`. The
+asynchronous worker invokes it after the response gate opens and before any
+credential preparation or native execution. A refusal retains a terminal failure
+without dispatch. The guard is not accepted from request JSON and never enters
+native request identity or model instructions. Saved graph reviews use it to
+require the target's host acknowledgement and current graph authority, even when
+reservation succeeded but binding or cancellation failed.
+
 ## Idempotent asynchronous resume
 
 `resume.py` owns `ResumeDispatcher`, a durable admission journal around the
@@ -64,6 +74,11 @@ a prior successful cache. Readiness remains the separate existing Agent check.
 `agent.py` defines abstract `BaseAgent`. It owns common run admission, file-backed records, request identity,
 workspace freezing and artifact selection. It composes provider execution hooks;
 it must not import concrete providers or their credential implementations.
+
+`workspace_changes(run_id)` derives a private, hash-bound change projection only
+for an existing completed run with a finished snapshot. This internal operation
+does not grant cross-profile access or dispatch a reviewer; a caller must enforce
+the authenticated owner, connection generation and session before using it.
 
 `models.py` defines canonical `RuntimeBinding` and `CredentialBinding` values.
 These are public identity metadata, never login material. `settings.py` owns
@@ -170,6 +185,14 @@ mode. `RuntimeBinding` remains the canonical provider binding; `AgentSkillBindin
 groups installed skill identity and byte evidence. `for_preparation()` derives
 initial state after existing admission; `to_record()` preserves the persisted flat
 JSON record, including explicit nulls and an omitted absent `github_scope`.
+`VerifiedReviewProvenance` records the host-admitted source run, connection
+generation and snapshot/patch hashes when a verified review is reserved; it
+contains no patch text. Its `to_record()` outcome is the typed model's JSON
+projection. The provenance is an internal runner argument, never a graph input.
+Verified-review reservations accept only Claude requests without skills or
+additional capabilities, and bind the provenance into request deduplication.
+`request_reservation()` refuses immediately when a verified review encounters
+an occupied request lock, avoiding a wait on that lock under the lifecycle fence.
 
 Provider execution, cancellation, recovery and historical readers still own the
 existing mutable dictionary lifecycle. The preparation model is a writer, not a strict

@@ -10,7 +10,7 @@ from uuid import uuid4
 if find_spec("langflow") is None:
     raise unittest.SkipTest("Optional Langflow runtime is not installed")
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from langflow.services.auth.exceptions import (
     AuthenticationError,
     InvalidCredentialsError,
@@ -77,7 +77,8 @@ class ProfileAuthTests(unittest.IsolatedAsyncioTestCase):
             parent.assert_not_awaited()
 
     async def test_ordinary_authentication_delegates_without_changing_request(self):
-        db, request = object(), object()
+        db = object()
+        request = Request({"type": "http", "app": FastAPI()})
         with patch.object(
             AuthService,
             "authenticate_user",
@@ -89,6 +90,26 @@ class ProfileAuthTests(unittest.IsolatedAsyncioTestCase):
                 self.profile,
             )
             parent.assert_awaited_once_with("Work", "001234", db, request)
+
+    async def test_only_verified_profile_can_provision_a_login_project(self):
+        app = FastAPI()
+        provision = app.state.provision_login_project = AsyncMock()
+        request = Request({"type": "http", "app": app})
+        self.profile.id = uuid4()
+        with patch.object(
+            AuthService, "authenticate_user", new_callable=AsyncMock
+        ) as parent:
+            parent.return_value = None
+            self.assertIsNone(
+                await self.auth.authenticate_user("Work", "999999", None, request)
+            )
+            provision.assert_not_awaited()
+            parent.return_value = self.profile
+            self.assertIs(
+                await self.auth.authenticate_user("Work", "001234", None, request),
+                self.profile,
+            )
+            provision.assert_awaited_once_with(self.profile.id)
 
     async def test_missing_inactive_or_privileged_user_cannot_receive_tokens(self):
         for user in (

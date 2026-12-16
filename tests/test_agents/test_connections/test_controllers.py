@@ -1,9 +1,11 @@
 """Synthetic saved-runner ownership and fencing checks, not native acceptance."""
 
 import json
+import hashlib
 from importlib.util import find_spec
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
@@ -15,9 +17,16 @@ from types import SimpleNamespace
 from laomedo.agents.connections.controllers import ProviderControllers
 from laomedo.agents.connections.errors import ProviderConnectionError
 from laomedo.agents.connections.models import ConnectionRecord
+from laomedo.agents.connections.models import ControllerSlot
+from laomedo.agents.connections.models import GraphRunNode
+from laomedo.agents.connections.models import GraphRunPlan
+from laomedo.agents.connections.models import GraphNodePolicy
 from laomedo.agents.connections.service import ProviderConnections
 from laomedo.agents.errors import RunnerError
+from laomedo.agents.workspaces.models import WorkspaceChanges
 from laomedo.docker import DockerRuntime
+from laomedo.agents.agents.base.agent import BaseAgent
+from laomedo.agents.mcp.settings import McpSettings
 
 
 class FakeNativeAgent:
@@ -37,6 +46,9 @@ class FakeNativeAgent:
     def has_live_session(self, run_id):
         return False
 
+    def mcp_access(self, run_id):
+        return None
+
     def close(self):
         return None
 
@@ -47,7 +59,11 @@ class FakeNativeAgent:
         return {"provider": "codex", "models": []}
 
     def start_async(self, body, **kwargs):
-        record = {"run_id": str(uuid4()), "status": "prepared"}
+        record = {
+            "run_id": str(uuid4()),
+            "status": "prepared",
+            "client_request_id": body.get("request_id"),
+        }
         root = self.state / "runs" / record["run_id"]
         root.mkdir()
         (root / "record.json").write_text(json.dumps(record), encoding="utf-8")
@@ -58,6 +74,13 @@ class FakeNativeAgent:
             (self.state / "runs" / run_id / "record.json").read_text(encoding="utf-8")
         )
 
+    def lookup_request(self, request_id):
+        for path in (self.state / "runs").glob("*/record.json"):
+            record = json.loads(path.read_text())
+            if record.get("client_request_id") == request_id:
+                return record
+        raise RunnerError("request_not_found")
+
     def cancel(self, run_id):
         record = self.status(run_id)
         record.update(status="cancelled", cancel_confirmed=True)
@@ -65,6 +88,44 @@ class FakeNativeAgent:
             json.dumps(record), encoding="utf-8"
         )
         return record
+
+
+class GatedNativeAgent(FakeNativeAgent):
+    """Use the actual base start gate with inert credential/model callbacks."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.control_lock = threading.Lock()
+        self._prepare_credentials = Mock()
+        self._execute = Mock()
+        self.workers = []
+
+    def _run_dir(self, run_id):
+        return self.state / "runs" / run_id
+
+    def release_mcp(self, run_id):
+        return None
+
+    def start_async(self, body, **kwargs):
+        record = super().start_async(body, **kwargs)
+        worker = threading.Thread(
+            target=BaseAgent._async_worker,
+            args=(
+                self,
+                record["run_id"],
+                body["task"],
+                kwargs["response_gate"],
+                kwargs.get("dispatch_guard"),
+            ),
+            daemon=True,
+        )
+        self.workers.append(worker)
+        worker.start()
+        return record
+
+    def close(self):
+        for worker in self.workers:
+            worker.join(timeout=3)
 
 
 class ProviderControllerTests(unittest.TestCase):
@@ -112,6 +173,48 @@ class ProviderControllerTests(unittest.TestCase):
         with urlopen(request, timeout=3) as response:
             return json.load(response)
 
+    def graph_review_capability(self):
+        """Admit this fixture's exact graph and bind its host acknowledgement."""
+        digest = "sha256:" + "c" * 64
+        capability = self.manager.graph_runs.admit(
+            GraphRunPlan(
+                profile_id=self.profile,
+                lease_hash="lease",
+                flow_id=uuid4(),
+                graph_digest=digest,
+                nodes=tuple(
+                    GraphRunNode(
+                        vertex_id=record.provider,
+                        provider=record.provider,
+                        connection_id=record.connection_id,
+                        generation=record.generation,
+                        policy=GraphNodePolicy(
+                            model="m",
+                            effort="low",
+                            task="fixture",
+                            task_from_input=True,
+                        ),
+                        review_source="codex" if record.provider == "claude" else None,
+                    )
+                    for record in self.records
+                ),
+                deadline=time.monotonic() + 60,
+            )
+        )
+        return capability, digest
+
+    def graph_source(self, capability, digest):
+        """Create and acknowledge an actual fake-runner record under host identity."""
+        start = self.manager.graph_runs.begin_node(capability, digest, "codex")
+        endpoint = self.manager.endpoint(self.profile, self.one)
+        record = self.post(
+            endpoint[0],
+            "/v1/runs/async",
+            {"task": "fixture", "request_id": start.request_id},
+        )
+        self.manager.graph_runs.bind_run(capability, digest, "codex", record["run_id"])
+        return record
+
     def test_assistant_has_distinct_source_and_graph_cannot_resolve_its_run(self):
         graph = self.manager.endpoint(self.profile, self.one)
         assistant = self.manager.assistant_endpoint(self.profile, self.one, 1)
@@ -131,11 +234,468 @@ class ProviderControllerTests(unittest.TestCase):
         self.assertFalse(self.manager.stop(self.profile, self.one))
         slot = self.manager.slots[(self.profile, self.one, 1, "assistant")]
         self.assertEqual(slot.runner.status(record["run_id"])["status"], "cancelled")
-        self.assertTrue(self.manager.stop(self.profile, self.one))
+        # The HTTP response can arrive before its handler releases the operation
+        # receipt. Stop correctly refuses that still-live request; wait for the
+        # actual cleanup boundary rather than assuming send() finished it.
+        deadline = time.monotonic() + 3
+        while not self.manager.stop(self.profile, self.one):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
         with self.assertRaises(ProviderConnectionError):
             self.manager.assistant_endpoint(self.profile, self.one, 2)
         with self.assertRaises(ProviderConnectionError):
             self.manager.assistant_endpoint(uuid4(), self.one, 1)
+
+    def test_workspace_changes_are_fenced_to_owner_and_connection_generation(self):
+        endpoint = self.manager.endpoint(self.profile, self.one)
+        record = self.post(endpoint[0], "/v1/runs/async", {"task": "fixture"})
+        slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        projection = WorkspaceChanges(
+            run_id=record["run_id"],
+            source_hash="source",
+            post_run_hash="after",
+            patch_hash="patch",
+            patch="content",
+        )
+        slot.runner.workspace_changes = Mock(return_value=projection)
+        value = self.manager.workspace_changes(self.profile, record["run_id"])
+        self.assertEqual(value.connection_id, self.one)
+        self.assertEqual(value.generation, 1)
+        self.assertEqual(value.changes, projection)
+        deadline = time.monotonic() + 3
+        while slot.operations and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(slot.operations, 0)
+        slot.runner.pending.append({"run_id": record["run_id"]})
+        with self.assertRaises(ProviderConnectionError):
+            self.manager.workspace_changes(self.profile, record["run_id"])
+        slot.runner.pending.clear()
+        with self.assertRaises(ProviderConnectionError):
+            self.manager.workspace_changes(uuid4(), record["run_id"])
+        self.records[0] = self.records[0].model_copy(update={"generation": 2})
+        self.service._save(self.profile, self.records)
+        with self.assertRaises(ProviderConnectionError):
+            self.manager.workspace_changes(self.profile, record["run_id"])
+        self.assertEqual(slot.operations, 0)
+
+    def test_verified_review_grant_rechecks_body_snapshot_and_session(self):
+        target_endpoint = self.manager.endpoint(self.profile, self.two)
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        self.assertTrue(target_endpoint)
+        target = self.manager.slots[(self.profile, self.two, 1, "graph")]
+        for change in ("model", "task", "skills", "authority", "snapshot", "logout"):
+            with self.subTest(change=change):
+                capability, digest = self.graph_review_capability()
+                record = self.graph_source(capability, digest)
+                slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+                source = WorkspaceChanges(
+                    run_id=record["run_id"],
+                    source_hash="source",
+                    post_run_hash="post",
+                    patch_hash="patch",
+                    patch="actual change",
+                )
+                slot.runner.workspace_changes = Mock(return_value=source)
+                staged = self.manager.stage_review_request(
+                    capability,
+                    digest,
+                    "claude",
+                    {
+                        "request_id": str(uuid4()),
+                        "task": "Review this",
+                        "model": "m",
+                        "effort": "low",
+                        "skill_refs": [],
+                    },
+                )
+                altered = dict(staged.body)
+                if change == "model":
+                    altered["model"] = "other"
+                elif change == "task":
+                    altered["task"] = "Other instruction"
+                elif change == "skills":
+                    altered["skill_refs"] = ["unapproved"]
+                elif change == "authority":
+                    altered["github_authorization_ref"] = "unapproved"
+                elif change == "snapshot":
+                    slot.runner.workspace_changes.return_value = source.model_copy(
+                        update={"patch_hash": "changed"}
+                    )
+                else:
+                    self.service.cancel_lease("lease")
+                with self.assertRaises(ProviderConnectionError):
+                    with self.manager.admit_verified_review(
+                        staged.grant, target, altered
+                    ):
+                        pass
+
+    def test_verified_review_dispatch_consumes_grant_and_reserves_host_patch(self):
+        target_endpoint = self.manager.endpoint(self.profile, self.two)
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        source_run = self.graph_source(capability, digest)
+        source_slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        source_slot.runner.workspace_changes = Mock(
+            return_value=WorkspaceChanges(
+                run_id=source_run["run_id"],
+                source_hash="source",
+                post_run_hash="post",
+                patch_hash="patch",
+                patch="host patch",
+            )
+        )
+        target = self.manager.slots[(self.profile, self.two, 1, "graph")]
+        target.runner.start_async = Mock(wraps=target.runner.start_async)
+        body = {
+            "request_id": str(uuid4()),
+            "task": "Review",
+            "model": "m",
+            "effort": "low",
+            "skill_refs": [],
+        }
+        staged = self.manager.stage_review_request(capability, digest, "claude", body)
+        self.assertNotEqual(staged.body["request_id"], body["request_id"])
+        body, grant = staged.body, staged.grant
+
+        def dispatch():
+            request = Request(
+                target_endpoint[0] + "/v1/runs/async",
+                data=json.dumps(body).encode(),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + "0" * 64,
+                    "X-Laomedo-Verified-Review": grant,
+                },
+            )
+            return urlopen(request, timeout=3)
+
+        with dispatch() as response:
+            self.assertEqual(response.status, 202)
+        args, kwargs = target.runner.start_async.call_args
+        self.assertIn("host patch", args[0]["task"])
+        self.assertEqual(kwargs["verified_review"].patch_hash, "patch")
+        from laomedo.agents.mcp.client import McpAccess
+
+        semantic = {
+            "request": McpAccess.semantic_request(
+                {key: value for key, value in args[0].items() if key != "request_id"}
+            ),
+            "verified_review": kwargs["verified_review"].to_record(),
+        }
+        actual_hash = (
+            "sha256:"
+            + hashlib.sha256(
+                json.dumps(
+                    semantic, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            ).hexdigest()
+        )
+        self.assertEqual(staged.expected_request_hash, actual_hash)
+        with self.assertRaises(HTTPError):
+            dispatch()
+        self.assertEqual(target.runner.start_async.call_count, 1)
+
+        capability, digest = self.graph_review_capability()
+        source_run = self.graph_source(capability, digest)
+        source_slot.runner.workspace_changes.return_value = (
+            source_slot.runner.workspace_changes.return_value.model_copy(
+                update={"run_id": source_run["run_id"]}
+            )
+        )
+        staged = self.manager.stage_review_request(capability, digest, "claude", body)
+        body, grant = staged.body, staged.grant
+        self.manager.graph_runs.finish(capability)
+        with self.assertRaises(HTTPError):
+            dispatch()
+        self.assertEqual(target.runner.start_async.call_count, 1)
+        wrong_route = Request(
+            target_endpoint[0] + "/v1/runs",
+            data=b"{}",
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + "0" * 64,
+                "X-Laomedo-Verified-Review": grant,
+            },
+        )
+        with self.assertRaises(HTTPError):
+            urlopen(wrong_route, timeout=3)
+
+    def test_review_staging_refuses_a_changed_snapshot_between_observations(self):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        run = self.graph_source(capability, digest)
+        source = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        changes = WorkspaceChanges(
+            run_id=run["run_id"],
+            source_hash="source",
+            post_run_hash="post",
+            patch_hash="first",
+            patch="first patch",
+        )
+        source.runner.workspace_changes = Mock(
+            side_effect=[
+                changes,
+                changes.model_copy(
+                    update={"patch_hash": "second", "patch": "second patch"}
+                ),
+            ]
+        )
+        body = {
+            "request_id": str(uuid4()),
+            "task": "Review",
+            "model": "m",
+            "effort": "low",
+            "skill_refs": [],
+        }
+        with self.assertRaisesRegex(
+            ProviderConnectionError, "workspace_snapshot_mismatch"
+        ):
+            self.manager.stage_review_request(capability, digest, "claude", body)
+        self.assertEqual(self.manager._review_grants, {})
+
+    def test_both_native_scopes_receive_the_app_owned_mcp_settings(self):
+        settings = McpSettings(directory=self.manager.root / "mcp")
+        self.manager.mcp_settings = settings
+        self.manager.factory = Mock(side_effect=FakeNativeAgent)
+        self.manager.endpoint(self.profile, self.one)
+        self.manager.assistant_endpoint(self.profile, self.one, 1)
+        self.assertEqual(self.manager.factory.call_count, 2)
+        for call in self.manager.factory.call_args_list:
+            self.assertIs(call.kwargs["mcp_settings"], settings)
+
+    def test_failed_native_binding_never_crosses_credential_or_model_admission(self):
+        self.manager.factory = GatedNativeAgent
+        target_endpoint = self.manager.endpoint(self.profile, self.two)
+        target = self.manager.slots[(self.profile, self.two, 1, "graph")]
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        source = self.graph_source(capability, digest)
+        source_slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        source_slot.runner.workspace_changes = Mock(
+            return_value=WorkspaceChanges(
+                run_id=source["run_id"],
+                source_hash="source",
+                post_run_hash="post",
+                patch_hash="patch",
+                patch="host patch",
+            )
+        )
+        staged = self.manager.stage_review_request(
+            capability,
+            digest,
+            "claude",
+            {
+                "request_id": str(uuid4()),
+                "task": "Review",
+                "model": "m",
+                "effort": "low",
+                "skill_refs": [],
+            },
+        )
+        request = Request(
+            target_endpoint[0] + "/v1/runs/async",
+            data=json.dumps(staged.body).encode(),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + "0" * 64,
+                "X-Laomedo-Verified-Review": staged.grant,
+            },
+        )
+        with (
+            patch.object(self.manager.graph_runs, "read_run", side_effect=OSError()),
+            patch.object(target.runner, "cancel", side_effect=RunnerError("fixture")),
+        ):
+            with self.assertRaises(HTTPError):
+                urlopen(request, timeout=3)
+        for worker in target.runner.workers:
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+        target.runner._prepare_credentials.assert_not_called()
+        target.runner._execute.assert_not_called()
+        record_path = next((target.state / "runs").glob("*/record.json"))
+        self.assertEqual(json.loads(record_path.read_text())["status"], "failed")
+
+    def test_source_start_and_graph_finish_affect_only_the_admitted_invocation(self):
+        self.manager.factory = GatedNativeAgent
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        worker_request = str(uuid4())
+        record = self.manager.start_graph_node(
+            capability,
+            digest,
+            "codex",
+            {
+                "request_id": worker_request,
+                "task": "fixture",
+                "model": "m",
+                "effort": "low",
+                "skill_refs": [],
+            },
+        )
+        self.assertNotEqual(record["client_request_id"], worker_request)
+        slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        for worker in slot.runner.workers:
+            worker.join(timeout=3)
+        slot.runner._prepare_credentials.assert_called_once()
+        slot.runner._execute.assert_called_once()
+        self.assertEqual(
+            self.manager.graph_runs.run_for_vertex(capability, digest, "codex"),
+            record["run_id"],
+        )
+        endpoint, _ = self.manager.endpoint(self.profile, self.one)
+        unrelated = self.post(
+            endpoint,
+            "/v1/runs/async",
+            {"request_id": str(uuid4()), "task": "unrelated"},
+        )
+        self.records[0] = self.records[0].model_copy(update={"generation": 2})
+        self.service._save(self.profile, self.records)
+        observations = self.manager.finish_graph(capability)
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0].run_id, record["run_id"])
+        self.assertTrue(observations[0].cancel_confirmed)
+        self.assertEqual(slot.runner.status(record["run_id"])["status"], "cancelled")
+        self.assertEqual(slot.runner.status(unrelated["run_id"])["status"], "prepared")
+        with self.assertRaises(ProviderConnectionError):
+            self.manager.graph_runs.resolve(capability, digest, "codex")
+
+    def test_worker_body_cannot_broaden_approved_native_model_or_authority(self):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        body = {
+            "request_id": str(uuid4()),
+            "task": "fixture",
+            "model": "m",
+            "effort": "low",
+            "skill_refs": [],
+        }
+        for update in (
+            {"model": "other"},
+            {"effort": "other"},
+            {"skill_refs": ["unapproved"]},
+            {"mcp_manifest": {}},
+            {"github_authorization_ref": "unapproved"},
+            {"workspace": "/host"},
+            {"run_timeout_seconds": 181},
+            {"run_timeout_seconds": True},
+        ):
+            with self.subTest(fields=tuple(update)):
+                with self.assertRaises(ProviderConnectionError):
+                    self.manager.start_graph_node(
+                        capability, digest, "codex", {**body, **update}
+                    )
+        self.assertEqual(self.manager.slots, {})
+
+    def test_source_workspace_reservation_does_not_hold_global_account_lock(self):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        slot = self.manager.graph_native(
+            self.profile, self.manager.graph_runs.resolve(capability, digest, "codex")
+        )
+        reserve = slot.runner.start_async
+        lock_observations = []
+
+        def observe_account_operations():
+            acquired = self.service._lock.acquire(timeout=0.5)
+            lock_observations.append(acquired)
+            if acquired:
+                self.service._lock.release()
+
+        def preparation(body, **kwargs):
+            other = threading.Thread(target=observe_account_operations)
+            other.start()
+            other.join(1)
+            return reserve(body, **kwargs)
+
+        with patch.object(slot.runner, "start_async", side_effect=preparation):
+            self.manager.start_graph_node(
+                capability,
+                digest,
+                "codex",
+                {
+                    "request_id": str(uuid4()),
+                    "task": "fixture",
+                    "model": "m",
+                    "effort": "low",
+                    "skill_refs": [],
+                },
+            )
+        self.assertEqual(lock_observations, [True])
+
+    def test_completed_graph_settles_without_inventing_a_cancel_acknowledgement(self):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        record = self.graph_source(capability, digest)
+        slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+        record.update(status="completed", attempt_finished=True)
+        with patch.object(slot.runner, "cancel", return_value=record):
+            stop = self.manager.finish_graph(capability)[0]
+        self.assertTrue(stop.settled)
+        self.assertFalse(stop.cancel_confirmed)
+        self.assertIsNone(self.manager.graph_runs.finish(capability))
+
+    def test_terminal_record_waits_for_native_lock_tools_and_pending_resume_cleanup(
+        self,
+    ):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        for blocked in ("lock", "tools", "resume"):
+            with self.subTest(blocked=blocked):
+                capability, digest = self.graph_review_capability()
+                record = self.graph_source(capability, digest)
+                record.update(status="completed", attempt_finished=True)
+                slot = self.manager.slots[(self.profile, self.one, 1, "graph")]
+                if blocked == "lock":
+                    slot.runner.lock.acquire()
+                if blocked == "resume":
+                    slot.runner.pending.append(
+                        {"run_id": record["run_id"], "status": "unknown"}
+                    )
+                try:
+                    with (
+                        patch.object(slot.runner, "cancel", return_value=record),
+                        patch.object(
+                            slot.runner,
+                            "mcp_access",
+                            return_value=object() if blocked == "tools" else None,
+                        ),
+                    ):
+                        self.assertFalse(
+                            self.manager.finish_graph(capability)[0].settled
+                        )
+                        self.assertIsNotNone(self.manager.graph_runs.finish(capability))
+                finally:
+                    if blocked == "lock":
+                        slot.runner.lock.release()
+                    slot.runner.pending.clear()
+                with patch.object(slot.runner, "cancel", return_value=record):
+                    self.assertTrue(self.manager.finish_graph(capability)[0].settled)
+
+    def test_missing_runner_cleanup_stays_unconfirmed_and_receipt_can_be_retried(self):
+        self.records[1] = self.records[1].model_copy(update={"provider": "claude"})
+        self.service._save(self.profile, self.records)
+        capability, digest = self.graph_review_capability()
+        record = self.graph_source(capability, digest)
+        key = self.profile, self.one, 1, "graph"
+        slot = self.manager.slots.pop(key)
+        with self.assertRaises(ProviderConnectionError) as error:
+            self.manager.finish_graph(capability)
+        self.assertEqual(error.exception.code, "provider_cleanup_unconfirmed")
+        self.manager.slots[key] = slot
+        self.assertEqual(
+            self.manager.finish_graph(capability)[0].run_id, record["run_id"]
+        )
 
     def test_restart_recovers_assistant_scope_without_a_graph_controller(self):
         self.manager.assistant_endpoint(self.profile, self.one, 1)
@@ -276,7 +836,7 @@ class ProviderControllerTests(unittest.TestCase):
             self.assertEqual(failure.exception.code, 409)
             self.assertEqual(
                 json.load(failure.exception)["error_category"],
-                "provider_runner_unavailable",
+                "runner_unclassified_failure",
             )
             self.assertEqual(slot.operations, 0)
         finally:
@@ -284,13 +844,15 @@ class ProviderControllerTests(unittest.TestCase):
 
     def test_gateway_preserves_safe_underlying_failure_diagnostics(self):
         endpoint, _token = self.manager.endpoint(self.profile, self.one)
-        for error, expected in (
+        for error, category, expected in (
             (
                 PermissionError(13, "private path"),
+                "runner_unclassified_failure",
                 {"failure_kind": "os_error", "errno": 13},
             ),
             (
                 RunnerError("resume_journal_unavailable"),
+                "resume_journal_unavailable",
                 {
                     "failure_kind": "domain_error",
                     "runner_code": "resume_journal_unavailable",
@@ -307,7 +869,7 @@ class ProviderControllerTests(unittest.TestCase):
                     self.post(endpoint, "/v1/runs/async", {})
                 with failure.exception as response:
                     value = json.load(response)
-                self.assertEqual(value["error_category"], "provider_runner_unavailable")
+                self.assertEqual(value["error_category"], category)
                 for key, wanted in expected.items():
                     self.assertEqual(value["runner_diagnostics"][key], wanted)
                 self.assertNotIn("private", json.dumps(value))

@@ -9,6 +9,9 @@ scenarios belong to the owning Agent/GitHub suites.
 checks executable entrypoints. `test_cohesion.py` checks module structure and
 declared migration targets. `test_settings.py` checks configuration and exception
 contracts. `test_layout.py` enforces the test-folder naming convention.
+The launcher's constructor-only CLI settings retain their own required typed
+arguments. They are excluded from environment-field naming heuristics, while
+the owning launcher tests prove ambient values cannot configure private mode.
 Skill model wire/validation checks belong to `test_skills/test_operations`.
 Asset lookup uses the shared `repository_root()` helper, independently of
 nesting or working directory.

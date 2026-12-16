@@ -1,5 +1,14 @@
 # Lease and grant values
 
+`LeaseClient.service_info(state)` checks the existing wall/monotonic heartbeat
+and service record without registering a lease, creating files or starting a
+thread. It returns the checked existing wire record or raises the same
+`lease_service_unavailable` refusal. Missing/malformed records, stale, future-monotonic, non-finite
+or same-process observations cannot establish readiness. Construction reuses
+this check before the existing registration and acceptance handshake; startup
+readiness never authorizes a container or proves a future lease will succeed.
+`LeaseClient._heartbeat(cancelled)` owns the existing client thread's loop.
+
 `ContainerIdentity` groups the existing private container registration.
 `LeaseGrant` groups the in-memory grant identity, excluded secret lease binding,
 wall/monotonic deadlines and revocation observation. `renew()` updates the related

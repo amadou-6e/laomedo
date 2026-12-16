@@ -6,15 +6,20 @@ from laomedo.github.pull_requests.models import PRContext
 from laomedo.github.pull_requests.models import PRContextOperation
 from laomedo.github.pull_requests.models import PRContextOutcome
 from laomedo.github.pull_requests.models import GitHubPullRequest
+from laomedo.github.pull_requests.models import PrivatePRContext
+from laomedo.github.models import GitHubNodeOperation
 
 
-def context_value(value):
+def context_value(value, *, private=False):
     """Decode Data/Message-compatible input and reject malformed or failed handoffs.
 
     Returns a typed context, never a provider capability. Raw operation JSON is
-    accepted only with the normal explicit request/grant fields; isolated feedback
+    accepted with the normal explicit request/grant fields, or a credential-free
+    intent at the explicitly selected private-worker boundary. Isolated feedback
     uses its existing host-stamped decoder instead.
     """
+    if type(private) is not bool:
+        raise ValueError("pr_context_invalid")
     if hasattr(value, "data"):
         value = value.data
     if isinstance(value, dict) and set(value) == {"text"}:
@@ -29,7 +34,7 @@ def context_value(value):
     if isinstance(value, dict) and "action" in value:
         value = {"operation": value}
     try:
-        result = PRContext.model_validate(value)
+        result = (PrivatePRContext if private else PRContext).model_validate(value)
     except (ValidationError, TypeError):
         raise ValueError("pr_context_invalid") from None
     if isinstance(result.operation, PRContextOutcome) and result.operation.status in {
@@ -37,7 +42,8 @@ def context_value(value):
         "unknown",
     }:
         raise ValueError("pr_context_upstream_failed")
-    if result.pr is None and not isinstance(result.operation, PRContextOperation):
+    operation_type = GitHubNodeOperation if private else PRContextOperation
+    if result.pr is None and not isinstance(result.operation, operation_type):
         raise ValueError("pr_context_invalid")
     return result
 

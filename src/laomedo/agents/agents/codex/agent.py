@@ -41,6 +41,7 @@ from laomedo.agents.agents.codex.settings import PREFLIGHT_RECEIPT_FILENAME
 from laomedo.agents.agents.codex.settings import PREFLIGHT_STREAM_SECONDS
 from laomedo.agents.agents.codex.settings import PREFLIGHT_WAIT_SECONDS
 from laomedo.agents.agents.codex.settings import VOLUME
+from laomedo.agents.agents.codex.settings import WORKSPACE_GUARD_DIRECTORIES
 from laomedo.agents.agents.codex.utils import _answer
 from laomedo.agents.agents.codex.utils import _auth_record_error
 from laomedo.agents.agents.codex.utils import _command_summary
@@ -80,6 +81,7 @@ class CodexAgent(BaseAgent):
     catalog_type = CodexModelCatalog
 
     provider = "codex"
+    workspace_guard_directories = WORKSPACE_GUARD_DIRECTORIES
 
     def __init__(
         self,
@@ -103,6 +105,7 @@ class CodexAgent(BaseAgent):
         publication_controller=None,
         image_id: str | None = None,
         artifact_sources=None,
+        mcp_settings=None,
     ):
         """Bind admitted configuration and owned state; provider startup errors propagate before use."""
         self._session_owner = None
@@ -144,6 +147,7 @@ class CodexAgent(BaseAgent):
             git_workspace=git_workspace,
             publication_controller=publication_controller,
             artifact_sources=artifact_sources,
+            mcp_settings=mcp_settings,
         )
         self.transport = transport
         self.split_executor = split_executor

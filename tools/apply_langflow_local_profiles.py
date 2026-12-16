@@ -92,6 +92,16 @@ def apply_profiles(checkout: Path, source: Path):
     auth_text = auth_text.replace(
         auth_anchor, "      <ProfileSessionSync />\n" + auth_anchor
     )
+    app_init = frontend / "pages/AppInitPage/index.tsx"
+    app_init_text = app_init.read_text(encoding="utf-8")
+    session_user_anchor = "      setUserData(sessionData.user);\n"
+    if app_init_text.count(session_user_anchor) != 1:
+        raise SystemExit("profile_app_init_session_anchor_missing")
+    app_init_text = app_init_text.replace(
+        session_user_anchor,
+        session_user_anchor
+        + "      useAuthStore.getState().setUserData(sessionData.user);\n",
+    )
     password_gate = (
         frontend / "customization/components/custom-settings-password-form-gate.tsx"
     )
@@ -139,9 +149,23 @@ def apply_profiles(checkout: Path, source: Path):
             "    if (await profileMode().catch(() => true)) return;",
         )
     )
+    add_flow = frontend / "hooks/flows/use-add-flow.ts"
+    add_flow_text = add_flow.read_text(encoding="utf-8")
+    new_flow_anchor = "    const newFlow = createNewFlow(flowData!, folder_id, flow);\n"
+    if add_flow_text.count(new_flow_anchor) != 1:
+        raise SystemExit("profile_new_flow_anchor_missing")
+    add_flow_text = (
+        'import { connectionCapability } from "@/components/laomedoGitHubConnections/api";\n'
+        + add_flow_text.replace(
+            new_flow_anchor,
+            new_flow_anchor
+            + "    if (await connectionCapability()) newFlow.mcp_enabled = false;\n",
+        )
+    )
     text, settings, settings_text, connection_target = prepare_connections(
         checkout, source, text
     )
+    graph_files = prepare_private_graph(checkout)
     shutil.copytree(source / "profiles", target)
     shutil.copytree(source / "githubConnections", connection_target)
     for path, contents in (
@@ -150,12 +174,110 @@ def apply_profiles(checkout: Path, source: Path):
         (header, header_text),
         (logout, logout_text),
         (auth_context, auth_text),
+        (app_init, app_init_text),
         (password_gate, gate_text),
         (general, general_text),
         (empty_page, empty_text),
+        (add_flow, add_flow_text),
         (settings, settings_text),
+        *graph_files,
     ):
         path.write_text(contents, encoding="utf-8")
+
+
+def prepare_private_graph(checkout: Path):
+    """Bind both native transports to fresh private admission before effects."""
+    api = checkout / "src/frontend/src/controllers/API/api.tsx"
+    text = api.read_text(encoding="utf-8")
+    for before, after in (
+        (
+            'import * as fetchIntercept from "fetch-intercept";',
+            'import * as fetchIntercept from "fetch-intercept";\n'
+            'import { isGraphAdmissionRead, privateGraphHeaders } from "@/components/laomedoProfiles/privateGraph";\n'
+            'import { githubRunHeaders, forgetGitHubRunPlan } from "@/modals/github/interface/runApproval";',
+        ),
+        (
+            "      request: (url, config) => {",
+            "      request: async (url, config) => {\n"
+            '        const request = typeof Request !== "undefined" && url instanceof Request ? url : undefined;\n'
+            "        const requestUrl = request?.url ?? String(url);\n"
+            "        config = { ...config, headers: Object.fromEntries(new Headers(config?.headers ?? request?.headers).entries()) };\n"
+            "        const proof = await privateGraphHeaders(requestUrl, config.method ?? request?.method ?? 'GET',\n"
+            "          async path => (await api.get(path, { signal: config.signal ?? request?.signal })).data,\n"
+            "          () => useAuthStore.getState().userData?.id);\n"
+            "        Object.assign(config.headers, proof);\n"
+            "        forgetGitHubRunPlan(config.headers);\n"
+            "        Object.assign(config.headers, await githubRunHeaders({\n"
+            "          url: requestUrl, method: config.method ?? request?.method ?? 'GET',\n"
+            "          readBody: () => config.body ?? request?.clone().text(), headers: proof,\n"
+            "          signal: config.signal ?? request?.signal, currentProfile: () => useAuthStore.getState().userData?.id,\n"
+            "        }));",
+        ),
+        (
+            "          if (customShouldSkipAuthRefresh(error)) {",
+            '          if (customShouldSkipAuthRefresh(error) || error?.config?.headers?.["x-laomedo-csrf"]) {',
+        ),
+        (
+            "        return [url, config];\n      },\n    });",
+            "        return [url, config];\n      },\n"
+            "      response: response => { forgetGitHubRunPlan(response?.request?.headers); return response; },\n"
+            "      responseError: error => { forgetGitHubRunPlan(error?.request?.headers); return Promise.reject(error); },\n"
+            "    });",
+        ),
+        (
+            "        if (!isExternalURL(url)) {",
+            "        if (!isExternalURL(requestUrl) && new URL(requestUrl, window.location.origin).origin === window.location.origin) {",
+        ),
+        (
+            "          checkDuplicateRequestAndStoreRequest(config);",
+            "          if (!isGraphAdmissionRead(api.getUri(config), config.method ?? 'GET')) checkDuplicateRequestAndStoreRequest(config);",
+        ),
+        (
+            "        const controller = new AbortController();",
+            "        const controller = new AbortController();\n"
+            "        const dispatchSignal = config.signal ? AbortSignal.any([controller.signal, config.signal as AbortSignal]) : controller.signal;",
+        ),
+        (
+            "          signal: controller.signal,",
+            "          signal: dispatchSignal,",
+        ),
+        (
+            "        const currentOrigin = window.location.origin;",
+            "        const proof = await privateGraphHeaders(api.getUri(config), config.method ?? 'GET',\n"
+            "          async path => (await api.get(path, { signal: dispatchSignal })).data,\n"
+            "          () => useAuthStore.getState().userData?.id);\n"
+            "        for (const [key, value] of Object.entries(proof)) config.headers.set(key, value);\n\n"
+            "        forgetGitHubRunPlan(config.headers);\n"
+            "        const plan = await githubRunHeaders({ url: api.getUri(config), method: config.method ?? 'GET',\n"
+            "          readBody: () => config.data, headers: proof, signal: dispatchSignal,\n"
+            "          currentProfile: () => useAuthStore.getState().userData?.id });\n"
+            "        for (const [key, value] of Object.entries(plan)) config.headers.set(key, value);\n\n"
+            "        const currentOrigin = window.location.origin;",
+        ),
+        (
+            "        setHealthCheckTimeout(null);",
+            "        forgetGitHubRunPlan(response.config?.headers);\n        setHealthCheckTimeout(null);",
+        ),
+        (
+            "      async (error: AxiosError) => {",
+            "      async (error: AxiosError) => {\n        forgetGitHubRunPlan(error.config?.headers);\n        forgetGitHubRunPlan(error.response?.config?.headers);",
+        ),
+    ):
+        if text.count(before) != 1:
+            raise SystemExit("profile_private_graph_anchor_missing")
+        text = text.replace(before, after)
+    processor = (
+        checkout / "src/frontend/src/controllers/API/services/request-processor.ts"
+    )
+    processor_text = processor.read_text(encoding="utf-8")
+    before = "  if (!axios.isAxiosError(error) || axios.isCancel(error)) return false;"
+    if processor_text.count(before) != 1:
+        raise SystemExit("profile_private_graph_retry_anchor_missing")
+    processor_text = processor_text.replace(
+        before,
+        before + '\n  if (error.config?.headers?.["x-laomedo-csrf"]) return false;',
+    )
+    return ((api, text), (processor, processor_text))
 
 
 def prepare_connections(checkout: Path, source: Path, text: str):

@@ -10,6 +10,10 @@ import tempfile
 import unittest
 from uuid import uuid4
 
+from laomedo.integrations.langflow.operational_storage.maintenance.settings import (
+    PENDING_NAME,
+)
+
 
 @unittest.skipUnless(sys.platform == "win32", "Native Windows launcher")
 class LocalProfileSetupTests(unittest.TestCase):
@@ -80,6 +84,22 @@ class LocalProfileSetupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(sentinel.read_text(), "unrelated state")
         self.assertEqual(list(runtime.iterdir()), [sentinel])
+
+    def test_pending_database_maintenance_refuses_every_launcher_mode(self):
+        runtime = self.root / "runtime"
+        runtime.mkdir()
+        pending = runtime / PENDING_NAME
+        pending.write_bytes(b"unfinished")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            for mode in ("Prepare", "Check", "Serve"):
+                with self.subTest(mode=mode):
+                    result = self.prepare(runtime, listener.getsockname()[1], mode)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Database maintenance is pending", result.stderr)
+                    self.assertEqual(list(runtime.iterdir()), [pending])
+                    self.assertEqual(pending.read_bytes(), b"unfinished")
 
     def test_refuses_origin_change_for_existing_runtime(self):
         runtime = self.root / "runtime"

@@ -12,6 +12,7 @@ from laomedo.integrations.langflow.local_profiles.admission import (
 from laomedo.integrations.langflow.local_profiles.auth import LocalProfileAuthService
 from laomedo.integrations.langflow.local_profiles.boundary import LocalProfileBoundary
 from laomedo.integrations.langflow.local_profiles.errors import ProfileError
+from laomedo.integrations.langflow.local_profiles.models import CatalogProfileMarker
 from laomedo.integrations.langflow.local_profiles.registry import LocalProfileRegistry
 from laomedo.integrations.langflow.local_profiles.routes import router
 
@@ -19,8 +20,16 @@ from laomedo.integrations.langflow.local_profiles.routes import router
 class LocalProfileRuntime:
     """Admit before migration and verify the final service before accepting traffic."""
 
-    def __init__(self, runtime_root, *, provider_source=None):
-        self.admission = ProfileRuntimeAdmission(runtime_root)
+    def __init__(
+        self,
+        runtime_root,
+        *,
+        provider_source=None,
+        catalog_marker: CatalogProfileMarker | None = None,
+    ):
+        self.admission = ProfileRuntimeAdmission(
+            runtime_root, catalog_marker=catalog_marker
+        )
         self.provider_source = provider_source
         self._upstream_lifespan = None
 

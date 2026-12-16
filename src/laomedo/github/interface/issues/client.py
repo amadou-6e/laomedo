@@ -39,7 +39,9 @@ def issue_request(action, **payload):
                 "Authorization": "Bearer " + token,
             },
         )
-        with request.build_opener(NoRedirect()).open(call, timeout=90) as response:
+        with request.build_opener(request.ProxyHandler({}), NoRedirect()).open(
+            call, timeout=90
+        ) as response:
             data = response.read(1024 * 1024 + 1)
         if len(data) > 1024 * 1024:
             raise ValueError()

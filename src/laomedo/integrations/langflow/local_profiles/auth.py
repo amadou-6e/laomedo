@@ -28,11 +28,17 @@ class LocalProfileAuthService(AuthService):
         )
 
     async def authenticate_user(self, username, password, db, request=None):
-        """Refuse the internal name without testing its startup password."""
+        """After native PIN verification, prepare the verified profile's project."""
         if username.casefold() == SYSTEM_PROFILE_NAME.casefold():
             return None
         user = await super().authenticate_user(username, password, db, request)
-        return user if self._is_profile(user) else None
+        if not self._is_profile(user):
+            return None
+        if request is not None:
+            provision = getattr(request.app.state, "provision_login_project", None)
+            if provision is not None:
+                await provision(user.id)
+        return user
 
     def create_token(self, data: dict, expires_delta):
         """Keep same-profile browsers distinct even within one issuance second."""

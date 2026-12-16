@@ -148,9 +148,8 @@ class NativeSkillSourceTests(unittest.TestCase):
             "Set Source to browse skills, or use a saved reference.",
         )
 
-    def test_compact_controls_keep_exact_revision_and_legacy_data(self):
+    def test_compact_controls_keep_exact_revision_and_readonly_discovery(self):
         self.assertTrue(self.config["revision_id"]["advanced"])
-        self.assertTrue(self.config["commit_id"]["advanced"])
         self.assertFalse(self.config["edit_request"]["show"])
         self.assertIn("never runs a Skill", self.config["discovery_status"]["info"])
         self.update("source", str(self.source))

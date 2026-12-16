@@ -81,7 +81,7 @@ class NativeFlowTests(unittest.TestCase):
         fields = agent["data"]["node"]["template"]
         fixture = (root / "examples/skill-agent-pilot/skill/SKILL.md").read_bytes()
         skill = next(
-            n for n in flow["data"]["nodes"] if n["data"]["type"] == "LaomedoSkill"
+            n for n in flow["data"]["nodes"] if n["data"]["type"] == "LaomedoLocalSkill"
         )
         self.assertEqual(
             skill["data"]["node"]["template"]["revision_id"]["value"],

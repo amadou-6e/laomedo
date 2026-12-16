@@ -90,3 +90,27 @@ class ProfileRuntimeMarker(BaseModel):
     purpose: Literal["laomedo-local-profiles"]
     version: Literal[1]
     port: int = Field(ge=1024, le=65535)
+
+
+class CatalogProfileMarker(BaseModel):
+    """Keep the loopback origin while fencing version-1 profile launchers."""
+
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, strict=True, hide_input_in_errors=True
+    )
+    purpose: Literal["laomedo-local-profiles"]
+    version: Literal[2]
+    port: int = Field(ge=1024, le=65535)
+    operation_id: UUID
+
+    @classmethod
+    def from_previous(
+        cls, original: ProfileRuntimeMarker, operation_id: UUID
+    ) -> "CatalogProfileMarker":
+        """Bind the preceding origin to the exact preservation operation."""
+        return cls(
+            purpose=original.purpose,
+            version=2,
+            port=original.port,
+            operation_id=operation_id,
+        )

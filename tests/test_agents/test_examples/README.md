@@ -18,6 +18,9 @@ provider. Current developers use `examples/agents/build_flow.py`; historical
 provider campaigns are preserved on `exp` at `f6112286` with exact-byte manifests.
 
 Copied wire fixtures have canonical imports and synchronized source/cache hashes.
+Local Skill fixtures use the current `LaomedoLocalSkill` identity and connection
+handles; retired repository-only and commit selector fields are removed. These
+are maintained inputs, not a personal saved-graph migration requirement.
 They are editable internal controls; immutable originals and their exact hashes
 remain on `exp`. Current component-template checks validate the copied source
 and cache hashes; no public saved-graph migration command remains.

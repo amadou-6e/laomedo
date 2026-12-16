@@ -1,6 +1,6 @@
 import GitHubInspectionError, { describeGitHubInspectionFailure } from "../interface/InspectionError";
 import { describeNodeFailure, type NodeFailure } from "@/components/laomedoErrors/nodeErrors";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api } from "@/controllers/API/api";
 import { getBaseUrl } from "@/customization/utils/urls";
@@ -8,16 +8,32 @@ import BaseModal from "@/modals/baseModal";
 import type { NodeTemplate as Template } from "../models";
 import type { Snapshot } from "./models";
 import { issueSelection, safeLink } from "./selection";
+import { privateNodeRequest } from "../interface/api";
+import { subscribePrivateInvalidation } from "@/modals/skillFilesModal/private/api";
 
 export default function IssueViewerModal({ template, open, setOpen }: { template: Template; open: boolean; setOpen: (open:boolean)=>void }) {
   const selection = issueSelection(template);const key=JSON.stringify(selection);
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);const [loading,setLoading]=useState(false);const [error,setError]=useState<NodeFailure|null>(null);const [reload,setReload]=useState(0);
+  const pending = useRef<AbortController>();
+  useEffect(() => subscribePrivateInvalidation(() => {
+    if (!selection.account) return;
+    pending.current?.abort(); setSnapshot(null); setLoading(false);
+    setError(describeNodeFailure("github_connection_changed", undefined));
+  }), [selection.account]);
   useEffect(()=>{
-    const controller=new AbortController();setSnapshot(null);setError(null);setLoading(false);
+    const controller=new AbortController();pending.current=controller;setSnapshot(null);setError(null);setLoading(false);
     if(!open)return()=>controller.abort();
     if(!selection.url){setError(describeNodeFailure("selected_issue_required", undefined));return()=>controller.abort();}
     setLoading(true);
-    api.post<Snapshot>(`${getBaseUrl()}laomedo/github-issues/inspect`,{repository_url:selection.repository_url,issue_number:selection.issue_number,labels:selection.labels,state:selection.state},{signal:controller.signal}).then(({data})=>{
+    const read = async () => {
+      if (!selection.account) return (await api.post<Snapshot>(`${getBaseUrl()}laomedo/github-issues/inspect`,{repository_url:selection.repository_url,issue_number:selection.issue_number,labels:selection.labels,state:selection.state},{signal:controller.signal})).data;
+      const result = await privateNodeRequest("inspect", {
+        connection_id: selection.account, repository_url: selection.repository_url,
+        kind: "issue", labels: selection.labels, state: selection.state as "open" | "closed" | "all", number: selection.issue_number,
+      }, controller.signal);
+      return { schema_version: "laomedo.issue-inspection.v1", issue: result.issue, fetched_at: result.fetched_at } as Snapshot;
+    };
+    read().then((data)=>{
       if(controller.signal.aborted)return;
       if(data.schema_version!=="laomedo.issue-inspection.v1" || data.issue.number!==selection.issue_number || data.issue.url.toLowerCase()!==selection.url.toLowerCase())throw Error("identity mismatch");
       setSnapshot(data);

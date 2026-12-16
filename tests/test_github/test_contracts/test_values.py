@@ -14,6 +14,8 @@ from laomedo.github.issues.contract import issue_value
 from laomedo.github.issues.models import GitHubIssue
 from laomedo.github.models import GitHubGrantBinding
 from laomedo.github.models import GitHubOperationIntent
+from laomedo.github.models import HostGitHubOperation
+from laomedo.github.pull_requests.models import PRContextOperation, PrivatePRContext
 from laomedo.github.pull_requests.contract import pr_digest
 from laomedo.github.pull_requests.contract import pr_value
 from test_github.test_issues.utils import raw_issue
@@ -21,6 +23,26 @@ from test_github.test_pull_requests.utils import raw_pr
 
 
 class GitHubValueTests(unittest.TestCase):
+    def test_host_operation_round_trip_cannot_enter_saved_account_context(self):
+        value = {
+            "action": "modify",
+            "request_id": "existing-host-intent",
+            "grant_ref": "operator-owned-reference",
+            "changes": {"title": "Reviewed"},
+        }
+        host = HostGitHubOperation.model_validate(value)
+        self.assertEqual(host.model_dump(exclude_unset=True), value)
+        self.assertEqual(
+            PRContextOperation.model_validate(value).model_dump(exclude_unset=True),
+            value,
+        )
+        for operation in (host, value):
+            with (
+                self.subTest(operation=type(operation).__name__),
+                self.assertRaises(ValidationError),
+            ):
+                PrivatePRContext(operation=operation)
+
     def test_response_admission_keeps_public_codes_and_private_values_redacted(self):
         for prefix, project, raw in (
             ("issue", issue_value, raw_issue(1, ["backend"])),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import logging
+from math import isfinite
 import os
 import secrets
 import threading
@@ -40,20 +41,7 @@ class LeaseClient:
             name=name, run_id=run_id, token=token, docker_endpoint=docker_endpoint
         )
         self.state = Path(service_state).resolve()
-        info = _read_json(self.state / "service.json")
-        alive = _read_float(self.state / "service.alive")
-        alive_monotonic = _read_float(self.state / "service.alive.monotonic")
-        now_monotonic = time.monotonic()
-        if (
-            info is None
-            or alive is None
-            or alive_monotonic is None
-            or alive_monotonic > now_monotonic + 1
-            or now_monotonic - alive_monotonic > SERVICE_STALE_SECONDS
-            or time.time() - alive > SERVICE_STALE_SECONDS
-            or info.get("pid") == os.getpid()
-        ):
-            raise RuntimeError("lease_service_unavailable")
+        info = self.service_info(self.state)
         self.instance = info.get("instance")
         self.port = info.get("port")
         self.dir = self.state / "leases" / token
@@ -102,19 +90,50 @@ class LeaseClient:
         self.loss = None
         self.result = None
 
-        def heartbeat() -> None:
-            while not self.stop_event.wait(1):
-                stage = "client_wall"
-                try:
-                    _write_float(self.dir / "heartbeat", time.time())
-                    stage = "client_monotonic"
-                    _write_float(self.dir / "heartbeat.monotonic", time.monotonic())
-                except OSError as error:
-                    log_heartbeat_failure(stage, error)
-                self._check_service(cancelled)
-
-        self.thread = threading.Thread(target=heartbeat, daemon=True)
+        self.thread = threading.Thread(
+            target=self._heartbeat, args=(cancelled,), daemon=True
+        )
         self.thread.start()
+
+    @staticmethod
+    def service_info(service_state: Path) -> dict:
+        """Read current service health without registering a lease or changing state."""
+        state = Path(service_state).resolve()
+        info = _read_json(state / "service.json")
+        alive = _read_float(state / "service.alive")
+        alive_monotonic = _read_float(state / "service.alive.monotonic")
+        now_monotonic = time.monotonic()
+        if (
+            info is None
+            or type(info.get("pid")) is not int
+            or info["pid"] <= 0
+            or type(info.get("port")) is not int
+            or not 1 <= info["port"] <= 65535
+            or not isinstance(info.get("instance"), str)
+            or not info["instance"]
+            or alive is None
+            or alive_monotonic is None
+            or not isfinite(alive)
+            or not isfinite(alive_monotonic)
+            or alive_monotonic > now_monotonic + 1
+            or now_monotonic - alive_monotonic > SERVICE_STALE_SECONDS
+            or time.time() - alive > SERVICE_STALE_SECONDS
+            or info.get("pid") == os.getpid()
+        ):
+            raise RuntimeError("lease_service_unavailable")
+        return info
+
+    def _heartbeat(self, cancelled) -> None:
+        """Publish the existing heartbeat and observe service loss on this client."""
+        while not self.stop_event.wait(1):
+            stage = "client_wall"
+            try:
+                _write_float(self.dir / "heartbeat", time.time())
+                stage = "client_monotonic"
+                _write_float(self.dir / "heartbeat.monotonic", time.monotonic())
+            except OSError as error:
+                log_heartbeat_failure(stage, error)
+            self._check_service(cancelled)
 
     def grant_secret(self) -> str:
         return (self.dir / "grant.secret").read_text(encoding="utf-8")

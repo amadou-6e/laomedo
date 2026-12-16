@@ -34,3 +34,7 @@ missing/empty semantics, error codes and remote-effect uncertainty are unchanged
 
 Handlers access their owning server's private bearer token only in process.
 The token never enters a public response, graph, log or serialized model.
+Both local clients explicitly disable proxy discovery. Their authenticated local
+requests must go directly to the configured service, regardless of environment or
+system proxy settings; redirects remain refused. Token files are read afresh for
+each request, including after rotation.

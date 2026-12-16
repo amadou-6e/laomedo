@@ -99,6 +99,24 @@ def prepare_private_directory(
     except FileExistsError:
         pass
     validate_private_path(path)
+    _check_directory_permissions(path, policy=policy, created=created)
+    validate_private_path(path)
+
+
+def verify_private_directory(
+    path: Path, *, policy: DirectoryPermissionPolicy | None = None
+) -> None:
+    """Verify an existing directory without creating it or changing permissions."""
+    validate_private_path(path)
+    if not stat.S_ISDIR(path.lstat().st_mode):
+        raise PrivateStateError("private_state_path_unverified")
+    _check_directory_permissions(path, policy=policy, created=False)
+    validate_private_path(path)
+
+
+def _check_directory_permissions(
+    path: Path, *, policy: DirectoryPermissionPolicy | None, created: bool
+) -> None:
     if os.name == "nt":
         if policy is None:
             raise PrivateStateError("private_state_policy_required")
@@ -114,4 +132,3 @@ def prepare_private_directory(
         observed = path.lstat()
         if observed.st_uid != os.getuid() or stat.S_IMODE(observed.st_mode) != 0o700:
             raise PrivateStateError("private_state_permissions_unverified")
-    validate_private_path(path)

@@ -49,8 +49,13 @@ while ($ancestor) {
 }
 $marker = Join-Path $runtime 'local-profiles.json'
 if (Test-Path -LiteralPath $runtime) {
+    # Match the maintenance journal's PENDING_NAME without opening the marker.
+    $runtimeEntries = @(Get-ChildItem -LiteralPath $runtime -Force)
+    if ($runtimeEntries.Name -contains 'maintenance-pending.json') {
+        throw 'Database maintenance is pending. Complete recovery before starting local profiles.'
+    }
     if (-not (Test-Path -LiteralPath $marker) -and
-        @(Get-ChildItem -LiteralPath $runtime -Force).Count -gt 0) {
+        $runtimeEntries.Count -gt 0) {
         throw 'Refusing an existing non-empty runtime without a local-profile marker.'
     }
 }

@@ -7,6 +7,10 @@ checks the actual module entrypoint's argument forwarding, JSON output and exit
 status with internal reader outcomes; it performs no GitHub request.
 `test_interface/test_bindings.py` runs paired Issue/PR listeners to ensure each
 uses only its own token and gateway, and returns no-store responses.
+`test_interface/test_client.py` shares fresh loopback origin/proxy listeners for
+the Issue and PR clients. It checks direct credential delivery despite hostile
+proxy settings, token-file rotation and refusal to follow redirects, using only
+synthetic tokens and local HTTP traffic.
 
 `test_issues` and `test_pull_requests` own normalization, selection, operations,
 feedback and context. Their `test_graph` packages exercise actual components and
