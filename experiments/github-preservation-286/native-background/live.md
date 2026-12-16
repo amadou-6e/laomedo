@@ -24,3 +24,9 @@ refusal to the populated `job`, `job_events`, `span`, `transaction`, and
 `vertex_build` tables. The graph and trace summary pass their current policy.
 The full group must be covered to admit this normal completed run without dropping
 rows. No migration staging or apply was performed here.
+
+## Text workflows after build retention
+
+Run `live.py` with the catalogue, exact installed Laomedo directory, a disposable fixture output path, `agui` or `langflow`, the number of turns, and the per-vertex build limit. Two turns with a limit of one reproduce pruning; 51 turns with a limit of 50 exercise the normal boundary. Use the pinned Langflow revision `fec71dca901949c09ed4d63315804337cd2eb13d` and native schema `386662af02e9`.
+
+The baseline at `a0edc7a36b8c3097e57427f1b57318a9be807c4a` refused the pruned text history for both protocols. The installed wheel from `344f18ff52f9b94e1ab9c0a6b9a5c1369a0eb446` (SHA-256 `865b05b6ad4acfa59ece35257a80f2286d53924a3d70246acbd91c28c37a51fb`) admitted both accelerated and default-limit runs. The oldest of 51 jobs had no builds in either stream. Each database still contained 100 builds, 102 spans, and 102 transactions. AG-UI retained 459 events; Langflow retained 306. The receipt contains aggregate counts only. The experiment used static synthetic text and a temporary SQLite database.
