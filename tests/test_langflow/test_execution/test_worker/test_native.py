@@ -31,10 +31,13 @@ class NativeGraphWorkerTests(unittest.TestCase):
         self.addCleanup(self.fixture.close)
         self.fixture.configure_graph(component)
 
-    def invoke(self, graph, directory, reply=None):
-        status, outcome = self.fixture.invoke(
+    def run_worker(self, graph, directory, reply=None):
+        return self.fixture.invoke(
             graph, directory, reply=reply, command=self.worker_command()
         )
+
+    def invoke(self, graph, directory, reply=None):
+        status, outcome = self.run_worker(graph, directory, reply=reply)
         self.assertEqual(outcome.job_id, self.fixture.last_job.job_id)
         if reply is not None:
             calls = [
@@ -103,10 +106,9 @@ class NativeGraphWorkerTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory(
                     prefix="laomedo-worker-saved-operation-"
                 ) as directory:
-                    status, outcome = self.fixture.invoke(
+                    status, outcome = self.run_worker(
                         self.fixture.graph,
                         directory,
-                        command=self.worker_command(),
                         reply={
                             "status": 200,
                             "payload": {
@@ -224,8 +226,8 @@ class ContainerGraphWorkerTests(NativeGraphWorkerTests):
             image,
         ]
 
-    def invoke(self, graph, directory, reply=None):
+    def run_worker(self, graph, directory, reply=None):
         """Guarantee owned-container cleanup even if a native child hangs."""
         with DockerTestContainer() as container:
             self.container = container
-            return super().invoke(graph, directory, reply)
+            return super().run_worker(graph, directory, reply)
