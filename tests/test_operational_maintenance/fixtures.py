@@ -6,20 +6,20 @@ from pathlib import Path
 from uuid import UUID
 
 
-def _insert_native_flow(connection, owner, rows, *, chat=False):
+def _insert_native_flow(connection, owner, flow_id, vertices, input_text, *, variant):
     """Associate the native record identities with their pinned graph."""
     catalog = json.loads(
         files("laomedo.integrations.langflow.operational_storage.maintenance")
         .joinpath("native_graph_templates.json")
         .read_bytes()
     )
-    source, target = (row["id"] for row in rows)
+    source, target = vertices
+    chat = variant != "text"
     source_kind, sink_kind, result = (
         ("ChatInput", "ChatOutput", "message")
         if chat
         else ("TextInput", "TextOutput", "text")
     )
-    flow_id = UUID(rows[0]["data"]["results"][result]["flow_id"]).hex
     outgoing = {
         "id": source,
         "dataType": source_kind,
@@ -59,28 +59,21 @@ def _insert_native_flow(connection, owner, rows, *, chat=False):
             }
         ],
     }
-    input_text = (
-        "Saved chat template text"
-        if chat
-        else rows[0]["data"]["outputs"][result]["message"]
-    )
     graph["nodes"][0]["data"]["node"]["template"]["input_value"]["value"] = input_text
     connection.execute(
         "INSERT INTO flow(id,name,data,user_id) VALUES (?, ?, ?, ?)",
-        (flow_id, "Chat history" if chat else "Text history", json.dumps(graph), owner),
+        (flow_id, f"Synthetic {variant} history", json.dumps(graph), owner),
     )
-    return flow_id, graph
+    return graph
 
 
-def _native_background_history(*, chat=False):
-    return json.loads(
-        Path(__file__)
-        .with_name("data")
-        .joinpath(
-            "native_chat_history.json" if chat else "native_background_history.json"
-        )
-        .read_bytes()
-    )
+def _native_history(variant):
+    filename = {
+        "text": "native_background_history.json",
+        "chat": "native_chat_history.json",
+        "streamed-chat": "native_streamed_chat_history.json",
+    }[variant]
+    return json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())
 
 
 def insert_native_text_builds(connection, owner, *, api_response=False):
@@ -92,7 +85,7 @@ def insert_native_text_builds(connection, owner, *, api_response=False):
                 "data": json.loads(row["data"]),
                 "artifacts": json.loads(row["artifacts"]),
             }
-            for row in _native_background_history()["vertex_build"]
+            for row in _native_history("text")["vertex_build"]
         ]
     else:
         rows = json.loads(
@@ -101,7 +94,15 @@ def insert_native_text_builds(connection, owner, *, api_response=False):
             .joinpath("native_text_builds.json")
             .read_bytes()
         )
-    flow_id, graph = _insert_native_flow(connection, owner, rows)
+    flow_id = UUID(rows[0]["data"]["results"]["text"]["flow_id"]).hex
+    graph = _insert_native_flow(
+        connection,
+        owner,
+        flow_id,
+        [row["id"] for row in rows],
+        rows[0]["data"]["outputs"]["text"]["message"],
+        variant="text",
+    )
     builds = [
         (
             row["id"],
@@ -121,13 +122,19 @@ def insert_native_text_builds(connection, owner, *, api_response=False):
     return flow_id, graph, builds
 
 
-def insert_native_background_history(connection, owner, *, chat=False):
+def insert_native_history(connection, owner, *, variant="text"):
     """Insert verbatim SQLite history from one synthetic completed native run."""
-    history = _native_background_history(chat=chat)
-    build_nodes = [
-        {**row, "data": json.loads(row["data"])} for row in history["vertex_build"]
-    ]
-    _insert_native_flow(connection, owner, build_nodes, chat=chat)
+    history = _native_history(variant)
+    flow_id = history["job"][0]["flow_id"]
+    vertices = [row["vertex_id"] for row in history["transaction"]]
+    input_text = (
+        json.loads(history["transaction"][0]["inputs"])["input_value"]
+        if variant == "text"
+        else "Saved chat template text"
+    )
+    _insert_native_flow(
+        connection, owner, flow_id, vertices, input_text, variant=variant
+    )
     history["job"][0]["user_id"] = owner
     for row in history.get("message", ()):
         row["user_id"] = owner

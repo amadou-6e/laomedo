@@ -69,7 +69,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.utils import 
     intent_lock,
 )
 from test_operational_maintenance.fixtures import (
-    insert_native_background_history,
+    insert_native_history,
     insert_native_text_builds,
 )
 
@@ -380,7 +380,7 @@ class DatabasePreparationTests(unittest.TestCase):
             )
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
-    def test_operator_stages_complete_native_background_history(self):
+    def test_operator_stages_complete_native_text_and_chat_history(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
         database = self._install_legacy_fixture()
@@ -391,10 +391,12 @@ class DatabasePreparationTests(unittest.TestCase):
                 "VALUES ('owner','fixture-user','fixture-pin-hash','fixture-key',"
                 "1,0,'2026-01-01','2026-01-01')"
             )
-            history = insert_native_background_history(connection, "owner")
-            chat = insert_native_background_history(connection, "owner", chat=True)
-            for table, rows in chat.items():
-                history.setdefault(table, []).extend(rows)
+            history = {}
+            for variant in ("text", "chat", "streamed-chat"):
+                for table, rows in insert_native_history(
+                    connection, "owner", variant=variant
+                ).items():
+                    history.setdefault(table, []).extend(rows)
             connection.row_factory = sqlite3.Row
             history["flow"] = [
                 dict(row) for row in connection.execute("SELECT * FROM flow")

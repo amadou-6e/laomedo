@@ -21,7 +21,7 @@ from laomedo.integrations.langflow.operational_storage.maintenance.text_build im
     NativeTextBuild,
 )
 from test_operational_maintenance.fixtures import (
-    insert_native_background_history,
+    insert_native_history,
     insert_native_text_builds,
 )
 
@@ -980,7 +980,7 @@ class NativeInstallationInspectionTests(unittest.TestCase):
     def test_requires_exact_owner_bound_native_text_job_events(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
-        history = insert_native_background_history(self.connection, "owner")
+        history = insert_native_history(self.connection, "owner")
         self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
         event = json.loads(history["job_events"][2]["payload"])
         event["data"]["build_data"]["params"] += "unknown: fixture\n"
@@ -1012,7 +1012,7 @@ class NativeInstallationInspectionTests(unittest.TestCase):
     def test_requires_consistent_native_chat_messages_builds_and_events(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
-        history = insert_native_background_history(self.connection, "owner", chat=True)
+        history = insert_native_history(self.connection, "owner", variant="chat")
         self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
         event = json.loads(history["job_events"][2]["payload"])
         event["data"]["id"] = "different-message"
@@ -1038,6 +1038,44 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                 self.connection.execute("SAVEPOINT candidate")
                 try:
                     self.connection.execute(sql, values)
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
+    def test_native_stream_spans_require_the_exact_two_messages_of_the_completed_run(
+        self,
+    ):
+        history = insert_native_history(
+            self.connection, "owner", variant="streamed-chat"
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        span = next(row for row in history["span"] if row["name"] == "Chat Output")
+        inputs = json.loads(span["inputs"])
+        inputs["input_value"]["data"]["id"] = "different-message"
+        outputs = json.loads(span["outputs"])
+        outputs["message"]["data"]["files"] = ["attachment.txt"]
+        for sql, args in (
+            (
+                "UPDATE span SET inputs = ? WHERE id = ?",
+                (json.dumps(inputs), span["id"]),
+            ),
+            (
+                "UPDATE span SET outputs = ? WHERE id = ?",
+                (json.dumps(outputs), span["id"]),
+            ),
+            ("UPDATE message SET text = 'Different history' WHERE sender = 'User'", ()),
+            ("UPDATE message SET user_id = 'another-owner' WHERE sender = 'User'", ()),
+            ("DELETE FROM message WHERE sender = 'User'", ()),
+            ("UPDATE job SET status = 'suspended'", ()),
+        ):
+            with self.subTest(sql=sql):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(sql, args)
                     self.assertEqual(
                         self.inspector.inspect(self.connection).refusal,
                         InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,

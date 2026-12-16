@@ -384,7 +384,10 @@ request and its native ownership heartbeat. The request names the same flow
 and carries no overrides, files, deduplication key or continuation state.
 Spans can retain typed text fields and token counts. A successful native text
 span can also retain the structured Message when it matches the text build
-in the trace's owning flow. Vertex builds can retain
+in the trace's owning flow. A completed native chat stream does not write build
+rows. In that case the structured span messages must match the two stored
+messages for the same completed owner-bound job and pinned chat graph.
+Vertex builds can retain
 data-free records and text results without executable parameters or artifacts.
 The native text build format also admits a display representation when it
 matches the pinned renderer exactly. `NativeTextBuild.accepts` checks the

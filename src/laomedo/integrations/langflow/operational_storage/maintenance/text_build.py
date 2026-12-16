@@ -55,33 +55,15 @@ class NativeTextBuild:
         try:
             actual_data = json.loads(data, object_pairs_hook=self._unique)
             actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
-            stored = actual_data["results"]["message"]["data"]
-            stamp = stored["timestamp"]
-            text = stored["text"]
             elapsed = actual_data["timedelta"]
-            if (
-                not isinstance(text, str)
-                or "\0" in text
-                or not isinstance(stamp, str)
-                or re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} UTC", stamp)
-                is None
-                or type(elapsed) not in (int, float)
-                or elapsed < 0
-                or (kind == "ChatOutput" and not isinstance(source_id, str))
-            ):
+            if type(elapsed) not in (int, float) or elapsed < 0:
                 return False
-            expected = self._expected_chat(
-                kind,
-                str(UUID(flow_id)),
-                str(UUID(job_id)),
-                str(UUID(stored["id"])),
-                source_id,
-                stamp,
-                text,
+            expected = self._chat_from_record(
+                kind, flow_id, job_id, source_id, actual_data["results"]["message"]
             )
             artifact = expected["artifacts"]
             display = {
-                "Message": text,
+                "Message": artifact["message"],
                 "Sender": artifact["sender"],
                 "Sender Name": artifact["sender_name"],
                 "Files": [],
@@ -104,6 +86,54 @@ class NativeTextBuild:
             OverflowError,
         ):
             return False
+
+    def accepts_chat_message(self, kind, flow_id, job_id, source_id, data):
+        """Verify a structured chat Message when no vertex build was persisted."""
+        if (
+            kind not in ("ChatInput", "ChatOutput")
+            or not isinstance(data, str)
+            or len(data) > MAX_NATIVE_TEXT_BUILD_CHARS
+            or "\0" in data
+        ):
+            return False
+        try:
+            actual = json.loads(data, object_pairs_hook=self._unique)
+            expected = self._chat_from_record(kind, flow_id, job_id, source_id, actual)
+            return self._json(actual, sort_keys=True) == self._json(
+                expected["results"]["message"], sort_keys=True
+            )
+        except (
+            AttributeError,
+            KeyError,
+            TypeError,
+            ValueError,
+            RecursionError,
+            OverflowError,
+        ):
+            return False
+
+    @classmethod
+    def _chat_from_record(cls, kind, flow_id, job_id, source_id, result):
+        stored = result["data"]
+        stamp = stored["timestamp"]
+        text = stored["text"]
+        if (
+            not isinstance(text, str)
+            or "\0" in text
+            or not isinstance(stamp, str)
+            or re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} UTC", stamp) is None
+            or (kind == "ChatOutput" and not isinstance(source_id, str))
+        ):
+            raise ValueError("unrecognized_native_chat_shape")
+        return cls._expected_chat(
+            kind,
+            str(UUID(flow_id)),
+            str(UUID(job_id)),
+            str(UUID(stored["id"])),
+            source_id,
+            stamp,
+            text,
+        )
 
     def accepts(self, vertex_id, flow_id, kind, data, artifacts, params):
         """Return one SQLite boolean even when submitted history is malformed."""
