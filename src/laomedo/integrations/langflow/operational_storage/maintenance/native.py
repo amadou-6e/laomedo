@@ -220,8 +220,19 @@ class NativeInstallationInspection(InstallationInspection):
         if table == "variable":
             guards.append("type IS NOT NULL AND type NOT IN ('Generic','Credential')")
         if table == "message":
+            run = self._canonical_uuid("message.run_id")
             guards.append(
-                self._invalid_json("session_metadata", "json({field}) = '{{}}'")
+                self._invalid_json(
+                    "session_metadata",
+                    "json({field}) = '{{}}' OR (json_type({field}) = 'object' "
+                    "AND (SELECT count(*) FROM json_each({field})) = 1 "
+                    "AND json_type({field}, '$.graph_run_id') = 'text' "
+                    f"AND json_extract({{field}}, '$.graph_run_id') = ({run}) "
+                    "AND EXISTS (SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id "
+                    "AND flow.user_id = job.user_id WHERE job.job_id = message.run_id "
+                    "AND job.status = 'completed' AND job.type = 'workflow' "
+                    "AND message.flow_id = job.flow_id AND message.user_id = job.user_id))",
+                )
             )
         if table == "flow":
             guards.extend(
@@ -332,6 +343,15 @@ class NativeInstallationInspection(InstallationInspection):
         return ()
 
     @staticmethod
+    def _canonical_uuid(column: str) -> str:
+        """Project a native SQLite UUID to its exact dashed spelling."""
+        return (
+            f"CASE WHEN length({column}) = 32 AND {column} NOT GLOB '*[^0-9a-f]*' THEN "
+            f"substr({column},1,8) || '-' || substr({column},9,4) || '-' || "
+            f"substr({column},13,4) || '-' || substr({column},17,4) || '-' || substr({column},21,12) END"
+        )
+
+    @staticmethod
     def _saved_vertex_kind(vertex_id: str, flow_id: str) -> str:
         """Resolve a record's vertex against its owner-bound saved flow."""
         return (
@@ -382,6 +402,7 @@ class NativeInstallationInspection(InstallationInspection):
     @classmethod
     def _background_job_metadata(cls) -> str:
         """Match one complete pinned request without overrides or continuation state."""
+        flow = cls._canonical_uuid("job.flow_id")
         return f"""
             job.status = 'completed' AND job.finished_timestamp IS NOT NULL
             AND json_type({{field}}) = 'object'
@@ -407,11 +428,7 @@ class NativeInstallationInspection(InstallationInspection):
             AND NOT EXISTS (
                 SELECT 1 FROM json_each({{field}}, '$.request') GROUP BY key
                 HAVING count(*) <> 1 OR CASE
-                    WHEN key = 'flow_id' THEN min(type) <> 'text' OR min(atom) <>
-                        (substr(job.flow_id,1,8) || '-' || substr(job.flow_id,9,4) || '-' ||
-                         substr(job.flow_id,13,4) || '-' || substr(job.flow_id,17,4) || '-' ||
-                         substr(job.flow_id,21,12))
-                        OR length(job.flow_id) <> 32 OR job.flow_id GLOB '*[^0-9a-f]*'
+                    WHEN key = 'flow_id' THEN min(type) <> 'text' OR min(atom) IS NOT ({flow})
                     WHEN key = 'mode' THEN min(type) <> 'text' OR min(atom) <> 'background'
                     WHEN key = 'stream_protocol' THEN min(type) <> 'text' OR min(atom) <> 'langflow'
                     WHEN key = 'input_value' THEN min(type) <> 'text'

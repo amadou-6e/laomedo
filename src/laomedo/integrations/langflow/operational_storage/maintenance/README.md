@@ -376,7 +376,7 @@ tables, and the SSO policy singleton. The native model declarations at
 and provider credentials are retained without decryption or retrieval.
 The operational rules currently cover folders with empty authentication,
 private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
-pinned Local Skill nodes and the two native text components, trace summaries, and native messages with
+pinned Local Skill nodes and the native text and chat components, trace summaries, and native messages with
 display properties and grouped text, reasoning or usage history. Finished
 workflow jobs can retain native text output captures and trace correlation.
 Completed native background jobs can also retain the default Langflow text
@@ -407,15 +407,18 @@ is mounted by the private-connection app.
 The history rules verify that jobs and builds belong to the owning flow and that
 parent spans belong to the same trace. Unknown structured history and resumable
 jobs require a separate policy. Known
-message history is retained byte-for-byte. The content policy classifies the
+message history is retained byte-for-byte. Native `graph_run_id` metadata can
+be retained when it matches the message's recorded run and the completed job
+and message share the same owner and flow. The content policy classifies the
 stored structure inside SQLite and returns counts. Tool input/output and
 other unclassified blocks still refuse. For graphs,
 `native_graph.sql` compares saved nodes with the exact
 public defaults in `native_graph_templates.json`. Each node kind has explicit
 rules for edited settings. Saved provider connections are UUID references,
 imported Skills carry registry names and content digests, and runner URLs or
-inline operation data must retain their shipped defaults. For native text nodes,
-only the literal text can vary. The global-variable controls, executable source
+inline operation data must retain their shipped defaults. For native text nodes
+and ChatInput, only the literal text can vary. ChatOutput retains its shipped
+defaults. The global-variable controls, executable source
 and ports remain pinned. It checks wrapper and edge
 shapes, requires unique node and edge IDs, and returns a count without
 selecting graph values or constructing a graph. The packaged SQL and

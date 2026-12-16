@@ -673,6 +673,106 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_native_chat_workflow_pins_code_files_and_handle_metadata(self):
+        catalog = json.loads(
+            files("laomedo.integrations.langflow.operational_storage.maintenance")
+            .joinpath("native_graph_templates.json")
+            .read_bytes()
+        )
+        catalog["ChatInput"]["template"]["input_value"]["value"] = "Synthetic chat"
+        types = catalog["ChatOutput"]["template"]["input_value"]["input_types"]
+        outgoing = {
+            "id": "chat-in",
+            "dataType": "ChatInput",
+            "name": "message",
+            "output_types": ["Message"],
+        }
+        incoming = {
+            "id": "chat-out",
+            "fieldName": "input_value",
+            "inputTypes": types,
+            "type": "other",
+        }
+        graph = {
+            "nodes": [
+                {
+                    "id": vertex,
+                    "type": "genericNode",
+                    "position": {"x": x, "y": 0},
+                    "data": {"id": vertex, "type": kind, "node": catalog[kind]},
+                }
+                for vertex, kind, x in [
+                    ("chat-in", "ChatInput", 0),
+                    ("chat-out", "ChatOutput", 350),
+                ]
+            ],
+            "edges": [
+                {
+                    "id": "chat-edge",
+                    "source": "chat-in",
+                    "target": "chat-out",
+                    "sourceHandle": json.dumps(outgoing),
+                    "targetHandle": json.dumps(incoming),
+                    "data": {"sourceHandle": outgoing, "targetHandle": incoming},
+                }
+            ],
+        }
+        self.connection.execute("UPDATE flow SET data = ?", (json.dumps(graph),))
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for field in ("files", "code"):
+            modified = deepcopy(graph)
+            modified["nodes"][0]["data"]["node"]["template"][field][
+                "value"
+            ] = "Unknown value"
+            self.connection.execute("UPDATE flow SET data = ?", (json.dumps(modified),))
+            self.assertEqual(
+                self.inspector.inspect(self.connection).refusal,
+                InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+            )
+        altered = {**incoming, "inputTypes": ["DataFrame"]}
+        graph["edges"][0]["data"]["targetHandle"] = altered
+        graph["edges"][0]["targetHandle"] = json.dumps(altered)
+        self.connection.execute("UPDATE flow SET data = ?", (json.dumps(graph),))
+        self.assertEqual(
+            self.inspector.inspect(self.connection).refusal,
+            InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+        )
+
+    def test_native_message_run_metadata_requires_its_completed_owning_job(self):
+        run = "7c796f86-a237-4fa2-a42a-ec05be8fa437"
+        run_id = run.replace("-", "")
+        self.connection.execute(
+            "INSERT INTO job(job_id,flow_id,user_id,type,status,created_timestamp,finished_timestamp) "
+            "VALUES (?, 'flow', 'owner', 'workflow', 'completed', '2026-01-01', '2026-01-01')",
+            (run_id,),
+        )
+        self.connection.execute(
+            "UPDATE message SET session_metadata = ?, run_id = ?, user_id = 'owner'",
+            (json.dumps({"graph_run_id": run}), run_id),
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for field, value in (
+            (
+                "session_metadata",
+                json.dumps({"graph_run_id": run, "unclassified": "fixture"}),
+            ),
+            ("session_metadata", json.dumps({"graph_run_id": run_id})),
+            ("run_id", None),
+            ("flow_id", None),
+            ("user_id", "another-owner"),
+        ):
+            with self.subTest(field=field):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(f"UPDATE message SET {field} = ?", (value,))
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
     def test_admits_native_api_builds_with_consistent_artifacts_and_duration(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")

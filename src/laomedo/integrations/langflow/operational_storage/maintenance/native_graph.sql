@@ -13,6 +13,7 @@ definitions AS (
         WHEN key = 'LaomedoLocalSkill' THEN 'skill'
         WHEN key IN ('LaomedoGitHubIssue','LaomedoGitHubPR') THEN 'github'
         WHEN key IN ('TextInput','TextOutput') THEN 'text'
+        WHEN key IN ('ChatInput','ChatOutput') THEN 'chat'
     END AS family
     FROM json_each(?)
 ),
@@ -33,9 +34,9 @@ node_values AS MATERIALIZED (
     FROM nodes n LEFT JOIN definitions d USING (kind)
 ),
 component_documents AS (
-    SELECT flow_id, node_id, family, 0 AS installed, component AS document FROM node_values
+    SELECT flow_id, node_id, kind, family, 0 AS installed, component AS document FROM node_values
     UNION ALL
-    SELECT flow_id, node_id, family, 1, definition FROM node_values
+    SELECT flow_id, node_id, kind, family, 1, definition FROM node_values
 ),
 -- Remove only the fields validated below. Compare remaining typed leaves and
 -- containers independently of JSON whitespace and object key ordering.
@@ -60,6 +61,8 @@ fixed_components AS MATERIALIZED (
         )
         WHEN 'skill' THEN json_remove(document, '$.template.skill_id.value', '$.template.revision_id.value')
         WHEN 'text' THEN json_remove(document, '$.template.input_value.value')
+        WHEN 'chat' THEN CASE kind WHEN 'ChatInput' THEN json_remove(document, '$.template.input_value.value')
+            ELSE document END
     END AS document
     FROM component_documents
 ),
@@ -67,7 +70,7 @@ invalid_nodes AS (
     SELECT n.flow_id
     FROM node_values n
     WHERE n.family IS NULL
-       OR (n.family = 'text' AND json_type(n.template, '$.input_value.value') IS NOT 'text')
+       OR ((n.family = 'text' OR n.kind = 'ChatInput') AND json_type(n.template, '$.input_value.value') IS NOT 'text')
        OR json_type(n.node, '$.id') IS NOT 'text'
        OR length(n.node_id) NOT BETWEEN 1 AND 256
        OR n.node_id GLOB '*[^a-zA-Z0-9_-]*'
@@ -347,6 +350,13 @@ invalid_edges AS (
                COALESCE(e.incoming ->> '$.fieldName','') NOT IN ('issue_reference','operation')
            WHEN t.kind = 'LaomedoGitHubPR' THEN e.incoming ->> '$.fieldName' IS NOT 'pr_context'
            WHEN t.kind = 'TextOutput' THEN e.incoming ->> '$.fieldName' IS NOT 'input_value'
+           WHEN t.kind = 'ChatOutput' THEN NOT (
+               s.kind = 'ChatInput' AND e.outgoing ->> '$.name' IS 'message'
+               AND e.outgoing -> '$.output_types' IS json_array('Message')
+               AND e.incoming ->> '$.fieldName' IS 'input_value'
+               AND e.incoming -> '$.inputTypes' IS t.template -> '$.input_value.input_types'
+               AND e.incoming ->> '$.type' IS t.template ->> '$.input_value.type'
+           )
            ELSE 1
        END
        OR EXISTS (
@@ -369,7 +379,9 @@ invalid_edges AS (
            WHERE (typeof(key) = 'text' AND key NOT IN ('id','fieldName','type','inputTypes'))
               OR (key = 'inputTypes' AND type <> 'array')
               OR (key IN ('id','fieldName','type') AND type <> 'text')
-              OR (typeof(key) = 'integer' AND (type <> 'text' OR atom NOT IN ('JSON','Data','Message')))
+              OR (typeof(key) = 'integer' AND (
+                  type <> 'text' OR (t.kind <> 'ChatOutput' AND atom NOT IN ('JSON','Data','Message'))
+              ))
        )
        -- The stored handle strings are consumed by the renderer as well.
        OR CASE WHEN NOT json_valid(e.edge ->> '$.sourceHandle') THEN 1
