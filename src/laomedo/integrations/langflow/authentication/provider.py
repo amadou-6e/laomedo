@@ -7,7 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 import stat
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 from laomedo.agents.agents.base.utils import _git_tree
@@ -88,6 +88,19 @@ class ProviderBrowserRoutes:
             status_code=422,
             headers={"Cache-Control": "no-store"},
         )
+
+    async def admit_trace_read(
+        self,
+        request: Request,
+        response: Response,
+        user=Depends(get_current_active_user),
+    ):
+        """Require a private browser lease before returning saved trace data."""
+        try:
+            await self.policy.authorize(request, user)
+        except PrivateSessionError as error:
+            raise HTTPException(403, detail={"code": error.code}) from None
+        response.headers["Cache-Control"] = "no-store"
 
     async def admit_flow_write(
         self, request: Request, user=Depends(get_current_active_user)
@@ -172,6 +185,7 @@ class ProviderBrowserRoutes:
         )
         from langflow.api.v1.folders import router as folders
         from langflow.api.v1.projects import read_projects, read_project
+        from langflow.api.v1.traces import get_trace, get_traces
         from langflow.services.database.models.folder.model import (
             FolderListRead,
             FolderReadWithFlows,
@@ -233,6 +247,16 @@ class ProviderBrowserRoutes:
             methods=["GET"],
             response_model=FolderWithPaginatedFlows | FolderReadWithFlows,
         )
+        for path, handler in (
+            ("/api/v1/monitor/traces", get_traces),
+            ("/api/v1/monitor/traces/{trace_id}", get_trace),
+        ):
+            app.add_api_route(
+                path,
+                handler,
+                methods=["GET"],
+                dependencies=[Depends(self.admit_trace_read)],
+            )
 
     def install_fallback(self, app):
         """Install only after every trusted API and before the SPA catch-all."""

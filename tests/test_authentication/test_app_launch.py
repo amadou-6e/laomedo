@@ -10,6 +10,7 @@ import socket
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from uuid import UUID, uuid4
 
 from laomedo.integrations.langflow.launch.settings import Settings
 from laomedo.integrations.langflow.operational_storage.settings import (
@@ -317,6 +318,25 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
         await asyncio.to_thread(self.fixture.stop)
+        trace_id = uuid4()
+        history = self.fixture.settings.state / "operations/flow.db"
+        marker = {"text": "synthetic saved trace output"}
+        with closing(sqlite3.connect(history)) as operations:
+            operations.execute(
+                """INSERT INTO trace (id, name, status, start_time, total_latency_ms,
+                                      total_tokens, flow_id)
+                   VALUES (?, 'Installed trace fixture', 'ok', '2026-01-01 12:00:00',
+                           7, 0, ?)""",
+                (trace_id.hex, UUID(flow_id).hex),
+            )
+            operations.execute(
+                """INSERT INTO span (id, name, span_type, status, start_time, latency_ms,
+                                     outputs, span_kind, trace_id)
+                   VALUES (?, 'Output', 'chain', 'ok', '2026-01-01 12:00:00', 7,
+                           ?, 'INTERNAL', ?)""",
+                (uuid4().hex, json.dumps(marker), trace_id.hex),
+            )
+            operations.commit()
         await asyncio.to_thread(self.fixture.start)
         self.assertTrue(
             key.read_bytes() == retained_key, "restart changed the existing signing key"
@@ -327,6 +347,9 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             headers={"origin": self.fixture.origin, "sec-fetch-site": "same-origin"},
             timeout=30,
         ) as client:
+            traces = "/api/v1/monitor/traces"
+            detail = f"{traces}/{trace_id}"
+            self.assertIn((await client.get(traces)).status_code, {401, 403})
             self.assertEqual(
                 (
                     await client.post(
@@ -342,8 +365,42 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await client.get("/api/v1/flows/" + flow_id)).status_code, 200
             )
+            listed = await client.get(traces, params={"flow_id": flow_id})
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.headers["cache-control"], "no-store")
+            self.assertEqual(
+                [item["id"] for item in listed.json()["traces"]], [str(trace_id)]
+            )
+            self.assertIn((await client.delete(detail)).status_code, {404, 405})
+            recorded = await client.get(detail)
+            self.assertEqual(recorded.status_code, 200)
+            self.assertEqual(recorded.headers["cache-control"], "no-store")
+            self.assertEqual(recorded.json()["spans"][0]["outputs"], marker)
+        async with httpx.AsyncClient(
+            base_url=self.fixture.origin,
+            trust_env=False,
+            headers={"origin": self.fixture.origin, "sec-fetch-site": "same-origin"},
+            timeout=30,
+        ) as client:
+            created = await client.post(
+                "/api/v1/laomedo/profiles",
+                json={
+                    "name": "Other installed profile",
+                    "pin": "000456",
+                    "confirmation": "000456",
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            login = await client.post(
+                "/api/v1/login",
+                data={"username": "Other installed profile", "password": "000456"},
+            )
+            self.assertEqual(login.status_code, 200)
+            listed = await client.get(traces, params={"flow_id": flow_id})
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(listed.json()["total"], 0)
+            self.assertEqual((await client.get(detail)).status_code, 404)
         await asyncio.to_thread(self.fixture.stop)
-        history = self.fixture.settings.state / "operations/flow.db"
         retained = history.with_name("retained-history.db")
         self.assertTrue(history.resolve().is_relative_to(self.fixture.root.resolve()))
         history.rename(retained)
