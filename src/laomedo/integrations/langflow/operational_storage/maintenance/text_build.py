@@ -1,5 +1,6 @@
 """Verify pinned, data-only TextInput and TextOutput build history."""
 
+from datetime import timedelta
 import json
 from importlib.metadata import PackageNotFoundError, version
 import re
@@ -66,6 +67,11 @@ class NativeTextBuild:
             expected_data, expected_artifacts = self._expected(
                 kind, vertex_id, str(UUID(flow_id)), stamp, text
             )
+            if "message" in actual_data:
+                elapsed = actual_data["timedelta"]
+                if type(elapsed) not in (int, float) or elapsed < 0:
+                    return False
+                expected_data = self._wrapped(expected_data, elapsed)
             if self._json(actual_data, sort_keys=True) != self._json(
                 expected_data, sort_keys=True
             ) or self._json(actual_artifacts, sort_keys=True) != self._json(
@@ -77,8 +83,38 @@ class NativeTextBuild:
                 default_flow_style=False,
                 allow_unicode=True,
             )
-        except (KeyError, TypeError, ValueError, RecursionError):
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
             return False
+
+    @staticmethod
+    def _wrapped(data, elapsed):
+        """Reproduce the pinned API result's artifact and duration fields."""
+        delta = timedelta(seconds=elapsed)
+        if delta < timedelta(seconds=1):
+            formatted = f"{round(delta / timedelta(milliseconds=1))} ms"
+        else:
+            minutes = delta // timedelta(minutes=1)
+            seconds = (
+                round((delta - timedelta(minutes=minutes)).total_seconds(), 1)
+                if minutes
+                else round(elapsed, 1)
+            )
+            second_unit = "second" if seconds == 1 else "seconds"
+            formatted = f"{seconds} {second_unit}"
+            if minutes:
+                minute_unit = "minute" if minutes == 1 else "minutes"
+                formatted = f"{minutes} {minute_unit}, {formatted}"
+        return {
+            "results": data["results"],
+            "outputs": data["outputs"],
+            "logs": data["logs"],
+            "message": data["artifacts"],
+            "artifacts": data["artifacts"],
+            "timedelta": elapsed,
+            "duration": formatted,
+            "used_frozen_result": data["used_frozen_result"],
+            "token_usage": data["token_usage"],
+        }
 
     @staticmethod
     def _expected(kind, vertex_id, flow_id, stamp, text):

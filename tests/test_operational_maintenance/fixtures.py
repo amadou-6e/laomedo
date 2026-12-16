@@ -6,19 +6,14 @@ from pathlib import Path
 from uuid import UUID
 
 
-def insert_native_text_builds(connection, owner):
+def insert_native_text_builds(connection, owner, *, filename="native_text_builds.json"):
     """Keep the original native display YAML while associating the fixture with its graph."""
     catalog = json.loads(
         files("laomedo.integrations.langflow.operational_storage.maintenance")
         .joinpath("native_graph_templates.json")
         .read_bytes()
     )
-    rows = json.loads(
-        Path(__file__)
-        .with_name("data")
-        .joinpath("native_text_builds.json")
-        .read_bytes()
-    )
+    rows = json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())
     source, target = (row["id"] for row in rows)
     flow_id = UUID(rows[0]["data"]["results"]["text"]["flow_id"]).hex
     outgoing = {
@@ -56,9 +51,9 @@ def insert_native_text_builds(connection, owner):
             }
         ],
     }
-    graph["nodes"][0]["data"]["node"]["template"]["input_value"][
-        "value"
-    ] = "Synthetic build history"
+    graph["nodes"][0]["data"]["node"]["template"]["input_value"]["value"] = rows[0][
+        "data"
+    ]["outputs"]["text"]["message"]
     connection.execute(
         "INSERT INTO flow(id,name,data,user_id) VALUES (?, 'Text history', ?, ?)",
         (flow_id, json.dumps(graph), owner),

@@ -670,6 +670,31 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_admits_native_api_builds_with_consistent_artifacts_and_duration(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        _, _, builds = insert_native_text_builds(
+            self.connection, "owner", filename="native_api_text_builds.json"
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        actual = json.loads(builds[0][2])
+        for field, value in (
+            ("message", {"text": {"raw": "mismatched value"}}),
+            ("duration", "999 ms"),
+            ("timedelta", True),
+            ("timedelta", -1),
+            ("token_usage", {"unknown": "fixture"}),
+        ):
+            with self.subTest(field=field, value=value):
+                self.connection.execute(
+                    "UPDATE vertex_build SET data = ? WHERE build_id = 'native-0'",
+                    (json.dumps({**actual, field: value}),),
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).refusal,
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                )
+
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()
         for table, field, value in (

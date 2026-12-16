@@ -383,7 +383,10 @@ Spans can retain typed text fields and token counts. Vertex builds can retain
 data-free records and text results without executable parameters or artifacts.
 The native text build format also admits a display representation when it
 matches the pinned renderer exactly. `NativeTextBuild.accepts` checks the
-complete structured text result and each duplicate display field. It takes
+complete structured text result and each duplicate display field. Both the
+direct graph result and the API's native `ResultDataResponse` are supported.
+The API wrapper repeats the artifacts under `message` and carries elapsed
+time in seconds and the corresponding native display string. The validator takes
 bounded values through one SQLite predicate and returns only a match flag.
 The original stored YAML is compared with regenerated display YAML and never
 parsed. The pinned native PyYAML renderer must be available for these rows.
