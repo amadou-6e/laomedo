@@ -27,6 +27,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
 from laomedo.integrations.langflow.operational_storage.maintenance.text_build import (
     NativeTextBuild,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.text_events import (
+    NativeTextEvents,
+)
 from laomedo.integrations.langflow.operational_storage.settings import (
     IDENTITY_TABLES,
     OPERATIONAL_TABLES,
@@ -90,6 +93,7 @@ class NativeInstallationInspection(InstallationInspection):
             "job_id flow_id status created_timestamp finished_timestamp type user_id "
             "asset_id asset_type dedupe_key job_metadata result error"
         ),
+        "job_events": "id job_id seq event_type payload created_at",
         "message": (
             "timestamp sender sender_name session_id text id flow_id files error "
             "edit properties category content_blocks context_id session_metadata "
@@ -242,6 +246,8 @@ class NativeInstallationInspection(InstallationInspection):
             "OR count(*) <> 1 OR min(type) <> 'text')"
         )
         if table == "span":
+            scalar_inputs = self._invalid_json("inputs", text_only)
+            scalar_outputs = self._invalid_json("outputs", text_only)
             return (
                 "error IS NOT NULL",
                 "NOT EXISTS (SELECT 1 FROM trace JOIN flow ON flow.id = trace.flow_id "
@@ -249,8 +255,7 @@ class NativeInstallationInspection(InstallationInspection):
                 "parent_span_id IS NOT NULL AND NOT EXISTS ("
                 "SELECT 1 FROM span AS parent WHERE parent.id = span.parent_span_id "
                 "AND parent.trace_id = span.trace_id AND parent.id <> span.id)",
-                self._invalid_json("inputs", text_only),
-                self._invalid_json("outputs", text_only),
+                f"({scalar_inputs} OR {scalar_outputs}) AND ({self._native_text_span_refusal()})",
                 self._invalid_json(
                     "attributes",
                     "json_type({field}) = 'object' AND NOT EXISTS ("
@@ -314,6 +319,16 @@ class NativeInstallationInspection(InstallationInspection):
                 self._invalid_json("error", empty_object),
                 self._invalid_json("result", self._completed_text_outputs()),
             )
+        if table == "job_events":
+            source_kind = self._saved_vertex_kind("source.id", "source.flow_id")
+            sink_kind = self._saved_vertex_kind("sink.id", "sink.flow_id")
+            return (
+                self._invalid_json(
+                    "payload",
+                    NativeTextEvents.shape(source_kind, sink_kind),
+                    required=True,
+                ),
+            )
         return ()
 
     @staticmethod
@@ -326,6 +341,34 @@ class NativeInstallationInspection(InstallationInspection):
             "(CASE WHEN node.type = 'object' THEN node.value ELSE json_object() END) "
             f"->> '$.id' = {vertex_id}"
         )
+
+    def _native_text_span_refusal(self) -> str:
+        """Recognize a native text message matching a checked build in the trace's flow."""
+        kind = self._saved_vertex_kind("build.id", "build.flow_id")
+        inputs = self._invalid_json(
+            "inputs",
+            "json_type({field}) = 'object' AND json_type({field}, '$.input_value') = 'text' "
+            "AND CASE span.name WHEN 'Text Input' THEN "
+            "json_type({field}, '$.use_global_variable') = 'false' "
+            "AND (SELECT count(*) FROM json_each({field})) = 2 "
+            "WHEN 'Text Output' THEN (SELECT count(*) FROM json_each({field})) = 1 ELSE 0 END",
+            required=True,
+        )
+        outputs = self._invalid_json(
+            "outputs",
+            "json_type({field}) = 'object' AND json_type({field}, '$.text') = 'object' "
+            "AND (SELECT count(*) FROM json_each({field})) = 1 "
+            "AND json_extract(CASE WHEN json_valid(span.inputs) THEN span.inputs ELSE 'null' END, "
+            "'$.input_value') = json_extract({field}, '$.text.text') "
+            "AND EXISTS (SELECT 1 FROM trace JOIN vertex_build AS build ON build.flow_id = trace.flow_id "
+            "WHERE trace.id = span.trace_id AND build.valid = 1 AND build.params IS NOT NULL "
+            f"AND CASE ({kind}) WHEN 'TextInput' THEN 'Text Input' "
+            "WHEN 'TextOutput' THEN 'Text Output' END = span.name "
+            "AND json_extract(CASE WHEN json_valid(build.data) THEN build.data ELSE 'null' END, "
+            "'$.results.text') = json_extract({field}, '$.text'))",
+            required=True,
+        )
+        return f"span.span_type IS NOT 'chain' OR span.status IS NOT 'ok' OR ({inputs}) OR ({outputs})"
 
     @classmethod
     def _job_trace_metadata(cls) -> str:

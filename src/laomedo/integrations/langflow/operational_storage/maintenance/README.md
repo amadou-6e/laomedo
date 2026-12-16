@@ -382,7 +382,9 @@ workflow jobs can retain native text output captures and trace correlation.
 Completed native background jobs can also retain the default Langflow text
 request and its native ownership heartbeat. The request names the same flow
 and carries no overrides, files, deduplication key or continuation state.
-Spans can retain typed text fields and token counts. Vertex builds can retain
+Spans can retain typed text fields and token counts. A successful native text
+span can also retain the structured Message when it matches the text build
+in the trace's owning flow. Vertex builds can retain
 data-free records and text results without executable parameters or artifacts.
 The native text build format also admits a display representation when it
 matches the pinned renderer exactly. `NativeTextBuild.accepts` checks the
@@ -396,6 +398,12 @@ parsed. The pinned native PyYAML renderer must be available for these rows.
 Successful text-node transactions retain the plain text output and the pinned
 input fields associated with a vertex in the owning flow. The TextInput record
 must use a literal input. TextOutput records have an empty transaction input.
+`NativeTextEvents.shape` recognizes the six durable events of a completed
+TextInput → TextOutput run. Its predicate links the events to a single job,
+its stored result, and the two builds in their owner-bound flow. Event files,
+warnings, explicitly paused runs and other graph types require their own
+classification. This enables offline retention only. No event replay route
+is mounted by the private-connection app.
 The history rules verify that jobs and builds belong to the owning flow and that
 parent spans belong to the same trace. Unknown structured history and resumable
 jobs require a separate policy. Known

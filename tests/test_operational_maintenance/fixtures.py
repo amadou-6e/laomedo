@@ -6,14 +6,13 @@ from pathlib import Path
 from uuid import UUID
 
 
-def insert_native_text_builds(connection, owner, *, filename="native_text_builds.json"):
-    """Keep the original native display YAML while associating the fixture with its graph."""
+def _insert_text_flow(connection, owner, rows):
+    """Associate the native record identities with their pinned text graph."""
     catalog = json.loads(
         files("laomedo.integrations.langflow.operational_storage.maintenance")
         .joinpath("native_graph_templates.json")
         .read_bytes()
     )
-    rows = json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())
     source, target = (row["id"] for row in rows)
     flow_id = UUID(rows[0]["data"]["results"]["text"]["flow_id"]).hex
     outgoing = {
@@ -58,6 +57,37 @@ def insert_native_text_builds(connection, owner, *, filename="native_text_builds
         "INSERT INTO flow(id,name,data,user_id) VALUES (?, 'Text history', ?, ?)",
         (flow_id, json.dumps(graph), owner),
     )
+    return flow_id, graph
+
+
+def _native_background_history():
+    return json.loads(
+        Path(__file__)
+        .with_name("data")
+        .joinpath("native_background_history.json")
+        .read_bytes()
+    )
+
+
+def insert_native_text_builds(connection, owner, *, api_response=False):
+    """Keep the original native display YAML while associating the fixture with its graph."""
+    if api_response:
+        rows = [
+            {
+                **row,
+                "data": json.loads(row["data"]),
+                "artifacts": json.loads(row["artifacts"]),
+            }
+            for row in _native_background_history()["vertex_build"]
+        ]
+    else:
+        rows = json.loads(
+            Path(__file__)
+            .with_name("data")
+            .joinpath("native_text_builds.json")
+            .read_bytes()
+        )
+    flow_id, graph = _insert_text_flow(connection, owner, rows)
     builds = [
         (
             row["id"],
@@ -75,3 +105,21 @@ def insert_native_text_builds(connection, owner, *, filename="native_text_builds
             (f"native-{index}", *build),
         )
     return flow_id, graph, builds
+
+
+def insert_native_background_history(connection, owner):
+    """Insert verbatim SQLite history from one synthetic completed native run."""
+    history = _native_background_history()
+    build_nodes = [
+        {**row, "data": json.loads(row["data"])} for row in history["vertex_build"]
+    ]
+    _insert_text_flow(connection, owner, build_nodes)
+    history["job"][0]["user_id"] = owner
+    for table, rows in history.items():
+        columns = ",".join(rows[0])
+        placeholders = ",".join("?" for _ in rows[0])
+        connection.executemany(
+            f'INSERT INTO "{table}" ({columns}) VALUES ({placeholders})',
+            (tuple(row.values()) for row in rows),
+        )
+    return history

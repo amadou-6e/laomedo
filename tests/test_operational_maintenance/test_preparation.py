@@ -68,7 +68,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.utils import 
     checked_file,
     intent_lock,
 )
-from test_operational_maintenance.fixtures import insert_native_text_builds
+from test_operational_maintenance.fixtures import (
+    insert_native_background_history,
+    insert_native_text_builds,
+)
 
 
 class DatabasePreparationTests(unittest.TestCase):
@@ -375,6 +378,42 @@ class DatabasePreparationTests(unittest.TestCase):
             self.assertEqual(
                 staged.execute("SELECT count(*) FROM vertex_build").fetchone(), (0,)
             )
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
+    def test_operator_stages_complete_native_background_history(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        database = self._install_legacy_fixture()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "INSERT INTO user(id,username,password,store_api_key,is_active,"
+                "is_superuser,create_at,updated_at) "
+                "VALUES ('owner','fixture-user','fixture-pin-hash','fixture-key',"
+                "1,0,'2026-01-01','2026-01-01')"
+            )
+            history = insert_native_background_history(connection, "owner")
+        original = database.read_bytes()
+        result = MaintenanceInspection(self.root).prepare(self.operation_id)
+        self.assertEqual(result.status, "admitted", result.refusal)
+        self.assertEqual(database.read_bytes(), original)
+        self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), original)
+        with (
+            closing(
+                sqlite3.connect(self.operation / OPERATIONS_STAGE_NAME)
+            ) as operational,
+            closing(sqlite3.connect(self.operation / IDENTITY_STAGE_NAME)) as identity,
+        ):
+            operational.row_factory = sqlite3.Row
+            for table, records in history.items():
+                key = {"job": "job_id", "vertex_build": "build_id"}.get(table, "id")
+                rows = operational.execute(f'SELECT * FROM "{table}" ORDER BY "{key}"')
+                self.assertEqual(
+                    [dict(row) for row in rows],
+                    sorted(records, key=lambda row: row[key]),
+                )
+                self.assertEqual(
+                    identity.execute(f'SELECT count(*) FROM "{table}"').fetchone(), (0,)
+                )
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
     def test_operator_abandons_after_the_legacy_marker_copy_only(self):

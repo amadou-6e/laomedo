@@ -20,7 +20,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.native import
 from laomedo.integrations.langflow.operational_storage.maintenance.text_build import (
     NativeTextBuild,
 )
-from test_operational_maintenance.fixtures import insert_native_text_builds
+from test_operational_maintenance.fixtures import (
+    insert_native_background_history,
+    insert_native_text_builds,
+)
 
 
 class NativeInstallationInspectionTests(unittest.TestCase):
@@ -674,7 +677,7 @@ class NativeInstallationInspectionTests(unittest.TestCase):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
         _, _, builds = insert_native_text_builds(
-            self.connection, "owner", filename="native_api_text_builds.json"
+            self.connection, "owner", api_response=True
         )
         self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
         actual = json.loads(builds[0][2])
@@ -736,6 +739,69 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute(
                         f"UPDATE \"transaction\" SET {field} = ? WHERE id = 'source'",
                         (value,),
+                    )
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
+    def test_links_structured_native_text_spans_to_the_owning_flows_build(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        flow_id, _, builds = insert_native_text_builds(
+            self.connection, "owner", api_response=True
+        )
+        source_result = json.loads(builds[0][2])["results"]
+        sink_result = json.loads(builds[1][2])["results"]
+        text = source_result["text"]["text"]
+        self.connection.execute(
+            "INSERT INTO trace (id,name,flow_id,status,start_time,total_latency_ms,total_tokens) "
+            "VALUES ('native-trace','Fixture',?,'ok','2026-01-01',7,0)",
+            (flow_id,),
+        )
+        self.connection.executemany(
+            "INSERT INTO span (id,name,trace_id,span_type,status,start_time,latency_ms,"
+            "span_kind,inputs,outputs,attributes) "
+            "VALUES (?,?,'native-trace','chain','ok','2026-01-01',7,'INTERNAL',?,?,'{}')",
+            [
+                (
+                    "input-span",
+                    "Text Input",
+                    json.dumps({"input_value": text, "use_global_variable": False}),
+                    json.dumps(source_result),
+                ),
+                (
+                    "output-span",
+                    "Text Output",
+                    json.dumps({"input_value": text}),
+                    json.dumps(sink_result),
+                ),
+            ],
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for field, value in (
+            ("inputs", json.dumps({"input_value": text, "use_global_variable": True})),
+            (
+                "outputs",
+                json.dumps({"text": {**source_result["text"], "token": "fixture"}}),
+            ),
+            (
+                "outputs",
+                json.dumps(
+                    {"text": {**source_result["text"], "flow_id": "other-flow"}}
+                ),
+            ),
+            ("name", "Other node"),
+            ("status", "error"),
+        ):
+            with self.subTest(field=field, value=value):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(
+                        f"UPDATE span SET {field} = ? WHERE id = 'input-span'", (value,)
                     )
                     self.assertEqual(
                         self.inspector.inspect(self.connection).refusal,
@@ -810,6 +876,38 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.inspector.inspect(self.connection).refusal,
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
+
+    def test_requires_exact_owner_bound_native_text_job_events(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        history = insert_native_background_history(self.connection, "owner")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        event = json.loads(history["job_events"][2]["payload"])
+        event["data"]["build_data"]["params"] += "unknown: fixture\n"
+        modified_output = json.loads(history["job_events"][4]["payload"])
+        modified_output["data"]["content"] = "Different text"
+        for sql, values in (
+            ("DELETE FROM job_events WHERE seq = 2", ()),
+            ("UPDATE job_events SET seq = 7 WHERE seq = 6", ()),
+            ("UPDATE job_events SET job_id = 'other' WHERE seq = 2", ()),
+            ("UPDATE job_events SET event_type = 'warning' WHERE seq = 2", ()),
+            ("UPDATE job_events SET payload = ? WHERE seq = 3", (json.dumps(event),)),
+            (
+                "UPDATE job_events SET payload = ? WHERE seq = 5",
+                (json.dumps(modified_output),),
+            ),
+        ):
+            with self.subTest(sql=sql):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(sql, values)
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
 
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()
