@@ -17,6 +17,10 @@ from laomedo.integrations.langflow.operational_storage.maintenance.models import
 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
     NativeInstallationInspection,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.text_build import (
+    NativeTextBuild,
+)
+from test_operational_maintenance.fixtures import insert_native_text_builds
 
 
 class NativeInstallationInspectionTests(unittest.TestCase):
@@ -607,6 +611,64 @@ class NativeInstallationInspectionTests(unittest.TestCase):
             [counts[name] for name in ("job", "span", "vertex_build")], [1, 1, 1]
         )
         self.assertNotIn("past output", report.model_dump_json())
+
+    def test_native_text_graph_admission_pins_code_and_variable_lookup(self):
+        flow_id, graph, _ = insert_native_text_builds(self.connection, "owner")
+        self.connection.execute(
+            "DELETE FROM vertex_build WHERE flow_id = ?", (flow_id,)
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        template = graph["nodes"][0]["data"]["node"]["template"]
+        template["input_value"]["load_from_db"] = True
+        self.connection.execute(
+            "UPDATE flow SET data = ? WHERE id = ?", (json.dumps(graph), flow_id)
+        )
+        self.assertEqual(
+            self.inspector.inspect(self.connection).refusal,
+            InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+        )
+
+    def test_native_text_builds_require_an_exact_data_and_display_record(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        _, _, builds = insert_native_text_builds(self.connection, "owner")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        _, _, data, artifacts, params = builds[0]
+        for field, value in (
+            ("params", params + "provider_token: fixture\n"),
+            (
+                "data",
+                data.replace(
+                    '"text_key": "text"', '"text_key": "text", "token": "fixture"'
+                ),
+            ),
+            (
+                "data",
+                data.replace('"used_frozen_result": false', '"used_frozen_result": 0'),
+            ),
+            ("data", data.replace('"outputs": {', '"outputs": {}, "outputs": {')),
+            (
+                "data",
+                data.replace('"component_id":', '"component_id\u0000unrecognized":', 1),
+            ),
+            ("artifacts", artifacts.replace('"raw":', '"secret":', 1)),
+            ("id", "other-vertex"),
+            ("valid", 0),
+        ):
+            with self.subTest(field=field):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(
+                        f"UPDATE vertex_build SET {field} = ? WHERE build_id = 'native-0'",
+                        (value,),
+                    )
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
 
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()

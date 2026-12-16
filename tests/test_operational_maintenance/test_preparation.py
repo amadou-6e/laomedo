@@ -60,11 +60,15 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     PREPARATION_MANIFEST_NAME,
     PREPARATION_ORIGIN_NAME,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.text_build import (
+    NativeTextBuild,
+)
 from laomedo.integrations.langflow.operational_storage.maintenance.utils import (
     assert_startable,
     checked_file,
     intent_lock,
 )
+from test_operational_maintenance.fixtures import insert_native_text_builds
 
 
 class DatabasePreparationTests(unittest.TestCase):
@@ -339,6 +343,38 @@ class DatabasePreparationTests(unittest.TestCase):
             operator.prepare(self.operation_id)
         with self.assertRaises(MaintenanceError):
             assert_startable(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
+    def test_operator_stages_native_text_builds_with_identical_display_bytes(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        database = self._install_legacy_fixture()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "INSERT INTO user(id,username,password,store_api_key,is_active,"
+                "is_superuser,create_at,updated_at) "
+                "VALUES ('owner','fixture-user','fixture-pin-hash','fixture-key',"
+                "1,0,'2026-01-01','2026-01-01')"
+            )
+            flow_id, _, builds = insert_native_text_builds(connection, "owner")
+        original = database.read_bytes()
+        operator = MaintenanceInspection(self.root)
+        self.assertEqual(operator.prepare(self.operation_id).status, "admitted")
+        self.assertEqual(database.read_bytes(), original)
+        self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), original)
+        with closing(sqlite3.connect(self.operation / OPERATIONS_STAGE_NAME)) as staged:
+            self.assertEqual(
+                staged.execute(
+                    "SELECT id,flow_id,data,artifacts,params FROM vertex_build "
+                    "WHERE flow_id = ? ORDER BY build_id",
+                    (flow_id,),
+                ).fetchall(),
+                builds,
+            )
+        with closing(sqlite3.connect(self.operation / IDENTITY_STAGE_NAME)) as staged:
+            self.assertEqual(
+                staged.execute("SELECT count(*) FROM vertex_build").fetchone(), (0,)
+            )
 
     @unittest.skipUnless(os.name == "nt", "Windows maintenance abandonment")
     def test_operator_abandons_after_the_legacy_marker_copy_only(self):

@@ -26,6 +26,13 @@ a disposable SQLite database. `test_stage.py` transfers only operational rows
 from an attached read-only snapshot and checks rollback when destination type
 affinity would change a value. Both use temporary files and synthetic rows.
 
+`data/native_text_builds.json` contains the two successful TextInput and
+TextOutput rows rendered from the synthetic graph at native source revision
+`fec71dca901949c09ed4d63315804337cd2eb13d`. The admission and preparation tests
+bind them to their saved graph, check untrusted edits and compare the staged
+bytes. These two build checks require PyYAML 6.0.3 from the pinned native
+runtime. The remaining catalog and preparation tests do not require it.
+
 Run `python -m unittest discover -s tests/test_operational_maintenance -t tests -v`
 with the installed wheel and `tests` on the module path. For source development
 use `PYTHONPATH=src;tests` on Windows (`src:tests` on POSIX). Native catalog launch

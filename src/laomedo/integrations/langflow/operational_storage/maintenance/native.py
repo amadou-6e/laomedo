@@ -24,6 +24,9 @@ from laomedo.integrations.langflow.operational_storage.maintenance.settings impo
     NATIVE_MESSAGE_SQL_BYTES,
     NATIVE_MESSAGE_SQL_SHA256,
 )
+from laomedo.integrations.langflow.operational_storage.maintenance.text_build import (
+    NativeTextBuild,
+)
 from laomedo.integrations.langflow.operational_storage.settings import (
     IDENTITY_TABLES,
     OPERATIONAL_TABLES,
@@ -160,15 +163,27 @@ class NativeInstallationInspection(InstallationInspection):
             }:
                 return False
             refusal = self._unclassified_fields(table)
-            if refusal and self._count(
-                connection, f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
-            ):
+            if refusal and self._count_unclassified(connection, table, refusal):
                 return False
         if "message" in tables and self._count(connection, self._message_sql):
             return False
         return "flow" not in tables or not self._count(
             connection, self._graph_sql, (self._graph_templates,)
         )
+
+    def _count_unclassified(self, connection, table, refusal):
+        """Bind the native display predicate only while counting build refusals."""
+        query = f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
+        if table != "vertex_build":
+            return self._count(connection, query)
+        name = "laomedo_verified_text_build"
+        connection.create_function(
+            name, 6, NativeTextBuild().accepts, deterministic=True
+        )
+        try:
+            return self._count(connection, query)
+        finally:
+            connection.create_function(name, 6, None)
 
     def _unclassified_fields(self, table: str) -> str:
         """Return fixed predicates for unrecognized structured configuration."""
@@ -237,15 +252,22 @@ class NativeInstallationInspection(InstallationInspection):
                 ),
             )
         if table == "vertex_build":
+            inline_data = self._invalid_json("data", text_only)
+            inline_artifacts = self._invalid_json("artifacts", empty_object)
             return (
-                "params IS NOT NULL",
                 "NOT EXISTS (SELECT 1 FROM flow WHERE flow.id = vertex_build.flow_id "
                 "AND flow.user_id IS NOT NULL)",
                 "job_id IS NOT NULL AND NOT EXISTS ("
                 "SELECT 1 FROM job WHERE job.job_id = vertex_build.job_id "
                 "AND job.flow_id = vertex_build.flow_id)",
-                self._invalid_json("data", text_only),
-                self._invalid_json("artifacts", empty_object),
+                f"CASE WHEN params IS NULL THEN {inline_data} OR {inline_artifacts} "
+                "ELSE valid IS NOT 1 OR NOT laomedo_verified_text_build("
+                "vertex_build.id, vertex_build.flow_id, "
+                "(SELECT node.value ->> '$.data.type' FROM flow, "
+                "json_each(CASE WHEN json_valid(flow.data) THEN flow.data ELSE '{}' END, '$.nodes') node "
+                "WHERE flow.id = vertex_build.flow_id AND "
+                "(CASE WHEN node.type = 'object' THEN node.value ELSE '{}' END) "
+                "->> '$.id' = vertex_build.id), data, artifacts, params) END",
             )
         if table == "job":
             return (

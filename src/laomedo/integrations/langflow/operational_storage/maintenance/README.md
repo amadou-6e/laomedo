@@ -376,11 +376,17 @@ tables, and the SSO policy singleton. The native model declarations at
 and provider credentials are retained without decryption or retrieval.
 The operational rules currently cover folders with empty authentication,
 private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
-and pinned Local Skill nodes, trace summaries, and native messages with
+pinned Local Skill nodes and the two native text components, trace summaries, and native messages with
 display properties and grouped text, reasoning or usage history. Finished
 workflow jobs can retain native text output captures and trace correlation.
 Spans can retain typed text fields and token counts. Vertex builds can retain
 data-free records and text results without executable parameters or artifacts.
+The native text build format also admits a display representation when it
+matches the pinned renderer exactly. `NativeTextBuild.accepts` checks the
+complete structured text result and each duplicate display field. It takes
+bounded values through one SQLite predicate and returns only a match flag.
+The original stored YAML is compared with regenerated display YAML and never
+parsed. The pinned native PyYAML renderer must be available for these rows.
 The history rules verify that jobs and builds belong to the owning flow and that
 parent spans belong to the same trace. Unknown structured history and resumable
 jobs require a separate policy. Known
@@ -391,12 +397,14 @@ other unclassified blocks still refuse. For graphs,
 public defaults in `native_graph_templates.json`. Each node kind has explicit
 rules for edited settings. Saved provider connections are UUID references,
 imported Skills carry registry names and content digests, and runner URLs or
-inline operation data must retain their shipped defaults. It checks wrapper and edge
+inline operation data must retain their shipped defaults. For native text nodes,
+only the literal text can vary. The global-variable controls, executable source
+and ports remain pinned. It checks wrapper and edge
 shapes, requires unique node and edge IDs, and returns a count without
 selecting graph values or constructing a graph. The packaged SQL and
 template defaults must match their pinned byte counts and SHA-256 digests.
 The defaults come from native template rendering of the six shipped source
-files. Unknown nodes, inline operation payloads, graph groups,
+files and the two pinned native text components. Unknown nodes, inline operation payloads, graph groups,
 and unclassified history or checkpoints still refuse. Retained
 declared and semantic incoming references still refuse before field checks.
 

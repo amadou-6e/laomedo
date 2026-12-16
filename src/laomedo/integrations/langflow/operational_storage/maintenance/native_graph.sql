@@ -12,6 +12,7 @@ definitions AS (
         WHEN key IN ('LaomedoCodexAgent','LaomedoClaudeAgent','LaomedoOpenCodeAgent') THEN 'agent'
         WHEN key = 'LaomedoLocalSkill' THEN 'skill'
         WHEN key IN ('LaomedoGitHubIssue','LaomedoGitHubPR') THEN 'github'
+        WHEN key IN ('TextInput','TextOutput') THEN 'text'
     END AS family
     FROM json_each(?)
 ),
@@ -58,6 +59,7 @@ fixed_components AS MATERIALIZED (
             '$.template.timeout_seconds.value', '$.template.run_timeout_seconds.value'
         )
         WHEN 'skill' THEN json_remove(document, '$.template.skill_id.value', '$.template.revision_id.value')
+        WHEN 'text' THEN json_remove(document, '$.template.input_value.value')
     END AS document
     FROM component_documents
 ),
@@ -65,6 +67,7 @@ invalid_nodes AS (
     SELECT n.flow_id
     FROM node_values n
     WHERE n.family IS NULL
+       OR (n.family = 'text' AND json_type(n.template, '$.input_value.value') IS NOT 'text')
        OR json_type(n.node, '$.id') IS NOT 'text'
        OR length(n.node_id) NOT BETWEEN 1 AND 256
        OR n.node_id GLOB '*[^a-zA-Z0-9_-]*'
@@ -343,6 +346,7 @@ invalid_edges AS (
            WHEN t.kind = 'LaomedoGitHubIssue' THEN
                COALESCE(e.incoming ->> '$.fieldName','') NOT IN ('issue_reference','operation')
            WHEN t.kind = 'LaomedoGitHubPR' THEN e.incoming ->> '$.fieldName' IS NOT 'pr_context'
+           WHEN t.kind = 'TextOutput' THEN e.incoming ->> '$.fieldName' IS NOT 'input_value'
            ELSE 1
        END
        OR EXISTS (
