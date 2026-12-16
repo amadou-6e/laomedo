@@ -418,11 +418,12 @@ An absent session in the request uses the flow ID.
 A live AG-UI stream without saved builds or events takes the explicit UUID
 from its stored chat trace and matching owner-bound message pair. The input
 or output vertex and its saved text bind each transaction to its message.
-When native retention removes a build row from an AG-UI background chat, the
-inspector checks the complete output in the retained state delta against the
-pinned graph, completed job, and owner-bound stored message. It uses that same
-check for spans and transactions. The operational stage keeps the original
-rows and does not recreate pruned builds.
+When native retention removes a build row from a background chat, the inspector
+checks the complete output in the retained AG-UI state delta or Langflow
+`end_vertex` frame against the pinned graph, completed job, and owner-bound
+message. The Langflow frame includes display YAML, which must match the pinned
+renderer. Spans and transactions use the same verified evidence. The operational
+stage preserves the original rows without recreating pruned builds.
 Its predicates link the events to a single job, its stored result, and the
 two builds in their owner-bound flow. Chat messages
 must match the checked builds and their stored message identifiers. Event files,

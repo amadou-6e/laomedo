@@ -202,6 +202,7 @@ class NativeInstallationInspection(InstallationInspection):
                     6,
                     build.accepts_chat_event_build,
                 ),
+                ("laomedo_verified_chat_build", 8, build.accepts_chat),
             )
             if table == "span":
                 functions += (
@@ -388,48 +389,76 @@ class NativeInstallationInspection(InstallationInspection):
             f"{cls._canonical_uuid('job.flow_id')})"
         )
 
+    @staticmethod
+    def _chat_event_builds() -> str:
+        """Project only native build events from the two pinned chat protocols."""
+        payload = "CASE WHEN json_valid(payload) THEN payload ELSE 'null' END"
+        agui_output = "$.delta[0].value.output"
+        native_output = "$.data.build_data.data"
+        return f"""
+            SELECT job_id, 'agui' AS protocol, seq = 6 AS source, {payload} AS payload,
+                   CASE WHEN json_type({payload}, '{agui_output}') = 'object'
+                        THEN json_extract({payload}, '{agui_output}') END AS data,
+                   NULL AS params
+            FROM job_events
+            WHERE event_type = 'STATE_DELTA' AND seq IN (6, 11)
+            AND json_type({payload}, '{agui_output}') = 'object'
+            UNION ALL
+            SELECT job_id, 'langflow', seq = 4, {payload},
+                   CASE WHEN json_type({payload}, '{native_output}') = 'object'
+                        THEN json_extract({payload}, '{native_output}') END,
+                   json_extract({payload}, '$.data.build_data.params')
+            FROM job_events
+            WHERE event_type = 'end_vertex' AND seq IN (4, 6)
+            AND json_type({payload}, '{native_output}') = 'object'
+            AND json_type({payload}, '$.data.build_data.params') = 'text'
+        """
+
     def _chat_build_evidence(self) -> str:
-        """Use retained rows, or validate the AG-UI output when its build is absent."""
-        event = "CASE WHEN json_valid(delta.payload) THEN delta.payload ELSE 'null' END"
+        """Use retained rows, or validate the complete event when a build is absent."""
         metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
         graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
         source = self._native_chat_edge("source")
         sink = self._native_chat_edge("target")
-        vertex = f"CASE delta.seq WHEN 6 THEN {source} ELSE {sink} END"
-        kind = "CASE delta.seq WHEN 6 THEN 'ChatInput' ELSE 'ChatOutput' END"
-        data = (
-            f"CASE WHEN json_type({event}, '$.delta[0].value.output') = 'object' "
-            f"THEN json_extract({event}, '$.delta[0].value.output') END"
-        )
-        message = f"({data}) -> '$.results.message.data'"
+        vertex = f"CASE WHEN event.source THEN {source} ELSE {sink} END"
+        kind = "CASE WHEN event.source THEN 'ChatInput' ELSE 'ChatOutput' END"
+        session = self._background_session()
+        message = "event.data -> '$.results.message.data'"
         return f"""
             SELECT id, flow_id, job_id, valid, data, params,
                    params IS NOT NULL AS display_record
             FROM vertex_build
             UNION ALL
-            SELECT ({vertex}), flow.id, job.job_id, 1, {data}, NULL, 1
-            FROM job_events AS delta JOIN job ON job.job_id = delta.job_id
+            SELECT ({vertex}), flow.id, job.job_id, 1, event.data, event.params, 1
+            FROM ({self._chat_event_builds()}) AS event JOIN job ON job.job_id = event.job_id
             JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
-            WHERE delta.seq IN (6, 11) AND delta.event_type = 'STATE_DELTA'
-            AND job.type = 'workflow' AND job.status = 'completed' AND job.finished_timestamp IS NOT NULL
-            AND json_extract({metadata}, '$.request.stream_protocol') = 'agui'
+            WHERE job.type = 'workflow' AND job.status = 'completed' AND job.finished_timestamp IS NOT NULL
+            AND json_extract({metadata}, '$.request.stream_protocol') = event.protocol
             AND json_type({metadata}, '$.request.persist_messages') = 'true'
             AND json_array_length({graph}, '$.nodes') = 2 AND json_array_length({graph}, '$.edges') = 1
             AND ({self._saved_vertex_kind(source, "job.flow_id")}) = 'ChatInput'
             AND ({self._saved_vertex_kind(sink, "job.flow_id")}) = 'ChatOutput'
             AND NOT EXISTS (SELECT 1 FROM vertex_build AS existing
                 WHERE existing.job_id = job.job_id AND existing.flow_id = flow.id AND existing.id = ({vertex}))
-            AND json_type({event}, '$.delta[0].value.output') = 'object'
-            AND json({event}) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
-                'op', 'add', 'path', '/nodes/' || ({vertex}),
-                'value', json_object('status', 'success', 'output', json({data}))
-            )))
             AND EXISTS (SELECT 1 FROM message AS saved WHERE saved.run_id = job.job_id
                 AND saved.flow_id = flow.id AND saved.user_id = job.user_id
                 AND ({self._chat_message_matches_row(message, "saved")})
-                AND laomedo_verified_chat_event_build(
-                    ({kind}), flow.id, job.job_id, ({self._background_session()}), {source}, {data}
-                ))
+                AND CASE event.protocol WHEN 'agui' THEN
+                    json(event.payload) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
+                        'op', 'add', 'path', '/nodes/' || ({vertex}),
+                        'value', json_object('status', 'success', 'output', json(event.data))
+                    ))) AND laomedo_verified_chat_event_build(
+                        ({kind}), flow.id, job.job_id, ({session}), {source}, event.data
+                    )
+                WHEN 'langflow' THEN
+                    json_extract(event.payload, '$.event') = 'end_vertex'
+                    AND json_extract(event.payload, '$.data.build_data.id') = ({vertex})
+                    AND json_type(event.payload, '$.data.build_data.valid') = 'true'
+                    AND laomedo_verified_chat_build(
+                        ({kind}), flow.id, job.job_id, ({session}), {source},
+                        event.data, event.data -> '$.artifacts', event.params
+                    )
+                ELSE 0 END)
         """
 
     def _chat_transaction_session(self) -> str:

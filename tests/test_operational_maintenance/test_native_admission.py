@@ -1115,6 +1115,23 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO retained_event")
                     self.connection.execute("RELEASE retained_event")
 
+    def test_pruned_langflow_chat_requires_exact_retained_display_payload(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        rows = insert_native_history(self.connection, "owner", variant="chat-pruned")
+        job_id = rows["job"][0]["job_id"]
+        self.assertNotIn(job_id, {build["job_id"] for build in rows["vertex_build"]})
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        self.connection.execute(
+            "UPDATE job_events SET payload = json_set(payload, '$.data.build_data.params', 'other') "
+            "WHERE job_id = ? AND seq = 4",
+            (job_id,),
+        )
+        self.assertEqual(
+            self.inspector.inspect(self.connection).refusal,
+            InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+        )
+
     def test_requires_consistent_explicit_background_chat_session(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
