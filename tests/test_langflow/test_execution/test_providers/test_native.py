@@ -35,6 +35,9 @@ from laomedo.integrations.langflow.execution.providers.dispatcher import (
 )
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 from laomedo.integrations.langflow.execution.providers.host import HostGitHubRun
+from laomedo.integrations.langflow.execution.providers.history import (
+    ProviderGitHubHistory,
+)
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
 from laomedo.integrations.langflow.execution.worker.settings import GraphWorkerSettings
 from laomedo.skills.registry.store import SkillStore
@@ -422,6 +425,11 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 configured = HostGitHubRun(
                     prepared, admission, feedbacks=prepared.feedbacks
                 )
+            history = (
+                ProviderGitHubHistory(prepared.plan, job_id)
+                if private is not None
+                else None
+            )
             dispatcher = ProviderGraphDispatcher(
                 controllers,
                 capability,
@@ -430,6 +438,7 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                 admission=admission,
                 private_github=private,
                 host_github=configured,
+                github_history=history,
             )
             if feedback:
                 before = await asyncio.to_thread(
@@ -561,6 +570,13 @@ class ProviderNativeContainerTests(unittest.IsolatedAsyncioTestCase):
                     reservation.ticket.get_secret_value(), result.model_dump_json()
                 )
                 self.assertNotIn("grant_ref", result.model_dump_json())
+                if history is not None:
+                    acquired = history.entries["pr-fixture", "private_github"][1]
+                    updated = history.entries["pr-fixture", "apply_feedback"][1]
+                    self.assertEqual(acquired["pr"]["body"], "Current PR body")
+                    self.assertEqual(updated["pr"]["title"], "Native Agent proposal")
+                    self.assertEqual(set(acquired), {"pr"})
+                    self.assertEqual(set(updated), {"pr"})
                 self.assertEqual(
                     (configured if configured_host else private).pending, set()
                 )

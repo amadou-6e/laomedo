@@ -37,6 +37,7 @@ class ProviderGraphDispatcher:
         mcp_resources=None,
         private_github=None,
         host_github=None,
+        github_history=None,
     ):
         self.controllers = controllers
         self.admission = admission
@@ -65,6 +66,7 @@ class ProviderGraphDispatcher:
         self.mcp_resources = mcp_resources
         self.private_github = private_github
         self.host_github = host_github
+        self.github_history = github_history
 
     def observe_node(self, vertex_id, record):
         """Retain terminal build evidence from native records, never worker claims."""
@@ -136,9 +138,16 @@ class ProviderGraphDispatcher:
                 payload = self._operation_payload(
                     call, operation_receipt, private_allowed=True
                 )
-            return ProviderWorkerReply(
+            reply = ProviderWorkerReply(
                 request_id=call.request_id, status=status, payload=payload
             )
+            if self.github_history is not None and call.action in {
+                "private_github",
+                "private_github_operation",
+                "apply_feedback",
+            }:
+                self.github_history.record(call.vertex_id, call.action, reply.payload)
+            return reply
         except (
             ProviderConnectionError,
             GitHubConnectionError,

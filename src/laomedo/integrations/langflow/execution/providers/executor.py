@@ -30,6 +30,9 @@ from laomedo.integrations.langflow.execution.worker.errors import GraphWorkerErr
 from laomedo.integrations.langflow.execution.providers.mcp import RegisteredMcpTools
 from laomedo.integrations.langflow.execution.providers.github import ProviderGitHubRun
 from laomedo.integrations.langflow.execution.providers.host import HostGitHubRun
+from laomedo.integrations.langflow.execution.providers.history import (
+    ProviderGitHubHistory,
+)
 from laomedo.integrations.langflow.execution.providers.models import (
     ProviderFinalEvidence,
     ProviderJobResources,
@@ -272,6 +275,11 @@ class ProviderGraphExecutor:
                 mcp_resources=state.mcp,
                 private_github=private_github,
                 host_github=host_github,
+                github_history=(
+                    ProviderGitHubHistory(prepared.plan, job_id)
+                    if private_github is not None
+                    else None
+                ),
                 admission=admission,
             )
             state.dispatcher = dispatcher
@@ -403,6 +411,12 @@ class ProviderGraphExecutor:
                 pass
         settled = self._cleanup_confirmed(job_id)
         jobs = get_job_service()
+        if state.dispatcher is not None and state.dispatcher.github_history is not None:
+            await self._drain_task(
+                asyncio.create_task(
+                    state.dispatcher.github_history.persist(evidence.completed)
+                )
+            )
         await self._drain_task(
             asyncio.create_task(
                 jobs.update_job_metadata(job_id, evidence.to_metadata(settled))

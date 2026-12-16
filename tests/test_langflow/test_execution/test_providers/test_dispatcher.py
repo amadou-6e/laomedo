@@ -105,6 +105,7 @@ class ProviderDispatcherTests(unittest.TestCase):
         self.dispatcher.private_github = SimpleNamespace(
             operate_dispatch=Mock(return_value=receipt)
         )
+        self.dispatcher.github_history = Mock()
         self.dispatcher.admission.check_dispatch.side_effect = [
             None,
             ProviderConnectionError("provider_session_required"),
@@ -113,6 +114,7 @@ class ProviderDispatcherTests(unittest.TestCase):
             request_id=1, action="private_github_operation", vertex_id="private"
         )
         result = self.dispatcher.request(call)
+        self.dispatcher.github_history.record.assert_not_called()
         self.assertEqual(result.status, 200)
         self.assertIsNone(result.payload["issue"])
         self.assertEqual(result.payload["operation"]["status"], "unknown")

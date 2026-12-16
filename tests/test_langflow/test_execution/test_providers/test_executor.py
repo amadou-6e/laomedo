@@ -141,6 +141,7 @@ class ProviderExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.dispatcher = SimpleNamespace(
             node_outcomes={"codex": {"node_id": "codex", "state": "succeeded"}},
             failures={},
+            github_history=None,
         )
         self.stack.enter_context(
             patch(

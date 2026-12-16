@@ -118,7 +118,8 @@ class OperationalStorage:
         self.settings.database.parent.mkdir(parents=True, exist_ok=True)
         self.settings.validate_files()
         engine = create_async_engine(
-            "sqlite+aiosqlite:///" + self.settings.database.as_posix()
+            "sqlite+aiosqlite:///" + self.settings.database.as_posix(),
+            hide_parameters=True,
         )
         event.listen(engine.sync_engine, "connect", self.configure_connection)
         try:

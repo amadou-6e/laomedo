@@ -232,8 +232,21 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
     ):
         import asyncio
         import httpx
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from sqlmodel.ext.asyncio.session import AsyncSession
+        from types import SimpleNamespace
+        from unittest.mock import patch
         from laomedo.agents.activity.models import CaptureIdentity
         from laomedo.agents.activity.store import ActivityStore
+        from laomedo.integrations.langflow.execution.providers.history import (
+            ProviderGitHubHistory,
+        )
+        from laomedo.integrations.langflow.operational_storage.routing import (
+            RoutedSession,
+        )
+        from laomedo.integrations.langflow.operational_storage.schema import (
+            OperationalSchema,
+        )
 
         await asyncio.to_thread(self.fixture.start)
         async with httpx.AsyncClient(
@@ -319,6 +332,7 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             )
         await asyncio.to_thread(self.fixture.stop)
         trace_id = uuid4()
+        job_id = uuid4()
         history = self.fixture.settings.state / "operations/flow.db"
         marker = {"text": "synthetic saved trace output"}
         with closing(sqlite3.connect(history)) as operations:
@@ -341,7 +355,49 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                    VALUES (?, '2026-01-01 12:00:00', 'output', 1, ?, ?)""",
                 (uuid4().hex, json.dumps(marker), UUID(flow_id).hex),
             )
+            operations.execute(
+                """INSERT INTO job (job_id, flow_id, user_id, status, created_timestamp)
+                   VALUES (?, ?, ?, 'completed', '2026-01-01 12:00:00')""",
+                (job_id.hex, UUID(flow_id).hex, UUID(profile_id).hex),
+            )
             operations.commit()
+        plan = SimpleNamespace(profile_id=UUID(profile_id), flow_id=UUID(flow_id))
+        captured = ProviderGitHubHistory(plan, job_id)
+        snapshot = {
+            "repository": "synthetic/private",
+            "number": 12,
+            "url": "https://github.com/synthetic/private/issues/12",
+            "node_id": "test-history",
+            "title": "Synthetic issue",
+            "body": "Private text retained by the broker",
+            "labels": ["test"],
+            "state": "open",
+            "updated_at": "2026-01-01T12:00:00Z",
+        }
+        captured.record(
+            "issue-fixture",
+            "private_github",
+            {"schema_version": "laomedo.github-issue.v1", "issue": snapshot},
+        )
+        identity = create_async_engine(
+            "sqlite+aiosqlite:///"
+            + (self.fixture.settings.state / "langflow/flow.db").as_posix()
+        )
+        operations = create_async_engine("sqlite+aiosqlite:///" + history.as_posix())
+        try:
+            OperationalSchema.build()
+            sessions = async_sessionmaker(
+                class_=AsyncSession,
+                sync_session_class=RoutedSession,
+                identity_engine=identity.sync_engine,
+                operational_engine=operations.sync_engine,
+            )
+            with patch("langflow.services.deps.session_scope", sessions.begin):
+                await captured.persist(completed=True)
+                await captured.persist(completed=True)
+        finally:
+            await operations.dispose()
+            await identity.dispose()
         await asyncio.to_thread(self.fixture.start)
         self.assertTrue(
             key.read_bytes() == retained_key, "restart changed the existing signing key"
@@ -378,13 +434,20 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(listed.status_code, 200)
             self.assertEqual(listed.headers["cache-control"], "no-store")
             self.assertEqual(
-                [item["id"] for item in listed.json()["traces"]], [str(trace_id)]
+                [item["id"] for item in listed.json()["traces"]],
+                [str(captured.trace_id), str(trace_id)],
             )
             self.assertIn((await client.delete(detail)).status_code, {404, 405})
             recorded = await client.get(detail)
             self.assertEqual(recorded.status_code, 200)
             self.assertEqual(recorded.headers["cache-control"], "no-store")
             self.assertEqual(recorded.json()["spans"][0]["outputs"], marker)
+            saved_issue = await client.get(f"{traces}/{captured.trace_id}")
+            self.assertEqual(saved_issue.status_code, 200)
+            self.assertEqual(
+                [span["outputs"] for span in saved_issue.json()["spans"]],
+                [{"issue": snapshot}],
+            )
             built = await client.get(builds, params=flow_filter)
             self.assertEqual(built.status_code, 200)
             self.assertEqual(built.headers["cache-control"], "no-store")
@@ -415,6 +478,9 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(listed.status_code, 200)
             self.assertEqual(listed.json()["total"], 0)
             self.assertEqual((await client.get(detail)).status_code, 404)
+            self.assertEqual(
+                (await client.get(f"{traces}/{captured.trace_id}")).status_code, 404
+            )
             built = await client.get(builds, params=flow_filter)
             self.assertEqual(built.status_code, 200)
             self.assertEqual(built.json(), {"vertex_builds": {}})

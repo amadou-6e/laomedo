@@ -158,6 +158,14 @@ work or changing the original native completion. Malformed late diagnostics do
 not replace an already retained safe fallback. The journal is excluded from
 serialization and representations and is released with the settled job.
 
+`ProviderGitHubHistory` records the broker's released saved-account Issue and PR
+snapshots as native trace spans. `record` accepts only normalized gateway
+records after the final dispatch fence and keeps the last snapshot per vertex
+and action. `persist` verifies the job and flow owner and stores the trace and
+spans in one operational transaction. Stable trace and span IDs allow cleanup
+retries without creating duplicate history. Reads of retained history depend on
+the current Laomedo profile session and remain available after GitHub disconnect.
+
 `HostGitHubRun._request` preserves a definite pre-dispatch refusal reported by
 the existing local client as a failed operation. Only that client call supplies
 this classification; later admission loss cannot turn an actual write into a
