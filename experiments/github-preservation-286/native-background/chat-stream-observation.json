@@ -1,0 +1,40 @@
+{
+  "sqlite_integrity_ok": true,
+  "revision": "386662af02e9",
+  "counts": {
+    "flow": 1,
+    "job": 1,
+    "job_events": 0,
+    "message": 2,
+    "span": 2,
+    "trace": 1,
+    "transaction": 2,
+    "vertex_build": 0,
+    "execution_signals": 0,
+    "job_checkpoints": 0
+  },
+  "terminal_status": "completed",
+  "message_senders": [
+    "User",
+    "Machine"
+  ],
+  "events": [],
+  "builds": [],
+  "stream_types": [
+    "CUSTOM",
+    "RUN_FINISHED",
+    "RUN_STARTED",
+    "STATE_DELTA",
+    "STATE_SNAPSHOT",
+    "STEP_FINISHED",
+    "TEXT_MESSAGE_CONTENT",
+    "TEXT_MESSAGE_END",
+    "TEXT_MESSAGE_START"
+  ],
+  "stored_job_has_response": false,
+  "admission": {
+    "status": "admitted",
+    "refusal": null
+  },
+  "populated_unclassified_tables": []
+}
