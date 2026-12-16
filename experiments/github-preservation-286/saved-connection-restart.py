@@ -143,9 +143,9 @@ class WindowsSavedConnectionRestart(SavedConnectionRestart):
         self.assertNotIn(b"synthetic-app-secret", self.journal.path.read_bytes())
 
 
-def clean_native_targets(directory, owner):
+def clean_native_targets(directory, owner, *, journal_name="probe.sqlite"):
     """Remove only target UUIDs inventoried in this invocation's fresh journal."""
-    journal = directory / "probe.sqlite"
+    journal = directory / journal_name
     if not journal.is_file():
         return 0
     with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
