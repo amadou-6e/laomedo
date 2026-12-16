@@ -4,6 +4,7 @@ import asyncio
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from httpx2 import MockTransport, Response
@@ -34,11 +35,12 @@ from laomedo.integrations.langflow.execution.providers.history import (
 )
 from laomedo.integrations.langflow.execution.providers.models import ProviderWorkerCall
 from test_github.test_connections.fixtures import ConnectionVaultFixture
-from test_github.test_issues.provider import FakeGitHub
+from test_github.test_issues.provider import FakeGitHub as FakeIssues
+from test_github.test_pull_requests.provider import FakeGitHub as FakePullRequests
 
 
 async def capture_disconnected_github_history(test, plan, job_id):
-    """Capture a synthetic private Issue, disconnect, then prove a new read is refused."""
+    """Capture both private record types, then revoke access without deleting history."""
     root = test.fixture.root
     journal = GitHubConnectionJournal(root / "history-connections.sqlite")
     vault = ConnectionVaultFixture()
@@ -70,7 +72,9 @@ async def capture_disconnected_github_history(test, plan, job_id):
     record = await service.confirm(scope, UUID(staged["request_id"]), (456,))
     connection_id = UUID(record["id"])
     connected = journal.get(plan.profile_id, connection_id)
-    graph = {"nodes": [{"id": "issue-fixture"}], "edges": []}
+    kinds = ("issue", "pr")
+    vertices = {kind: f"{kind}-fixture" for kind in kinds}
+    graph = {"nodes": [{"id": vertex} for vertex in vertices.values()], "edges": []}
     authority = GitHubRunAuthority(service)
     run_plan = GraphRunPlan(
         profile_id=plan.profile_id,
@@ -80,24 +84,34 @@ async def capture_disconnected_github_history(test, plan, job_id):
         nodes=(),
         deadline=monotonic() + 60.0,
     )
-    selection = GitHubNodeSelection(
-        vertex_id="issue-fixture",
-        kind="issue",
-        connection_id=connection_id,
-        repository=connected.repositories[0],
-        number=1,
+    selections = tuple(
+        GitHubNodeSelection(
+            vertex_id=vertex,
+            kind=kind,
+            connection_id=connection_id,
+            repository=connected.repositories[0],
+            number=1,
+        )
+        for kind, vertex in vertices.items()
     )
     prepared = SimpleNamespace(
         plan=run_plan,
-        github_nodes=(selection,),
+        github_nodes=selections,
         job=SimpleNamespace(
             job_id=job_id,
             flow_id=plan.flow_id,
             graph=graph,
-            private_github=("issue-fixture",),
+            private_github=tuple(vertices.values()),
         ),
     )
-    provider = Mock(wraps=FakeGitHub())
+    issues, pull_requests = FakeIssues(), FakePullRequests()
+
+    def open_provider(request, timeout=15):
+        path = urlsplit(request.full_url).path
+        provider = pull_requests if "/pulls/" in path else issues
+        return provider.open(request, timeout=timeout)
+
+    provider = SimpleNamespace(open=Mock(side_effect=open_provider))
     access = GitHubNodeAccess(
         service,
         MediationStore(root / "history-effects.sqlite"),
@@ -125,18 +139,23 @@ async def capture_disconnected_github_history(test, plan, job_id):
         private_github=run,
         github_history=captured,
     )
-    call = ProviderWorkerCall(
-        request_id=1,
-        action="private_github",
-        vertex_id="issue-fixture",
-        body={"number": 1, "labels": [], "state": "open"},
-    )
+    calls = {
+        kind: ProviderWorkerCall(
+            request_id=index,
+            action="private_github",
+            vertex_id=vertices[kind],
+            body={"number": 1, "labels": [], "state": "open"},
+        )
+        for index, kind in enumerate(kinds, start=1)
+    }
     try:
         await run.open()
-        reply = await asyncio.to_thread(dispatcher.request, call)
-        test.assertEqual(reply.status, 200)
-        snapshot = reply.payload["issue"]
-        test.assertEqual(snapshot["body"], "Current issue body")
+        snapshots = {}
+        for kind, body in (("issue", "Current issue body"), ("pr", "Current PR body")):
+            reply = await asyncio.to_thread(dispatcher.request, calls[kind])
+            test.assertEqual(reply.status, 200)
+            snapshots[kind] = reply.payload[kind]
+            test.assertEqual(snapshots[kind]["body"], body)
         await captured.persist(completed=True)
         disconnected = await service.disconnect(
             scope, connection_id, connected.generation
@@ -145,13 +164,16 @@ async def capture_disconnected_github_history(test, plan, job_id):
         test.assertEqual(vault.values, {})
         provider_calls = provider.open.call_count
         test.assertGreater(provider_calls, 0)
-        denied = await asyncio.to_thread(
-            dispatcher.request, call.model_copy(update={"request_id": 2})
-        )
-        test.assertEqual(denied.status, 409)
-        test.assertNotIn(snapshot["body"], denied.model_dump_json())
+        for index, (kind, call) in enumerate(calls.items(), start=3):
+            denied = await asyncio.to_thread(
+                dispatcher.request, call.model_copy(update={"request_id": index})
+            )
+            test.assertEqual(denied.status, 409)
+            test.assertNotIn(snapshots[kind]["body"], denied.model_dump_json())
         test.assertEqual(provider.open.call_count, provider_calls)
+        test.assertEqual(issues.patch_count, 0)
+        test.assertEqual(pull_requests.writes, [])
     finally:
         run.close()
         await run.drain()
-    return captured, snapshot
+    return captured, snapshots

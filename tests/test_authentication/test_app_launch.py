@@ -415,7 +415,7 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                     ]
                 )
             with patch("langflow.services.deps.session_scope", sessions.begin):
-                captured, snapshot = await capture_disconnected_github_history(
+                captured, snapshots = await capture_disconnected_github_history(
                     self, plan, job_id
                 )
                 await captured.persist(completed=True)
@@ -474,11 +474,11 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(recorded.status_code, 200)
             self.assertEqual(recorded.headers["cache-control"], "no-store")
             self.assertEqual(recorded.json()["spans"][0]["outputs"], marker)
-            saved_issue = await client.get(f"{traces}/{captured.trace_id}")
-            self.assertEqual(saved_issue.status_code, 200)
-            self.assertEqual(
-                [span["outputs"] for span in saved_issue.json()["spans"]],
-                [{"issue": snapshot}],
+            saved_github = await client.get(f"{traces}/{captured.trace_id}")
+            self.assertEqual(saved_github.status_code, 200)
+            self.assertCountEqual(
+                [span["outputs"] for span in saved_github.json()["spans"]],
+                [{kind: snapshot} for kind, snapshot in snapshots.items()],
             )
             built = await client.get(builds, params=flow_filter)
             self.assertEqual(built.status_code, 200)
