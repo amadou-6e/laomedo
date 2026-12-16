@@ -236,6 +236,7 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
         from sqlmodel.ext.asyncio.session import AsyncSession
         from types import SimpleNamespace
         from unittest.mock import patch
+        from langflow.services.database.models.message.model import MessageTable
         from laomedo.agents.activity.models import CaptureIdentity
         from laomedo.agents.activity.store import ActivityStore
         from laomedo.integrations.langflow.execution.providers.history import (
@@ -333,6 +334,8 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.to_thread(self.fixture.stop)
         trace_id = uuid4()
         job_id = uuid4()
+        ownerless_job_id = uuid4()
+        history_text = "Synthetic saved message and run output"
         history = self.fixture.settings.state / "operations/flow.db"
         marker = {"text": "synthetic saved trace output"}
         with closing(sqlite3.connect(history)) as operations:
@@ -355,10 +358,29 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                    VALUES (?, '2026-01-01 12:00:00', 'output', 1, ?, ?)""",
                 (uuid4().hex, json.dumps(marker), UUID(flow_id).hex),
             )
-            operations.execute(
-                """INSERT INTO job (job_id, flow_id, user_id, status, created_timestamp)
-                   VALUES (?, ?, ?, 'completed', '2026-01-01 12:00:00')""",
-                (job_id.hex, UUID(flow_id).hex, UUID(profile_id).hex),
+            result = {
+                "outputs": [
+                    {
+                        "component_id": "output",
+                        "type": "text",
+                        "status": "completed",
+                        "content": history_text,
+                    }
+                ]
+            }
+            operations.executemany(
+                """INSERT INTO job (job_id, flow_id, user_id, status, created_timestamp,
+                                   type, result)
+                   VALUES (?, ?, ?, 'completed', '2026-01-01 12:00:00', 'workflow', ?)""",
+                [
+                    (
+                        job_id.hex,
+                        UUID(flow_id).hex,
+                        UUID(profile_id).hex,
+                        json.dumps(result),
+                    ),
+                    (ownerless_job_id.hex, UUID(flow_id).hex, None, json.dumps(result)),
+                ],
             )
             operations.commit()
         plan = SimpleNamespace(profile_id=UUID(profile_id), flow_id=UUID(flow_id))
@@ -392,6 +414,25 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                 identity_engine=identity.sync_engine,
                 operational_engine=operations.sync_engine,
             )
+            async with sessions.begin() as session:
+                session.add_all(
+                    [
+                        MessageTable(
+                            flow_id=UUID(flow_id),
+                            user_id=message_owner,
+                            text=message_text,
+                            sender="Machine",
+                            sender_name="Fixture",
+                            session_id=message_session,
+                            files=[],
+                        )
+                        for message_owner, message_text, message_session in (
+                            (None, history_text, "fixture / old"),
+                            (UUID(profile_id), "Internal response", "agentic_fixture"),
+                            (uuid4(), "Other explicit principal", "foreign"),
+                        )
+                    ]
+                )
             with patch("langflow.services.deps.session_scope", sessions.begin):
                 await captured.persist(completed=True)
                 await captured.persist(completed=True)
@@ -412,9 +453,17 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             detail = f"{traces}/{trace_id}"
             self.assertIn((await client.get(traces)).status_code, {401, 403})
             builds = "/api/v1/monitor/builds"
+            messages = "/api/v1/monitor/messages"
+            message_sessions = messages + "/sessions"
+            workflows = "/api/v2/workflows"
+            job_filter = {"job_id": str(job_id)}
             flow_filter = {"flow_id": flow_id}
             anonymous_builds = await client.get(builds, params=flow_filter)
             self.assertIn(anonymous_builds.status_code, {401, 403})
+            self.assertIn((await client.get(messages)).status_code, {401, 403})
+            self.assertIn(
+                (await client.get(workflows, params=job_filter)).status_code, {401, 403}
+            )
             self.assertEqual(
                 (
                     await client.post(
@@ -454,6 +503,29 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(built.json()["vertex_builds"]["output"][0]["data"], marker)
             deletion = await client.delete(builds, params=flow_filter)
             self.assertIn(deletion.status_code, {404, 405})
+            sessions_result = await client.get(message_sessions, params=flow_filter)
+            self.assertEqual(sessions_result.json(), ["fixture / old"])
+            history_messages = await client.get(
+                messages,
+                params={**flow_filter, "session_id": "fixture%20%2F%20old", "limit": 1},
+            )
+            self.assertEqual(history_messages.status_code, 200)
+            self.assertEqual(history_messages.headers["cache-control"], "no-store")
+            self.assertEqual(
+                [item["text"] for item in history_messages.json()], [history_text]
+            )
+            job = await client.get(workflows, params=job_filter)
+            self.assertEqual(job.status_code, 200)
+            self.assertEqual(job.headers["cache-control"], "no-store")
+            self.assertEqual(job.json()["outputs"]["output"]["content"], history_text)
+            self.assertEqual(
+                (
+                    await client.get(
+                        workflows, params={"job_id": str(ownerless_job_id)}
+                    )
+                ).status_code,
+                404,
+            )
         async with httpx.AsyncClient(
             base_url=self.fixture.origin,
             trust_env=False,
@@ -484,6 +556,14 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             built = await client.get(builds, params=flow_filter)
             self.assertEqual(built.status_code, 200)
             self.assertEqual(built.json(), {"vertex_builds": {}})
+            for path in (messages, message_sessions):
+                for params in ({}, flow_filter):
+                    denied = await client.get(path, params=params)
+                    self.assertEqual(denied.status_code, 200)
+                    self.assertEqual(denied.json(), [])
+            self.assertEqual(
+                (await client.get(workflows, params=job_filter)).status_code, 404
+            )
         await asyncio.to_thread(self.fixture.stop)
         retained = history.with_name("retained-history.db")
         self.assertTrue(history.resolve().is_relative_to(self.fixture.root.resolve()))

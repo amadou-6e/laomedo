@@ -200,6 +200,9 @@ class ProviderBrowserRoutes:
         from langflow.api.v1.folders import router as folders
         from langflow.api.v1.projects import read_projects, read_project
         from langflow.api.v1.traces import get_trace, get_traces
+        from laomedo.integrations.langflow.authentication.history import (
+            ProviderHistoryReads,
+        )
         from langflow.services.database.models.folder.model import (
             FolderListRead,
             FolderReadWithFlows,
@@ -261,9 +264,14 @@ class ProviderBrowserRoutes:
             methods=["GET"],
             response_model=FolderWithPaginatedFlows | FolderReadWithFlows,
         )
+        history = ProviderHistoryReads()
         for path, handler in (
             ("/api/v1/monitor/traces", get_traces),
             ("/api/v1/monitor/traces/{trace_id}", get_trace),
+            ("/api/v1/monitor/builds", self.read_builds),
+            ("/api/v1/monitor/messages", history.messages),
+            ("/api/v1/monitor/messages/sessions", history.message_sessions),
+            ("/api/v2/workflows", history.workflow_status),
         ):
             app.add_api_route(
                 path,
@@ -271,12 +279,6 @@ class ProviderBrowserRoutes:
                 methods=["GET"],
                 dependencies=[Depends(self.admit_history_read)],
             )
-        app.add_api_route(
-            "/api/v1/monitor/builds",
-            self.read_builds,
-            methods=["GET"],
-            dependencies=[Depends(self.admit_history_read)],
-        )
 
     def install_fallback(self, app):
         """Install only after every trusted API and before the SPA catch-all."""

@@ -29,6 +29,13 @@ return uncached responses. Trace deletion is unavailable.
 Saved vertex build reads use that same browser admission and the native
 owner-filtered build query. The response retains the native canvas shape.
 Requests for another profile's flow return an empty build map.
+`ProviderHistoryReads` also serves private message pages, session names and
+workflow job status. `messages` and `message_sessions` require the owning flow
+and honor explicit message ownership when present. Message paging and wire
+rendering use the native conventions. `workflow_status` requires both job and
+flow ownership, renders stored output events, and never reconstructs a graph
+from saved code. Legacy build results remain available through the
+owner-scoped build read. Jobs without an established owner stay private.
 Project mutation and project authentication settings remain unavailable. Both
 database files are excluded from declared public roots and Agent mounts. This
 composition does not itself select a normal launcher or migrate an existing
