@@ -34,8 +34,11 @@ class AssistantFrontendModulesTests(unittest.TestCase):
             apply(checkout, source)
             logout = (
                 frontend / "controllers/API/queries/auth/use-post-logout.ts"
-            ).read_text()
-            self.assertIn("await lockAssistant();\n    if (autoLogin &&", logout)
+            ).read_text(encoding="utf-8")
+            self.assertIn(
+                "    await lockAssistant();\n    if (autoLogin && !(await profileMode().catch(() => true))) {",
+                logout,
+            )
             destination = frontend / "components/laomedoAssistant"
             for path in (source / "assistant").rglob("*"):
                 if not path.is_file() or path.name == "README.md":

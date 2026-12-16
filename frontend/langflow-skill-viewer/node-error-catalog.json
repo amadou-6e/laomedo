@@ -1,4 +1,6 @@
 {
+  "local_skill_source_required": {"title": "Choose a local folder", "description": "This Skill node uses files from a local folder.", "recovery": "Choose a local folder, or use a GitHub Skill node for a repository."},
+  "repository_skill_source_required": {"title": "Choose a repository", "description": "This Skill node needs a supported repository URL.", "recovery": "Enter a GitHub or public GitLab HTTPS repository URL, or use a Local Skill node for a folder."},
   "provider_account_mismatch": {"title": "Different account selected", "description": "You signed in to a different account. Your saved connection has not changed.", "recovery": "Add this account as a new connection to use it in Laomedo."},
   "provider_session_required": {"title": "Sign in to continue", "description": "Your local session has ended. Your saved provider connections are kept.", "recovery": "Sign in to your local profile again."},
   "provider_connection_limit": {"title": "Connection limit reached", "description": "This profile has reached its saved connection limit.", "recovery": "Remove a connection you no longer use before adding another."},
@@ -11,6 +13,10 @@
   "provider_connection_disconnecting": {"title": "Connection is disconnecting", "description": "New work is blocked while this connection is removed.", "recovery": "Choose another connection or check cleanup in Settings > Providers."},
   "provider_runner_unavailable": {"title": "Runner unavailable", "description": "The local runtime could not start for this connection.", "recovery": "Check the local runner setup, then refresh. Your account stays connected."},
   "provider_method_unavailable": {"title": "Provider unavailable", "description": "This connection method is not available yet.", "recovery": "Use an available provider connection."},
+  "opencode_go_usage_authentication_failed": {"title": "Could not check Go limits", "description": "OpenCode did not accept this key.", "recovery": "Update the key in Manage accounts. Your saved connection has not changed."},
+  "opencode_go_usage_not_entitled": {"title": "Go subscription limits unavailable", "description": "This key cannot access Go subscription limits.", "recovery": "In OpenCode Console, check that this key belongs to an active Go subscription. If needed, update the key in Manage accounts. Your saved connection has not changed."},
+  "opencode_go_usage_rate_limited": {"title": "Could not check Go limits", "description": "OpenCode is limiting usage checks.", "recovery": "Try again later. Your saved connection has not changed."},
+  "provider_subscription_limits_unavailable": {"title": "Could not check subscription limits", "description": "Your provider did not return usable subscription limits.", "recovery": "Try refreshing later. Your saved connection has not changed."},
   "provider_confirmation_changed": {"title": "Active work changed", "description": "More work started after this confirmation was opened.", "recovery": "Review the updated run count before disconnecting."},
   "provider_cleanup_unconfirmed": {"title": "Check connection", "description": "We could not confirm that this connection was removed.", "recovery": "Refresh to check its status. Retry cleanup if it is still needed."},
   "provider_save_unconfirmed": {"title": "Check connection", "description": "We could not confirm whether your connection was saved.", "recovery": "Refresh to check before trying again."},

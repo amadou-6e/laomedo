@@ -13,10 +13,9 @@ import NodeInputField from "../NodeInputField";
 import { findPrimaryInput } from "./utils";
 import AgentAdvancedControls, { advancedAgentFields, isAgentControlHidden } from "./AgentAdvancedControls";
 import { advancedSkillFields, isConnectedSkillSetting, isGitHubSkillNode, isSkillControlHidden, isSkillNode, skillFieldInfo, skillSourceError, SKILL_SOURCE_ERROR_CODE } from "./SkillNodeControls";
-import { isPRNode, isPRControlHidden, isVisiblePRState, prFieldRank, prFeedback, PR_DISCOVERY_ERROR_CODE } from "./PRNodeControls";
+import { isPRControlHidden, isVisiblePRState, prFieldRank, prFeedback, PR_DISCOVERY_ERROR_CODE } from "./PRNodeControls";
 import NodeErrorNotice from "@/components/laomedoErrors/NodeErrorNotice";
 import PrivateSkillControls, { SkillSourceSuggestions } from "@/modals/skillFilesModal/private/PrivateSkillControls";
-import PRAccountControls from "@/modals/github/pull_requests/PRAccountControls";
 
 const RenderInputParameters = ({
   data,
@@ -132,8 +131,7 @@ const RenderInputParameters = ({
 
       return (
         <Fragment key={memoizedKey}>
-        {showNode && isPRNode(data) && templateField === "repository_url" && <PRAccountControls data={data} mode="account" />}
-        {showNode && isPRNode(data) && templateField === "pr_choice" && data.node?.template?.github_connection?.value ? <PRAccountControls data={data} mode="selector" /> : showNode && ((isSkillNode(data) && templateField === "source") || (isPRNode(data) && templateField === "repository_url")) && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} fieldName={templateField} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
+        {showNode && isSkillNode(data) && templateField === "source" && !(displayHandleMap.get(templateField) ?? false) && !template.load_from_db && !nativeSource ? <SkillSourceSuggestions data={data} onUseVariable={() => setNativeSource(true)} /> : <NodeInputField
           lastInput={
             !(shownOutputs.length > 0 || showHiddenOutputs || (!advanced && advancedFields.length > 0)) &&
             idx === fields.length - 1

@@ -104,7 +104,7 @@ class AppProvisioningTests(unittest.IsolatedAsyncioTestCase):
         manifest = await self.provisioner.begin(self.scope)
         self.assertEqual(
             manifest["manifest"]["default_permissions"],
-            {"contents": "read", "metadata": "read", "pull_requests": "write"},
+            {"contents": "read", "metadata": "read"},
         )
         self.assertFalse(manifest["manifest"]["hook_attributes"]["active"])
         self.assertFalse(manifest["manifest"]["public"])
