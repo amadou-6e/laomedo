@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chat import graph_data
 
 
-async def run(database):
+async def run(database, session_id):
     from fastapi import BackgroundTasks
     from langflow.api.v2.workflow import (
         build_stream_response,
@@ -52,7 +52,12 @@ async def run(database):
         saved = await resolve_flow_for_execution(str(flow_id), actor)
         background_tasks = BackgroundTasks()
         result = build_stream_response(
-            ParsedWorkflowRun(flow_id=str(flow_id), input_value=marker, mode="stream"),
+            ParsedWorkflowRun(
+                flow_id=str(flow_id),
+                input_value=marker,
+                mode="stream",
+                session_id=session_id,
+            ),
             saved,
             actor,
             stream_protocol="agui",
@@ -147,6 +152,7 @@ def observation(database, job_id, flow_id):
 
 
 if __name__ == "__main__":
+    session_id = sys.argv[3] if len(sys.argv) == 4 else None
     launch_dir = Path.cwd()
     with TemporaryDirectory(prefix="laomedo-native-chat-stream-") as temp:
         root = Path(temp).resolve()
@@ -162,8 +168,8 @@ if __name__ == "__main__":
             HF_HUB_OFFLINE="1",
         )
         try:
-            evidence = asyncio.run(run(database))
-            if len(sys.argv) == 3:
+            evidence = asyncio.run(run(database, session_id))
+            if len(sys.argv) in (3, 4):
                 sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
                 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
                     NativeInstallationInspection,

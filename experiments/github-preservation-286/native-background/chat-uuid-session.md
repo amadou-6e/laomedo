@@ -15,3 +15,14 @@ two transactions, a trace and two spans. No populated table was unclassified.
 No model or GitHub call was made. The receipts contain only aggregate counts,
 event kinds, key names and admission results. The production preparation test
 also checks the AG-UI history alongside the existing native cases.
+
+## Live AG-UI stream
+
+Run `chat-stream.py` with the inspector directory, synthetic capture path and
+an explicit synthetic UUID, such as `d7d660f2-4c54-4112-aaf0-ca4e82253d15`.
+The baseline completed but the inspector refused its spans and transactions.
+The freshly installed `73b094a1aa0fe83348e8db5a0a69d7b0acc2e2f8` inspector
+admitted the newly generated history, including its two owner-bound messages.
+The native stream stores no vertex builds, durable events or terminal output
+in this mode. See `chat-stream-uuid-session-observation.json` for the aggregate
+baseline and final receipt.

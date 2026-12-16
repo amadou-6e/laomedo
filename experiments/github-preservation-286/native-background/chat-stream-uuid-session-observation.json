@@ -1,0 +1,47 @@
+{
+  "pin": "fec71dca901949c09ed4d63315804337cd2eb13d",
+  "baseline": {
+    "revision": "51069b586faa0ee3304e8e8575035fae42e8d328",
+    "admission": {
+      "status": "refused",
+      "refusal": "secret_configuration_unclassified"
+    },
+    "unclassified": [
+      "span",
+      "transaction"
+    ],
+    "counts": {
+      "flow": 1,
+      "job": 1,
+      "job_events": 0,
+      "message": 2,
+      "span": 2,
+      "trace": 1,
+      "transaction": 2,
+      "vertex_build": 0,
+      "execution_signals": 0,
+      "job_checkpoints": 0
+    }
+  },
+  "verified": {
+    "revision": "73b094a1aa0fe83348e8db5a0a69d7b0acc2e2f8",
+    "wheel_sha256": "05d82b8d9e3cb5d67924cdb697d957ca9e108ae69d5aff6be6638115f1b28468",
+    "admission": {
+      "status": "admitted",
+      "refusal": null
+    },
+    "unclassified": [],
+    "counts": {
+      "flow": 1,
+      "job": 1,
+      "job_events": 0,
+      "message": 2,
+      "span": 2,
+      "trace": 1,
+      "transaction": 2,
+      "vertex_build": 0,
+      "execution_signals": 0,
+      "job_checkpoints": 0
+    }
+  }
+}
