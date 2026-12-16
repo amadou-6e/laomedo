@@ -75,6 +75,17 @@ class NativeInstallationInspection(InstallationInspection):
             "name status start_time end_time total_latency_ms total_tokens flow_id "
             "session_id id"
         ),
+        "span": (
+            "name span_type status start_time end_time latency_ms inputs outputs "
+            "error span_kind attributes id trace_id parent_span_id"
+        ),
+        "vertex_build": (
+            "timestamp id data artifacts params build_id flow_id valid job_id"
+        ),
+        "job": (
+            "job_id flow_id status created_timestamp finished_timestamp type user_id "
+            "asset_id asset_type dedupe_key job_metadata result error"
+        ),
         "message": (
             "timestamp sender sender_name session_id text id flow_id files error "
             "edit properties category content_blocks context_id session_metadata "
@@ -195,7 +206,113 @@ class NativeInstallationInspection(InstallationInspection):
                     self._invalid_json("a2a_card_overrides", "json({field}) = '{{}}'"),
                 )
             )
+        guards.extend(self._history_guards(table))
         return " OR ".join(f"({guard})" for guard in guards)
+
+    def _history_guards(self, table: str) -> tuple[str, ...]:
+        """Validate native terminal history without selecting any content."""
+        empty_object = "json({field}) = '{{}}'"
+        text_only = (
+            "json_type({field}) = 'object' AND NOT EXISTS ("
+            "SELECT 1 FROM json_each({field}) GROUP BY key "
+            "HAVING key NOT IN ('input','input_value','output','text','text_input','text_output') "
+            "OR count(*) <> 1 OR min(type) <> 'text')"
+        )
+        if table == "span":
+            return (
+                "error IS NOT NULL",
+                "NOT EXISTS (SELECT 1 FROM trace JOIN flow ON flow.id = trace.flow_id "
+                "WHERE trace.id = span.trace_id AND flow.user_id IS NOT NULL)",
+                "parent_span_id IS NOT NULL AND NOT EXISTS ("
+                "SELECT 1 FROM span AS parent WHERE parent.id = span.parent_span_id "
+                "AND parent.trace_id = span.trace_id AND parent.id <> span.id)",
+                self._invalid_json("inputs", text_only),
+                self._invalid_json("outputs", text_only),
+                self._invalid_json(
+                    "attributes",
+                    "json_type({field}) = 'object' AND NOT EXISTS ("
+                    "SELECT 1 FROM json_each({field}) GROUP BY key "
+                    "HAVING key NOT IN ('gen_ai.usage.input_tokens','gen_ai.usage.output_tokens') "
+                    "OR count(*) <> 1 OR min(type) <> 'integer' OR min(atom) < 0)",
+                ),
+            )
+        if table == "vertex_build":
+            return (
+                "params IS NOT NULL",
+                "NOT EXISTS (SELECT 1 FROM flow WHERE flow.id = vertex_build.flow_id "
+                "AND flow.user_id IS NOT NULL)",
+                "job_id IS NOT NULL AND NOT EXISTS ("
+                "SELECT 1 FROM job WHERE job.job_id = vertex_build.job_id "
+                "AND job.flow_id = vertex_build.flow_id)",
+                self._invalid_json("data", text_only),
+                self._invalid_json("artifacts", empty_object),
+            )
+        if table == "job":
+            return (
+                "type IS NOT 'workflow' OR status NOT IN "
+                "('completed','cancelled','failed','timed_out')",
+                "asset_id IS NOT NULL OR asset_type IS NOT NULL OR dedupe_key IS NOT NULL",
+                "NOT EXISTS (SELECT 1 FROM flow WHERE flow.id = job.flow_id "
+                "AND flow.user_id = job.user_id)",
+                self._invalid_json("job_metadata", self._job_trace_metadata()),
+                self._invalid_json("error", empty_object),
+                self._invalid_json("result", self._completed_text_outputs()),
+            )
+        return ()
+
+    @staticmethod
+    def _job_trace_metadata() -> str:
+        """Recognize the pinned writer's W3C trace context without arbitrary headers."""
+        return (
+            "json_type({field}) = 'object' AND NOT EXISTS ("
+            "SELECT 1 FROM json_each({field}) GROUP BY key "
+            "HAVING key <> 'otel_traceparent' OR count(*) <> 1 OR min(type) <> 'text' "
+            "OR length(min(atom)) <> 55 OR substr(min(atom),1,3) <> '00-' "
+            "OR substr(min(atom),36,1) <> '-' OR substr(min(atom),53,1) <> '-' "
+            "OR length(replace(min(atom),'-','')) <> 52 "
+            "OR min(atom) GLOB '*[^0-9a-f-]*')"
+        )
+
+    @staticmethod
+    def _completed_text_outputs() -> str:
+        """Match durable native text events, never arbitrary job request metadata."""
+        return """
+            job.status = 'completed' AND json_type({field}) = 'object'
+            AND json_type({field}, '$.outputs') = 'array'
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each({field}) GROUP BY key
+                HAVING key NOT IN ('status', 'outputs') OR count(*) <> 1
+                    OR (key = 'status' AND (min(type) <> 'text' OR min(atom) <> 'completed'))
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each({field}, '$.outputs') AS event
+                WHERE CASE WHEN event.type <> 'object' THEN 1 ELSE
+                    json_type(event.value, '$.component_id') IS NOT 'text'
+                    OR length(json_extract(event.value, '$.component_id')) = 0
+                    OR json_extract(event.value, '$.type') IS NOT 'text'
+                        AND json_extract(event.value, '$.type') IS NOT 'message'
+                    OR json_extract(event.value, '$.status') IS NOT 'completed'
+                    OR json_type(event.value, '$.content') IS NOT 'text'
+                    OR EXISTS (
+                        SELECT 1 FROM json_each(event.value) GROUP BY key
+                        HAVING key NOT IN ('component_id','type','status','display_name','content','metadata')
+                            OR count(*) <> 1
+                            OR (key = 'display_name' AND min(type) NOT IN ('text','null'))
+                            OR (key = 'metadata' AND CASE min(type)
+                                WHEN 'null' THEN 0
+                                WHEN 'object' THEN json(min(value)) <> '{{}}' AND (
+                                    json_type(min(value), '$.component_type') IS NOT 'text'
+                                    OR json_extract(min(value), '$.component_type')
+                                        NOT IN ('TextOutput','ChatOutput')
+                                    OR json(min(value)) <> json_object(
+                                        'component_type', json_extract(min(value), '$.component_type')
+                                    )
+                                )
+                                ELSE 1 END)
+                    )
+                END
+            )
+        """
 
     def _invalid_json(self, column: str, valid_shape: str) -> str:
         """Allow absent values and evaluate JSON predicates only on valid TEXT."""
@@ -203,6 +320,7 @@ class NativeInstallationInspection(InstallationInspection):
         return (
             f"CASE WHEN {field} IS NULL THEN 0 "
             f"WHEN typeof({field}) <> 'text' OR NOT json_valid({field}) THEN 1 "
+            f"WHEN instr({field}, char(0)) OR instr({field}, '\\u0000') THEN 1 "
             f"WHEN json_type({field}) = 'null' OR ({valid_shape.format(field=field)}) "
             "THEN 0 ELSE 1 END"
         )

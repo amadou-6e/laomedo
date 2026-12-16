@@ -576,3 +576,82 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.inspector.inspect(self.connection).refusal,
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
+
+    def _insert_terminal_history(self):
+        self.connection.executescript(
+            """INSERT INTO trace (id,name,flow_id,status,start_time,total_latency_ms,total_tokens)
+                VALUES ('trace','Fixture','flow','ok','2026-01-01',7,2);
+            INSERT INTO span (id,name,trace_id,span_type,status,start_time,latency_ms,
+                              span_kind,inputs,outputs,attributes)
+                VALUES ('span','Text','trace','chain','ok','2026-01-01',7,'INTERNAL',
+                        '{"input_value":"past input"}','{"text":"past output"}',
+                        '{"gen_ai.usage.output_tokens":2}');
+            INSERT INTO job (job_id,flow_id,user_id,type,status,created_timestamp,
+                             job_metadata,result)
+                VALUES ('job','flow','owner','workflow','completed','2026-01-01',
+                        '{"otel_traceparent":"00-1234567890abcdef1234567890abcdef-1234567890abcdef-01"}',
+                        '{"status":"completed","outputs":[{"component_id":"text","type":"text",
+                          "status":"completed","content":"past output","display_name":"Text Output",
+                          "metadata":{"component_type":"TextOutput"}}]}');
+            INSERT INTO vertex_build (build_id,id,flow_id,job_id,timestamp,valid,data)
+                VALUES ('build','text','flow','job','2026-01-01',1,'{"text":"past output"}');"""
+        )
+
+    def test_admits_data_only_terminal_history(self):
+        self._insert_terminal_history()
+        self.connection.execute("PRAGMA query_only=ON")
+        report = self.inspector.inspect(self.connection)
+        self.assertEqual(report.status, "admitted")
+        counts = {table.name: table.rows for table in report.tables}
+        self.assertEqual(
+            [counts[name] for name in ("job", "span", "vertex_build")], [1, 1, 1]
+        )
+        self.assertNotIn("past output", report.model_dump_json())
+
+    def test_refuses_ambiguous_or_unclassified_terminal_history(self):
+        self._insert_terminal_history()
+        for table, field, value in (
+            ("job", "status", "suspended"),
+            ("job", "user_id", None),
+            ("job", "user_id", "foreign-owner"),
+            ("job", "job_metadata", '{"request":{"globals":{"fixture":"secret"}}}'),
+            ("job", "job_metadata", '{"otel_traceparent":"unrecognized"}'),
+            ("job", "result", '{"outputs":[42]}'),
+            (
+                "job",
+                "result",
+                '{"outputs":[{"component_id":"n","type":"text","status":"completed","content":"a","metadata":"bad"}]}',
+            ),
+            (
+                "job",
+                "result",
+                '{"outputs":[{"component_id":"n","type":"text","status":"completed","content":"a","content":"b"}]}',
+            ),
+            (
+                "job",
+                "result",
+                '{"outputs":[{"component_id":"n","type":"text","status":"completed","content":"a","metadata":{"token":"fixture"}}]}',
+            ),
+            (
+                "job",
+                "result",
+                '{"outputs":[{"component_id":"n","type":"text","status":"completed","content":"a","content\u0000extra":"b"}]}',
+            ),
+            ("span", "inputs", '{"provider_config":{"token":"fixture"}}'),
+            ("span", "outputs", '{"text":{"secret":"fixture"}}'),
+            ("span", "attributes", '{"gen_ai.usage.output_tokens":-1}'),
+            ("vertex_build", "params", "{'credential': 'fixture'}"),
+            ("vertex_build", "flow_id", "different-flow"),
+            ("vertex_build", "job_id", "missing-job"),
+        ):
+            with self.subTest(table=table, field=field):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(f"UPDATE {table} SET {field} = ?", (value,))
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")

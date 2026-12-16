@@ -247,6 +247,42 @@ class DatabasePreparationTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows maintenance preparation")
     def test_operator_stages_backup_without_replacing_installed_state(self):
         database = self._install_legacy_fixture()
+        history = (
+            '{ "status": "completed", "outputs": [{ "component_id": "text", '
+            '"type": "text", "status": "completed", "content": "past output", '
+            '"metadata": { "component_type": "TextOutput" } }] }'
+        )
+        text_output = '{ "text": "past output" }'
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                "INSERT INTO user(id,username,password,store_api_key,is_active,"
+                "is_superuser,create_at,updated_at) "
+                "VALUES ('owner','fixture-user','fixture-pin-hash','fixture-key',"
+                "1,0,'2026-01-01','2026-01-01')"
+            )
+            connection.execute(
+                "INSERT INTO flow(id,name,user_id) VALUES ('flow','Flow','owner')"
+            )
+            connection.execute(
+                "INSERT INTO job(job_id,flow_id,user_id,type,status,created_timestamp,result) "
+                "VALUES ('job','flow','owner','workflow','completed','2026-01-01',?)",
+                (history,),
+            )
+            connection.execute(
+                "INSERT INTO trace(id,name,flow_id,status,start_time,total_latency_ms,total_tokens) "
+                "VALUES ('trace','Trace','flow','ok','2026-01-01',5,0)"
+            )
+            connection.execute(
+                "INSERT INTO span(id,name,trace_id,span_type,status,start_time,latency_ms,"
+                "span_kind,outputs) "
+                "VALUES ('span','Text','trace','chain','ok','2026-01-01',5,'INTERNAL',?)",
+                (text_output,),
+            )
+            connection.execute(
+                "INSERT INTO vertex_build(build_id,id,flow_id,job_id,timestamp,valid,data) "
+                "VALUES ('build','text','flow','job','2026-01-01',1,?)",
+                (text_output,),
+            )
         protected = (
             database,
             database.with_name("secret_key"),
@@ -260,6 +296,26 @@ class DatabasePreparationTests(unittest.TestCase):
         self.assertEqual((self.operation / BACKUP_NAME).read_bytes(), before[database])
         self.assertTrue((self.operation / IDENTITY_STAGE_NAME).is_file())
         self.assertTrue((self.operation / OPERATIONS_STAGE_NAME).is_file())
+        with closing(sqlite3.connect(self.operation / OPERATIONS_STAGE_NAME)) as staged:
+            self.assertEqual(
+                staged.execute("SELECT job_id,user_id,result FROM job").fetchall(),
+                [("job", "owner", history)],
+            )
+            self.assertEqual(
+                staged.execute("SELECT id,trace_id,outputs FROM span").fetchall(),
+                [("span", "trace", text_output)],
+            )
+            self.assertEqual(
+                staged.execute(
+                    "SELECT build_id,job_id,data FROM vertex_build"
+                ).fetchall(),
+                [("build", "job", text_output)],
+            )
+        with closing(sqlite3.connect(self.operation / IDENTITY_STAGE_NAME)) as staged:
+            for table in ("job", "span", "vertex_build"):
+                self.assertEqual(
+                    staged.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,)
+                )
         manifest = PreparedDatabases.model_validate_json(
             (self.operation / PREPARATION_MANIFEST_NAME).read_bytes()
         )

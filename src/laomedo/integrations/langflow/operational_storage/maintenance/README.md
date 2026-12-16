@@ -377,7 +377,13 @@ and provider credentials are retained without decryption or retrieval.
 The operational rules currently cover folders with empty authentication,
 private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
 and pinned Local Skill nodes, trace summaries, and native messages with
-display properties and grouped text, reasoning or usage history. Known
+display properties and grouped text, reasoning or usage history. Finished
+workflow jobs can retain native text output captures and trace correlation.
+Spans can retain typed text fields and token counts. Vertex builds can retain
+data-free records and text results without executable parameters or artifacts.
+The history rules verify that jobs and builds belong to the owning flow and that
+parent spans belong to the same trace. Unknown structured history and resumable
+jobs require a separate policy. Known
 message history is retained byte-for-byte. The content policy classifies the
 stored structure inside SQLite and returns counts. Tool input/output and
 other unclassified blocks still refuse. For graphs,
