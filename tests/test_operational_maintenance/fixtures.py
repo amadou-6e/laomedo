@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+_TEXT_VARIANTS = {"text", "agui-text", "text-pruned", "agui-text-pruned"}
+
 
 def _insert_native_flow(connection, owner, flow_id, vertices, input_text, *, variant):
     """Associate the native record identities with their pinned graph."""
@@ -14,7 +16,7 @@ def _insert_native_flow(connection, owner, flow_id, vertices, input_text, *, var
         .read_bytes()
     )
     source, target = vertices
-    chat = variant not in ("text", "agui-text")
+    chat = variant not in _TEXT_VARIANTS
     source_kind, sink_kind, result = (
         ("ChatInput", "ChatOutput", "message")
         if chat
@@ -76,6 +78,8 @@ def _native_history(variant):
         "agui-chat-pruned": "native_agui_chat_pruned_history.json",
         "chat-pruned": "native_langflow_chat_pruned_history.json",
         "agui-text": "native_agui_text_history.json",
+        "agui-text-pruned": "native_agui_text_pruned_history.json",
+        "text-pruned": "native_langflow_text_pruned_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
         "streamed-chat-session": "native_streamed_chat_session_history.json",
     }[variant]
@@ -135,7 +139,7 @@ def insert_native_history(connection, owner, *, variant="text"):
     vertices = list(dict.fromkeys(row["vertex_id"] for row in history["transaction"]))
     input_text = (
         json.loads(history["transaction"][0]["inputs"])["input_value"]
-        if variant in ("text", "agui-text")
+        if variant in _TEXT_VARIANTS
         else "Saved chat template text"
     )
     _insert_native_flow(

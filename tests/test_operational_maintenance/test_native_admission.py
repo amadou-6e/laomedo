@@ -1132,6 +1132,34 @@ class NativeInstallationInspectionTests(unittest.TestCase):
             InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
         )
 
+    def test_admits_pruned_text_builds_only_when_they_match_the_terminal_result(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        for variant in ("agui-text-pruned", "text-pruned"):
+            with self.subTest(variant=variant):
+                rows = insert_native_history(self.connection, "owner", variant=variant)
+                job_id = rows["job"][0]["job_id"]
+                self.assertNotIn(
+                    job_id, {build["job_id"] for build in rows["vertex_build"]}
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).status, "admitted"
+                )
+                self.connection.execute("SAVEPOINT terminal_result")
+                try:
+                    self.connection.execute(
+                        "UPDATE job SET result = json_set(result, '$.outputs[0].content', 'another run') "
+                        "WHERE job_id = ?",
+                        (job_id,),
+                    )
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO terminal_result")
+                    self.connection.execute("RELEASE terminal_result")
+
     def test_requires_consistent_explicit_background_chat_session(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")

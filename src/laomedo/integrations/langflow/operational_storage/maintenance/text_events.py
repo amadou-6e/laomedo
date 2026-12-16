@@ -19,14 +19,14 @@ class NativeTextEvents:
             json_type({{field}}) = 'object'
             AND EXISTS (
                 SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
-                JOIN chat_build_evidence AS source ON source.job_id = job.job_id AND source.flow_id = flow.id
-                JOIN chat_build_evidence AS sink ON sink.job_id = job.job_id AND sink.flow_id = flow.id
+                JOIN background_build_evidence AS source ON source.job_id = job.job_id AND source.flow_id = flow.id
+                JOIN background_build_evidence AS sink ON sink.job_id = job.job_id AND sink.flow_id = flow.id
                 WHERE job.job_id = job_events.job_id AND job.status = 'completed' AND job.type = 'workflow'
                 AND job.finished_timestamp IS NOT NULL AND source.valid = 1 AND sink.valid = 1
                 AND (({source_kind}) = 'TextInput' AND ({sink_kind}) = 'TextOutput'
                      OR {chat} AND ({sink_kind}) = 'ChatOutput'
                                 AND json_type({metadata}, '$.request.persist_messages') = 'true')
-                AND (SELECT count(*) FROM chat_build_evidence AS related WHERE related.job_id = job.job_id) = 2
+                AND (SELECT count(*) FROM background_build_evidence AS related WHERE related.job_id = job.job_id) = 2
                 AND json_array_length({graph}, '$.nodes') = 2
                 AND json_array_length({graph}, '$.edges') = 1
                 AND json_extract({graph}, '$.edges[0].source') = source.id

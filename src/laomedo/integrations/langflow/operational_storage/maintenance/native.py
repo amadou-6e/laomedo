@@ -195,7 +195,7 @@ class NativeInstallationInspection(InstallationInspection):
                 ("laomedo_verified_chat_build", 8, build.accepts_chat),
             )
         else:
-            query = f"WITH chat_build_evidence AS MATERIALIZED ({self._chat_build_evidence()}) {query}"
+            query = f"WITH background_build_evidence AS MATERIALIZED ({self._background_build_evidence()}) {query}"
             functions = (
                 (
                     "laomedo_verified_chat_event_build",
@@ -203,6 +203,12 @@ class NativeInstallationInspection(InstallationInspection):
                     build.accepts_chat_event_build,
                 ),
                 ("laomedo_verified_chat_build", 8, build.accepts_chat),
+                (
+                    "laomedo_verified_text_event_build",
+                    4,
+                    build.accepts_text_event_build,
+                ),
+                ("laomedo_verified_text_build", 6, build.accepts),
             )
             if table == "span":
                 functions += (
@@ -390,38 +396,37 @@ class NativeInstallationInspection(InstallationInspection):
         )
 
     @staticmethod
-    def _chat_event_builds() -> str:
-        """Project only native build events from the two pinned chat protocols."""
-        payload = "CASE WHEN json_valid(payload) THEN payload ELSE 'null' END"
-        agui_output = "$.delta[0].value.output"
-        native_output = "$.data.build_data.data"
+    def _background_event_builds() -> str:
+        """Project only native build events from the pinned background sequences."""
+        payload = (
+            "CASE WHEN json_valid(record.payload) THEN record.payload ELSE 'null' END"
+        )
         return f"""
-            SELECT job_id, 'agui' AS protocol, seq = 6 AS source, {payload} AS payload,
-                   CASE WHEN json_type({payload}, '{agui_output}') = 'object'
-                        THEN json_extract({payload}, '{agui_output}') END AS data,
-                   NULL AS params
-            FROM job_events
-            WHERE event_type = 'STATE_DELTA' AND seq IN (6, 11)
-            AND json_type({payload}, '{agui_output}') = 'object'
-            UNION ALL
-            SELECT job_id, 'langflow', seq = 4, {payload},
-                   CASE WHEN json_type({payload}, '{native_output}') = 'object'
-                        THEN json_extract({payload}, '{native_output}') END,
-                   json_extract({payload}, '$.data.build_data.params')
-            FROM job_events
-            WHERE event_type = 'end_vertex' AND seq IN (4, 6)
-            AND json_type({payload}, '{native_output}') = 'object'
-            AND json_type({payload}, '$.data.build_data.params') = 'text'
+            WITH rule(protocol, family, event_type, source_seq, sink_seq, output_path) AS (
+                VALUES ('agui', 'chat', 'STATE_DELTA', 6, 11, '$.delta[0].value.output'),
+                       ('agui', 'text', 'STATE_DELTA', 5, 7, '$.delta[0].value.output'),
+                       ('langflow', 'chat', 'end_vertex', 4, 6, '$.data.build_data.data'),
+                       ('langflow', 'text', 'end_vertex', 3, 4, '$.data.build_data.data')
+            )
+            SELECT record.job_id, rule.protocol, rule.family,
+                   record.seq = rule.source_seq AS source, {payload} AS payload,
+                   CASE WHEN json_type({payload}, rule.output_path) = 'object'
+                        THEN json_extract({payload}, rule.output_path) END AS data,
+                   json_extract({payload}, '$.data.build_data.params') AS params
+            FROM job_events AS record JOIN rule ON rule.event_type = record.event_type
+            AND record.seq IN (rule.source_seq, rule.sink_seq)
+            WHERE json_type({payload}, rule.output_path) = 'object'
         """
 
-    def _chat_build_evidence(self) -> str:
-        """Use retained rows, or validate the complete event when a build is absent."""
+    def _background_build_evidence(self) -> str:
+        """Use retained rows, or validate complete native events when builds are absent."""
         metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
         graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
-        source = self._native_chat_edge("source")
-        sink = self._native_chat_edge("target")
+        result = "CASE WHEN json_valid(job.result) THEN job.result ELSE 'null' END"
+        source = self._native_pair_edge("source")
+        sink = self._native_pair_edge("target")
         vertex = f"CASE WHEN event.source THEN {source} ELSE {sink} END"
-        kind = "CASE WHEN event.source THEN 'ChatInput' ELSE 'ChatOutput' END"
+        kind = f"CASE WHEN event.source THEN ({self._saved_vertex_kind(source, 'job.flow_id')}) ELSE ({self._saved_vertex_kind(sink, 'job.flow_id')}) END"
         session = self._background_session()
         message = "event.data -> '$.results.message.data'"
         return f"""
@@ -430,35 +435,48 @@ class NativeInstallationInspection(InstallationInspection):
             FROM vertex_build
             UNION ALL
             SELECT ({vertex}), flow.id, job.job_id, 1, event.data, event.params, 1
-            FROM ({self._chat_event_builds()}) AS event JOIN job ON job.job_id = event.job_id
+            FROM ({self._background_event_builds()}) AS event JOIN job ON job.job_id = event.job_id
             JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
             WHERE job.type = 'workflow' AND job.status = 'completed' AND job.finished_timestamp IS NOT NULL
             AND json_extract({metadata}, '$.request.stream_protocol') = event.protocol
-            AND json_type({metadata}, '$.request.persist_messages') = 'true'
             AND json_array_length({graph}, '$.nodes') = 2 AND json_array_length({graph}, '$.edges') = 1
-            AND ({self._saved_vertex_kind(source, "job.flow_id")}) = 'ChatInput'
-            AND ({self._saved_vertex_kind(sink, "job.flow_id")}) = 'ChatOutput'
             AND NOT EXISTS (SELECT 1 FROM vertex_build AS existing
                 WHERE existing.job_id = job.job_id AND existing.flow_id = flow.id AND existing.id = ({vertex}))
-            AND EXISTS (SELECT 1 FROM message AS saved WHERE saved.run_id = job.job_id
-                AND saved.flow_id = flow.id AND saved.user_id = job.user_id
-                AND ({self._chat_message_matches_row(message, "saved")})
-                AND CASE event.protocol WHEN 'agui' THEN
-                    json(event.payload) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
-                        'op', 'add', 'path', '/nodes/' || ({vertex}),
-                        'value', json_object('status', 'success', 'output', json(event.data))
-                    ))) AND laomedo_verified_chat_event_build(
-                        ({kind}), flow.id, job.job_id, ({session}), {source}, event.data
-                    )
+            AND CASE event.protocol WHEN 'agui' THEN
+                json(event.payload) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
+                    'op', 'add', 'path', '/nodes/' || ({vertex}),
+                    'value', json_object('status', 'success', 'output', json(event.data))
+                )))
                 WHEN 'langflow' THEN
                     json_extract(event.payload, '$.event') = 'end_vertex'
                     AND json_extract(event.payload, '$.data.build_data.id') = ({vertex})
                     AND json_type(event.payload, '$.data.build_data.valid') = 'true'
-                    AND laomedo_verified_chat_build(
+                ELSE 0 END
+            AND CASE event.family WHEN 'chat' THEN
+                ({self._saved_vertex_kind(source, "job.flow_id")}) = 'ChatInput'
+                AND ({self._saved_vertex_kind(sink, "job.flow_id")}) = 'ChatOutput'
+                AND json_type({metadata}, '$.request.persist_messages') = 'true'
+                AND EXISTS (SELECT 1 FROM message AS saved WHERE saved.run_id = job.job_id
+                    AND saved.flow_id = flow.id AND saved.user_id = job.user_id
+                    AND ({self._chat_message_matches_row(message, "saved")}))
+                AND CASE event.protocol WHEN 'agui' THEN laomedo_verified_chat_event_build(
+                    ({kind}), flow.id, job.job_id, ({session}), {source}, event.data)
+                    ELSE laomedo_verified_chat_build(
                         ({kind}), flow.id, job.job_id, ({session}), {source},
-                        event.data, event.data -> '$.artifacts', event.params
-                    )
-                ELSE 0 END)
+                        event.data, event.data -> '$.artifacts', event.params) END
+            WHEN 'text' THEN
+                ({self._saved_vertex_kind(source, "job.flow_id")}) = 'TextInput'
+                AND ({self._saved_vertex_kind(sink, "job.flow_id")}) = 'TextOutput'
+                AND json_extract({result}, '$.outputs[0].component_id') = ({sink})
+                AND json_array_length({result}, '$.outputs') = 1
+                AND json_extract({result}, '$.outputs[0].type') = 'message'
+                AND json_extract({result}, '$.outputs[0].metadata.component_type') = 'TextOutput'
+                AND json_extract({result}, '$.outputs[0].content') = json_extract(event.data, '$.results.text.text')
+                AND CASE event.protocol WHEN 'agui' THEN laomedo_verified_text_event_build(
+                    ({vertex}), flow.id, ({kind}), event.data)
+                    ELSE laomedo_verified_text_build(
+                        ({vertex}), flow.id, ({kind}), event.data, event.data -> '$.artifacts', event.params) END
+            ELSE 0 END
         """
 
     def _chat_transaction_session(self) -> str:
@@ -472,7 +490,7 @@ class NativeInstallationInspection(InstallationInspection):
             {session} = ({self._canonical_uuid(flow_id)})
             OR EXISTS (
                 SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
-                JOIN chat_build_evidence AS build ON build.job_id = job.job_id AND build.flow_id = flow.id
+                JOIN background_build_evidence AS build ON build.job_id = job.job_id AND build.flow_id = flow.id
                 WHERE flow.id = {flow_id} AND job.type = 'workflow' AND job.status = 'completed'
                 AND job.finished_timestamp IS NOT NULL AND build.valid = 1 AND build.display_record
                 AND build.id = "transaction".vertex_id AND ({self._background_session()}) = {session}
@@ -489,8 +507,8 @@ class NativeInstallationInspection(InstallationInspection):
                 AND EXISTS (SELECT 1 FROM trace WHERE trace.flow_id = flow.id
                     AND trace.session_id = saved.session_id AND trace.status = 'ok')
                 AND CASE saved.sender
-                    WHEN 'User' THEN "transaction".vertex_id = {self._native_chat_edge("source")}
-                    WHEN 'Machine' THEN "transaction".vertex_id = {self._native_chat_edge("target")}
+                    WHEN 'User' THEN "transaction".vertex_id = {self._native_pair_edge("source")}
+                    WHEN 'Machine' THEN "transaction".vertex_id = {self._native_pair_edge("target")}
                     ELSE 0 END
                 AND ({self._streamed_chat_job()})
             )
@@ -525,8 +543,8 @@ class NativeInstallationInspection(InstallationInspection):
             "AND (SELECT count(*) FROM json_each({field})) = 1 "
             "AND json_extract(CASE WHEN json_valid(span.inputs) THEN span.inputs ELSE 'null' END, "
             "'$.input_value') = json_extract({field}, '$.text.text') "
-            "AND EXISTS (SELECT 1 FROM trace JOIN vertex_build AS build ON build.flow_id = trace.flow_id "
-            "WHERE trace.id = span.trace_id AND build.valid = 1 AND build.params IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM trace JOIN background_build_evidence AS build ON build.flow_id = trace.flow_id "
+            "WHERE trace.id = span.trace_id AND build.valid = 1 AND build.display_record "
             f"AND CASE ({kind}) WHEN 'TextInput' THEN 'Text Input' "
             "WHEN 'TextOutput' THEN 'Text Output' END = span.name "
             "AND json_extract(CASE WHEN json_valid(build.data) THEN build.data ELSE 'null' END, "
@@ -642,7 +660,7 @@ class NativeInstallationInspection(InstallationInspection):
             json_type({{field}}) = 'object' AND json_type({{field}}, '$.message') = 'object'
             AND (SELECT count(*) FROM json_each({{field}})) = 1
             AND (EXISTS (
-                SELECT 1 FROM trace JOIN chat_build_evidence AS output ON output.flow_id = trace.flow_id
+                SELECT 1 FROM trace JOIN background_build_evidence AS output ON output.flow_id = trace.flow_id
                 JOIN job ON job.job_id = output.job_id
                 WHERE trace.id = span.trace_id AND output.valid = 1 AND output.display_record
                 AND output.job_id IS NOT NULL AND ({output_kind}) = ({kind})
@@ -651,7 +669,7 @@ class NativeInstallationInspection(InstallationInspection):
                 AND CASE span.name WHEN 'Chat Input' THEN
                     json_extract({recorded}, '$.input_value') = json_extract({{field}}, '$.message.text')
                     WHEN 'Chat Output' THEN EXISTS (
-                        SELECT 1 FROM chat_build_evidence AS source WHERE source.job_id = output.job_id
+                        SELECT 1 FROM background_build_evidence AS source WHERE source.job_id = output.job_id
                         AND source.flow_id = output.flow_id AND source.valid = 1 AND source.display_record
                         AND ({source_kind}) = 'ChatInput'
                         AND json_extract({recorded}, '$.input_value') = json_extract({source}, '$.results.message')
@@ -664,7 +682,7 @@ class NativeInstallationInspection(InstallationInspection):
 
     def _native_streamed_chat_span(self, kind: str, recorded: str) -> str:
         """Classify the two persisted Messages of a live stream without build rows."""
-        source_id = self._native_chat_edge("source")
+        source_id = self._native_pair_edge("source")
         result = "{field} -> '$.message'"
         incoming = f"({recorded}) -> '$.input_value'"
         matched_result = self._chat_message_matches_row(
@@ -699,7 +717,7 @@ class NativeInstallationInspection(InstallationInspection):
         """
 
     @staticmethod
-    def _native_chat_edge(endpoint: str) -> str:
+    def _native_pair_edge(endpoint: str) -> str:
         """Resolve the input or output vertex of the pinned two-node graph."""
         graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
         return f"json_extract({graph}, '$.edges[0].{endpoint}')"
@@ -708,10 +726,10 @@ class NativeInstallationInspection(InstallationInspection):
         """Bind a native live stream to a completed job and its two saved messages."""
         graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
         source_kind = self._saved_vertex_kind(
-            self._native_chat_edge("source"), "job.flow_id"
+            self._native_pair_edge("source"), "job.flow_id"
         )
         sink_kind = self._saved_vertex_kind(
-            self._native_chat_edge("target"), "job.flow_id"
+            self._native_pair_edge("target"), "job.flow_id"
         )
         session = self._canonical_uuid("replace(saved.session_id, '-', '')")
         return f"""

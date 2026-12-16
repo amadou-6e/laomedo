@@ -402,6 +402,8 @@ class DatabasePreparationTests(unittest.TestCase):
                 "agui-chat-session",
                 "agui-chat-pruned",
                 "chat-pruned",
+                "agui-text-pruned",
+                "text-pruned",
             ):
                 for table, rows in insert_native_history(
                     connection, "owner", variant=variant

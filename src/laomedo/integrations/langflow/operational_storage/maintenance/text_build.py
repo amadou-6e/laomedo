@@ -187,28 +187,11 @@ class NativeTextBuild:
         ):
             return False
         try:
-            actual_data = json.loads(data, object_pairs_hook=self._unique)
-            actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
-            text = actual_data["outputs"]["text"]["message"]
-            stamp = actual_data["results"]["text"]["data"]["timestamp"]
-            if not isinstance(text, str) or "\0" in text or not isinstance(stamp, str):
-                return False
-            if (
-                re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} UTC", stamp)
-                is None
-            ):
-                return False
-            expected_data, expected_artifacts = self._expected(
-                kind, vertex_id, str(UUID(flow_id)), stamp, text
+            expected_artifacts = self._text_build_artifact(
+                vertex_id, flow_id, kind, data
             )
-            if "message" in actual_data:
-                elapsed = actual_data["timedelta"]
-                if type(elapsed) not in (int, float) or elapsed < 0:
-                    return False
-                expected_data = self._wrapped(expected_data, elapsed)
-            if self._json(actual_data, sort_keys=True) != self._json(
-                expected_data, sort_keys=True
-            ) or self._json(actual_artifacts, sort_keys=True) != self._json(
+            actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
+            if self._json(actual_artifacts, sort_keys=True) != self._json(
                 expected_artifacts, sort_keys=True
             ):
                 return False
@@ -219,6 +202,45 @@ class NativeTextBuild:
             )
         except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
             return False
+
+    def accepts_text_event_build(self, vertex_id, flow_id, kind, data):
+        """Verify the complete text build output carried in an AG-UI state delta."""
+        if (
+            kind not in ("TextInput", "TextOutput")
+            or not isinstance(data, str)
+            or len(data) > MAX_NATIVE_TEXT_BUILD_CHARS
+            or "\0" in data
+        ):
+            return False
+        try:
+            self._text_build_artifact(vertex_id, flow_id, kind, data, wrapped=True)
+            return True
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+            return False
+
+    def _text_build_artifact(self, vertex_id, flow_id, kind, data, *, wrapped=False):
+        """Validate text result data before accepting its display artifact."""
+        actual = json.loads(data, object_pairs_hook=self._unique)
+        text = actual["outputs"]["text"]["message"]
+        stamp = actual["results"]["text"]["data"]["timestamp"]
+        if (
+            not isinstance(text, str)
+            or "\0" in text
+            or not isinstance(stamp, str)
+            or re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} UTC", stamp) is None
+        ):
+            raise ValueError("unrecognized_native_text_result")
+        expected, artifacts = self._expected(
+            kind, vertex_id, str(UUID(flow_id)), stamp, text
+        )
+        if wrapped or "message" in actual:
+            elapsed = actual["timedelta"]
+            if type(elapsed) not in (int, float) or elapsed < 0:
+                raise ValueError("unrecognized_native_text_build_duration")
+            expected = self._wrapped(expected, elapsed)
+        if self._json(actual, sort_keys=True) != self._json(expected, sort_keys=True):
+            raise ValueError("unrecognized_native_text_build_data")
+        return artifacts
 
     @staticmethod
     def _wrapped(data, elapsed):
