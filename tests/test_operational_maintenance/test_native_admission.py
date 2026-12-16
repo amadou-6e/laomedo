@@ -1084,6 +1084,45 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_native_agui_background_events_match_the_flow_job_messages_and_builds(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        records = insert_native_history(self.connection, "owner", variant="agui-chat")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        payloads = {
+            row["seq"]: json.loads(row["payload"]) for row in records["job_events"]
+        }
+        start = {**payloads[1], "runId": "another-run"}
+        snapshot = deepcopy(payloads[3])
+        snapshot["snapshot"]["nodes"]["another-vertex"] = {
+            "status": "pending",
+            "output": None,
+        }
+        delta = deepcopy(payloads[6])
+        delta["delta"][0]["value"]["output"]["results"]["unknown"] = "fixture"
+        message = {**payloads[8], "messageId": "different-message"}
+        for sql, args in (
+            ("UPDATE job_events SET payload = ? WHERE seq = 1", (json.dumps(start),)),
+            (
+                "UPDATE job_events SET payload = ? WHERE seq = 3",
+                (json.dumps(snapshot),),
+            ),
+            ("UPDATE job_events SET payload = ? WHERE seq = 6", (json.dumps(delta),)),
+            ("UPDATE job_events SET payload = ? WHERE seq = 8", (json.dumps(message),)),
+            ("DELETE FROM job_events WHERE seq = 13", ()),
+        ):
+            with self.subTest(sql=sql):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(sql, args)
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()
         for table, field, value in (

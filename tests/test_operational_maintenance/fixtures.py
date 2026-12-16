@@ -71,6 +71,7 @@ def _native_history(variant):
     filename = {
         "text": "native_background_history.json",
         "chat": "native_chat_history.json",
+        "agui-chat": "native_agui_chat_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
     }[variant]
     return json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())

@@ -348,7 +348,12 @@ class NativeInstallationInspection(InstallationInspection):
             return (
                 self._invalid_json(
                     "payload",
-                    NativeTextEvents.shape(source_kind, sink_kind),
+                    NativeTextEvents.shape(
+                        source_kind,
+                        sink_kind,
+                        run_id=self._canonical_uuid("job.job_id"),
+                        thread_id=self._canonical_uuid("flow.id"),
+                    ),
                     required=True,
                 ),
             )
@@ -600,7 +605,7 @@ class NativeInstallationInspection(InstallationInspection):
                 HAVING count(*) <> 1 OR CASE
                     WHEN key = 'flow_id' THEN min(type) <> 'text' OR min(atom) IS NOT ({flow})
                     WHEN key = 'mode' THEN min(type) <> 'text' OR min(atom) <> 'background'
-                    WHEN key = 'stream_protocol' THEN min(type) <> 'text' OR min(atom) <> 'langflow'
+                    WHEN key = 'stream_protocol' THEN min(type) <> 'text' OR min(atom) NOT IN ('langflow','agui')
                     WHEN key = 'input_value' THEN min(type) <> 'text'
                     WHEN key IN ('expose_graph_state','persist_messages') THEN min(type) NOT IN ('true','false')
                     WHEN key IN ('session_id','output_ids','data','files','start_component_id',

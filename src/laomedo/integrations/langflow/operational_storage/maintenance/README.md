@@ -379,8 +379,8 @@ private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
 pinned Local Skill nodes and the native text and chat components, trace summaries, and native messages with
 display properties and grouped text, reasoning or usage history. Finished
 workflow jobs can retain native text output captures and trace correlation.
-Completed native background jobs can also retain the default Langflow text
-request and its native ownership heartbeat. The request names the same flow
+Completed native background jobs can also retain the default Langflow or AG-UI
+text request and its native ownership heartbeat. The request names the same flow
 and carries no overrides, files, deduplication key or continuation state.
 Spans can retain typed text fields and token counts. A successful native text
 span can also retain the structured Message when it matches the text build
@@ -407,8 +407,11 @@ input fields associated with a vertex in the owning flow. The TextInput record
 must use a literal input. TextOutput records have an empty transaction input.
 `NativeTextEvents.shape` recognizes the six durable events of a completed
 TextInput → TextOutput run and the eight durable events of a completed
-ChatInput → ChatOutput run. Its predicate links the events to a single job,
-its stored result, and the two builds in their owner-bound flow. Chat messages
+ChatInput → ChatOutput run using the Langflow protocol. It also recognizes the
+thirteen AG-UI events for the default two-node chat run, including the two
+snapshots, the two exact build-output deltas, and the run and message IDs.
+Its predicates link the events to a single job, its stored result, and the
+two builds in their owner-bound flow. Chat messages
 must match the checked builds and their stored message identifiers. Event files,
 warnings, explicitly paused runs and other graph types require their own
 classification. This enables offline retention only. No event replay route

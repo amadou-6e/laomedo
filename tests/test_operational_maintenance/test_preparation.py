@@ -392,7 +392,7 @@ class DatabasePreparationTests(unittest.TestCase):
                 "1,0,'2026-01-01','2026-01-01')"
             )
             history = {}
-            for variant in ("text", "chat", "streamed-chat"):
+            for variant in ("text", "chat", "streamed-chat", "agui-chat"):
                 for table, rows in insert_native_history(
                     connection, "owner", variant=variant
                 ).items():

@@ -5,8 +5,43 @@ class NativeTextEvents:
     """Provide bounded event predicates for SQLite history admission."""
 
     @classmethod
-    def shape(cls, source_kind: str, sink_kind: str) -> str:
+    def shape(
+        cls, source_kind: str, sink_kind: str, *, run_id: str, thread_id: str
+    ) -> str:
         """Require every event to match the job, canonical graph and stored builds."""
+        chat = f"({source_kind}) = 'ChatInput'"
+        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
+        metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
+        result = "CASE WHEN json_valid(job.result) THEN job.result ELSE 'null' END"
+        langflow = cls._langflow_sequence(chat, result)
+        agui = cls._agui_chat_sequence(run_id, thread_id, result)
+        return f"""
+            json_type({{field}}) = 'object'
+            AND EXISTS (
+                SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
+                JOIN vertex_build AS source ON source.job_id = job.job_id AND source.flow_id = flow.id
+                JOIN vertex_build AS sink ON sink.job_id = job.job_id AND sink.flow_id = flow.id
+                WHERE job.job_id = job_events.job_id AND job.status = 'completed' AND job.type = 'workflow'
+                AND job.finished_timestamp IS NOT NULL AND source.valid = 1 AND sink.valid = 1
+                AND (({source_kind}) = 'TextInput' AND ({sink_kind}) = 'TextOutput'
+                     OR {chat} AND ({sink_kind}) = 'ChatOutput'
+                                AND json_type({metadata}, '$.request.persist_messages') = 'true')
+                AND (SELECT count(*) FROM vertex_build AS related WHERE related.job_id = job.job_id) = 2
+                AND json_array_length({graph}, '$.nodes') = 2
+                AND json_array_length({graph}, '$.edges') = 1
+                AND json_extract({graph}, '$.edges[0].source') = source.id
+                AND json_extract({graph}, '$.edges[0].target') = sink.id
+                AND json_type({metadata}, '$.request.expose_graph_state') = 'true'
+                AND CASE json_extract({metadata}, '$.request.stream_protocol')
+                    WHEN 'langflow' THEN ({langflow})
+                    WHEN 'agui' THEN {chat} AND ({agui})
+                    ELSE 0 END
+            )
+        """
+
+    @classmethod
+    def _langflow_sequence(cls, chat, result):
+        """Check the native pass-through text or chat frames."""
         source = cls._build_event(
             "source", "TextInput", "Text Input", "json_array(sink.id)", "false"
         )
@@ -21,10 +56,6 @@ class NativeTextEvents:
         )
         source_message = cls._message_event("source")
         sink_message = cls._message_event("sink")
-        chat = f"({source_kind}) = 'ChatInput'"
-        graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
-        metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
-        result = "CASE WHEN json_valid(job.result) THEN job.result ELSE 'null' END"
         output_event = f"""
             job_events.event_type = 'output'
             AND json_array_length({result}, '$.outputs') = 1
@@ -38,29 +69,12 @@ class NativeTextEvents:
             AND json_extract({field}, '$.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
         """
         return f"""
-            json_type({{field}}) = 'object'
-            AND (SELECT count(*) FROM json_each({{field}})) = 2
+            (SELECT count(*) FROM json_each({{field}})) = 2
             AND json_type({{field}}, '$.event') = 'text'
             AND json_extract({{field}}, '$.event') = job_events.event_type
             AND json_type({{field}}, '$.data') = 'object'
-            AND EXISTS (
-                SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
-                JOIN vertex_build AS source ON source.job_id = job.job_id AND source.flow_id = flow.id
-                JOIN vertex_build AS sink ON sink.job_id = job.job_id AND sink.flow_id = flow.id
-                WHERE job.job_id = job_events.job_id AND job.status = 'completed' AND job.type = 'workflow'
-                AND job.finished_timestamp IS NOT NULL AND source.valid = 1 AND sink.valid = 1
-                AND (({source_kind}) = 'TextInput' AND ({sink_kind}) = 'TextOutput'
-                     OR {chat} AND ({sink_kind}) = 'ChatOutput'
-                                AND json_type({metadata}, '$.request.persist_messages') = 'true')
-                AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id)
-                    = CASE WHEN {chat} THEN 8 ELSE 6 END
-                AND (SELECT count(*) FROM vertex_build AS related WHERE related.job_id = job.job_id) = 2
-                AND json_array_length({graph}, '$.nodes') = 2
-                AND json_array_length({graph}, '$.edges') = 1
-                AND json_extract({graph}, '$.edges[0].source') = source.id
-                AND json_extract({graph}, '$.edges[0].target') = sink.id
-                AND json_type({metadata}, '$.request.expose_graph_state') = 'true'
-                AND json_extract({metadata}, '$.request.stream_protocol') = 'langflow'
+            AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id)
+                = CASE WHEN {chat} THEN 8 ELSE 6 END
                 AND CASE job_events.seq
                     WHEN 1 THEN job_events.event_type = 'vertices_sorted'
                         AND (SELECT count(*) FROM json_each({{field}}, '$.data')) = 2
@@ -76,18 +90,92 @@ class NativeTextEvents:
                     WHEN 7 THEN {chat} AND ({output_event})
                     WHEN 8 THEN {chat} AND ({end_event})
                     ELSE 0 END
-            )
+        """
+
+    @classmethod
+    def _agui_chat_sequence(cls, run_id, thread_id, result):
+        """Match the default two-node AG-UI chat frames to retained native data."""
+        payload = "json({field})"
+        pending = "json_object('status', 'pending', 'output', NULL)"
+        sink_data = "CASE WHEN json_valid(sink.data) THEN sink.data ELSE NULL END"
+        sink_message = f"json_extract({sink_data}, '$.results.message.data.id')"
+        source_message = cls._agui_message("source")
+        output_message = cls._agui_message("sink")
+        return f"""
+            json_type({{field}}, '$.type') = 'text'
+            AND json_extract({{field}}, '$.type') = job_events.event_type
+            AND ({run_id}) IS NOT NULL AND ({thread_id}) IS NOT NULL
+            AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id) = 13
+            AND json_array_length({result}, '$.outputs') = 1
+            AND json_extract({result}, '$.outputs[0].component_id') = sink.id
+            AND json_extract({result}, '$.outputs[0].metadata.component_type') = 'ChatOutput'
+            AND json_extract({result}, '$.outputs[0].content') = json_extract({sink_data}, '$.results.message.text')
+            AND CASE job_events.seq
+                WHEN 1 THEN {payload} = json_object('type', 'RUN_STARTED', 'threadId', ({thread_id}), 'runId', ({run_id}))
+                WHEN 2 THEN {payload} = json_object('type', 'STATE_SNAPSHOT', 'snapshot', json_object('nodes', json_object()))
+                WHEN 3 THEN job_events.event_type = 'STATE_SNAPSHOT'
+                    AND (SELECT count(*) FROM json_each({{field}})) = 2
+                    AND (SELECT count(*) FROM json_each({{field}}, '$.snapshot')) = 1
+                    AND json_extract({{field}}, '$.snapshot.nodes') IN (
+                        json_object(source.id, {pending}, sink.id, {pending}),
+                        json_object(sink.id, {pending}, source.id, {pending})
+                    )
+                WHEN 4 THEN {source_message}
+                WHEN 5 THEN {payload} = json_object('type', 'STEP_FINISHED', 'stepName', source.id)
+                WHEN 6 THEN {cls._agui_delta('source')}
+                WHEN 7 THEN {output_message}
+                WHEN 8 THEN {payload} = json_object('type', 'TEXT_MESSAGE_START', 'messageId', {sink_message}, 'role', 'assistant')
+                WHEN 9 THEN {payload} = json_object('type', 'TEXT_MESSAGE_END', 'messageId', {sink_message})
+                WHEN 10 THEN {payload} = json_object('type', 'STEP_FINISHED', 'stepName', sink.id)
+                WHEN 11 THEN {cls._agui_delta('sink')}
+                WHEN 12 THEN job_events.event_type = 'CUSTOM'
+                    AND (SELECT count(*) FROM json_each({{field}})) = 3
+                    AND json_extract({{field}}, '$.name') = 'langflow.event'
+                    AND json_type({{field}}, '$.value') = 'object'
+                    AND (SELECT count(*) FROM json_each({{field}}, '$.value')) = 2
+                    AND json_extract({{field}}, '$.value.event_type') = 'end'
+                    AND json_type({{field}}, '$.value.data') = 'object'
+                    AND (SELECT count(*) FROM json_each({{field}}, '$.value.data')) = 1
+                    AND json_type({{field}}, '$.value.data.build_duration') IN ('real','integer')
+                    AND json_extract({{field}}, '$.value.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
+                WHEN 13 THEN {payload} = json_object('type', 'RUN_FINISHED', 'threadId', ({thread_id}), 'runId', ({run_id}))
+                ELSE 0 END
         """
 
     @staticmethod
-    def _message_event(row):
+    def _agui_delta(row):
+        valid_data = f"CASE WHEN json_valid({row}.data) THEN {row}.data END"
+        return f"""
+            json({{field}}) = json_object('type', 'STATE_DELTA', 'delta', json_array(json_object(
+                'op', 'add', 'path', '/nodes/' || {row}.id,
+                'value', json_object('status', 'success', 'output', json({valid_data}))
+            )))
+        """
+
+    @classmethod
+    def _agui_message(cls, row):
+        return f"""
+            job_events.event_type = 'CUSTOM' AND (SELECT count(*) FROM json_each({{field}})) = 3
+            AND json_extract({{field}}, '$.name') = 'langflow.event'
+            AND json_type({{field}}, '$.value') = 'object'
+            AND (SELECT count(*) FROM json_each({{field}}, '$.value')) = 2
+            AND json_extract({{field}}, '$.value.event_type') = 'add_message'
+            AND ({cls._message_value(row, '$.value.data')})
+        """
+
+    @classmethod
+    def _message_event(cls, row):
         """The native add_message event adds the stored ID to the built Message."""
+        return f"job_events.event_type = 'add_message' AND ({cls._message_value(row, '$.data')})"
+
+    @staticmethod
+    def _message_value(row, path):
         data = f"CASE WHEN json_valid({row}.data) THEN {row}.data ELSE NULL END"
         return f"""
-            job_events.event_type = 'add_message'
-            AND json_type({{field}}, '$.data.id') = 'text'
-            AND json_extract({{field}}, '$.data.id') = json_extract({data}, '$.results.message.data.id')
-            AND json_remove(json_extract({{field}}, '$.data'), '$.id') = json_extract({data}, '$.results.message')
+            json_type({{field}}, '{path}') = 'object'
+            AND json_type({{field}}, '{path}.id') = 'text'
+            AND json_extract({{field}}, '{path}.id') = json_extract({data}, '$.results.message.data.id')
+            AND json_remove({{field}} -> '{path}', '$.id') = json_extract({data}, '$.results.message')
         """
 
     @staticmethod
