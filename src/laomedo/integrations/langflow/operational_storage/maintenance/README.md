@@ -408,8 +408,9 @@ must use a literal input. TextOutput records have an empty transaction input.
 `NativeTextEvents.shape` recognizes the six durable events of a completed
 TextInput → TextOutput run and the eight durable events of a completed
 ChatInput → ChatOutput run using the Langflow protocol. It also recognizes the
-thirteen AG-UI events for the default two-node chat run, including the two
-snapshots, the two exact build-output deltas, and the run and message IDs.
+thirteen AG-UI events for the default two-node chat run and nine for the
+default two-node text run. Both include two snapshots, two exact build-output
+deltas and run IDs. Chat additionally carries the stored message IDs.
 Its predicates link the events to a single job, its stored result, and the
 two builds in their owner-bound flow. Chat messages
 must match the checked builds and their stored message identifiers. Event files,

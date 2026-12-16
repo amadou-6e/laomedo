@@ -14,7 +14,7 @@ def _insert_native_flow(connection, owner, flow_id, vertices, input_text, *, var
         .read_bytes()
     )
     source, target = vertices
-    chat = variant != "text"
+    chat = variant not in ("text", "agui-text")
     source_kind, sink_kind, result = (
         ("ChatInput", "ChatOutput", "message")
         if chat
@@ -72,6 +72,7 @@ def _native_history(variant):
         "text": "native_background_history.json",
         "chat": "native_chat_history.json",
         "agui-chat": "native_agui_chat_history.json",
+        "agui-text": "native_agui_text_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
     }[variant]
     return json.loads(Path(__file__).with_name("data").joinpath(filename).read_bytes())
@@ -130,7 +131,7 @@ def insert_native_history(connection, owner, *, variant="text"):
     vertices = [row["vertex_id"] for row in history["transaction"]]
     input_text = (
         json.loads(history["transaction"][0]["inputs"])["input_value"]
-        if variant == "text"
+        if variant in ("text", "agui-text")
         else "Saved chat template text"
     )
     _insert_native_flow(

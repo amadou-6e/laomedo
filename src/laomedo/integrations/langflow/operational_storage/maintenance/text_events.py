@@ -14,7 +14,7 @@ class NativeTextEvents:
         metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
         result = "CASE WHEN json_valid(job.result) THEN job.result ELSE 'null' END"
         langflow = cls._langflow_sequence(chat, result)
-        agui = cls._agui_chat_sequence(run_id, thread_id, result)
+        agui = cls._agui_sequence(chat, run_id, thread_id, result)
         return f"""
             json_type({{field}}) = 'object'
             AND EXISTS (
@@ -34,7 +34,7 @@ class NativeTextEvents:
                 AND json_type({metadata}, '$.request.expose_graph_state') = 'true'
                 AND CASE json_extract({metadata}, '$.request.stream_protocol')
                     WHEN 'langflow' THEN ({langflow})
-                    WHEN 'agui' THEN {chat} AND ({agui})
+                    WHEN 'agui' THEN ({agui})
                     ELSE 0 END
             )
         """
@@ -93,23 +93,47 @@ class NativeTextEvents:
         """
 
     @classmethod
-    def _agui_chat_sequence(cls, run_id, thread_id, result):
-        """Match the default two-node AG-UI chat frames to retained native data."""
+    def _agui_sequence(cls, chat, run_id, thread_id, result):
+        """Match the default two-node AG-UI frames to retained native data."""
         payload = "json({field})"
         pending = "json_object('status', 'pending', 'output', NULL)"
         sink_data = "CASE WHEN json_valid(sink.data) THEN sink.data ELSE NULL END"
         sink_message = f"json_extract({sink_data}, '$.results.message.data.id')"
         source_message = cls._agui_message("source")
         output_message = cls._agui_message("sink")
+        source_step = (
+            f"{payload} = json_object('type', 'STEP_FINISHED', 'stepName', source.id)"
+        )
+        sink_step = (
+            f"{payload} = json_object('type', 'STEP_FINISHED', 'stepName', sink.id)"
+        )
+        source_delta = cls._agui_delta("source")
+        sink_delta = cls._agui_delta("sink")
+        finished = f"{payload} = json_object('type', 'RUN_FINISHED', 'threadId', ({thread_id}), 'runId', ({run_id}))"
+        end_event = """
+            job_events.event_type = 'CUSTOM'
+            AND (SELECT count(*) FROM json_each({field})) = 3
+            AND json_extract({field}, '$.name') = 'langflow.event'
+            AND json_type({field}, '$.value') = 'object'
+            AND (SELECT count(*) FROM json_each({field}, '$.value')) = 2
+            AND json_extract({field}, '$.value.event_type') = 'end'
+            AND json_type({field}, '$.value.data') = 'object'
+            AND (SELECT count(*) FROM json_each({field}, '$.value.data')) = 1
+            AND json_type({field}, '$.value.data.build_duration') IN ('real','integer')
+            AND json_extract({field}, '$.value.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
+        """
         return f"""
             json_type({{field}}, '$.type') = 'text'
             AND json_extract({{field}}, '$.type') = job_events.event_type
             AND ({run_id}) IS NOT NULL AND ({thread_id}) IS NOT NULL
-            AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id) = 13
+            AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id)
+                = CASE WHEN {chat} THEN 13 ELSE 9 END
             AND json_array_length({result}, '$.outputs') = 1
             AND json_extract({result}, '$.outputs[0].component_id') = sink.id
-            AND json_extract({result}, '$.outputs[0].metadata.component_type') = 'ChatOutput'
-            AND json_extract({result}, '$.outputs[0].content') = json_extract({sink_data}, '$.results.message.text')
+            AND json_extract({result}, '$.outputs[0].metadata.component_type')
+                = CASE WHEN {chat} THEN 'ChatOutput' ELSE 'TextOutput' END
+            AND json_extract({result}, '$.outputs[0].content')
+                = json_extract({sink_data}, CASE WHEN {chat} THEN '$.results.message.text' ELSE '$.results.text.text' END)
             AND CASE job_events.seq
                 WHEN 1 THEN {payload} = json_object('type', 'RUN_STARTED', 'threadId', ({thread_id}), 'runId', ({run_id}))
                 WHEN 2 THEN {payload} = json_object('type', 'STATE_SNAPSHOT', 'snapshot', json_object('nodes', json_object()))
@@ -120,25 +144,20 @@ class NativeTextEvents:
                         json_object(source.id, {pending}, sink.id, {pending}),
                         json_object(sink.id, {pending}, source.id, {pending})
                     )
-                WHEN 4 THEN {source_message}
-                WHEN 5 THEN {payload} = json_object('type', 'STEP_FINISHED', 'stepName', source.id)
-                WHEN 6 THEN {cls._agui_delta('source')}
-                WHEN 7 THEN {output_message}
-                WHEN 8 THEN {payload} = json_object('type', 'TEXT_MESSAGE_START', 'messageId', {sink_message}, 'role', 'assistant')
-                WHEN 9 THEN {payload} = json_object('type', 'TEXT_MESSAGE_END', 'messageId', {sink_message})
-                WHEN 10 THEN {payload} = json_object('type', 'STEP_FINISHED', 'stepName', sink.id)
-                WHEN 11 THEN {cls._agui_delta('sink')}
-                WHEN 12 THEN job_events.event_type = 'CUSTOM'
-                    AND (SELECT count(*) FROM json_each({{field}})) = 3
-                    AND json_extract({{field}}, '$.name') = 'langflow.event'
-                    AND json_type({{field}}, '$.value') = 'object'
-                    AND (SELECT count(*) FROM json_each({{field}}, '$.value')) = 2
-                    AND json_extract({{field}}, '$.value.event_type') = 'end'
-                    AND json_type({{field}}, '$.value.data') = 'object'
-                    AND (SELECT count(*) FROM json_each({{field}}, '$.value.data')) = 1
-                    AND json_type({{field}}, '$.value.data.build_duration') IN ('real','integer')
-                    AND json_extract({{field}}, '$.value.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
-                WHEN 13 THEN {payload} = json_object('type', 'RUN_FINISHED', 'threadId', ({thread_id}), 'runId', ({run_id}))
+                WHEN 4 THEN CASE WHEN {chat} THEN ({source_message}) ELSE ({source_step}) END
+                WHEN 5 THEN CASE WHEN {chat} THEN ({source_step}) ELSE ({source_delta}) END
+                WHEN 6 THEN CASE WHEN {chat} THEN ({source_delta}) ELSE ({sink_step}) END
+                WHEN 7 THEN CASE WHEN {chat} THEN ({output_message}) ELSE ({sink_delta}) END
+                WHEN 8 THEN CASE WHEN {chat} THEN
+                    {payload} = json_object('type', 'TEXT_MESSAGE_START', 'messageId', {sink_message}, 'role', 'assistant')
+                    ELSE ({end_event}) END
+                WHEN 9 THEN CASE WHEN {chat} THEN
+                    {payload} = json_object('type', 'TEXT_MESSAGE_END', 'messageId', {sink_message})
+                    ELSE ({finished}) END
+                WHEN 10 THEN {chat} AND ({sink_step})
+                WHEN 11 THEN {chat} AND ({sink_delta})
+                WHEN 12 THEN {chat} AND ({end_event})
+                WHEN 13 THEN {chat} AND ({finished})
                 ELSE 0 END
         """
 
