@@ -398,7 +398,7 @@ time in seconds and the corresponding native display string. The validator takes
 bounded values through one SQLite predicate and returns only a match flag.
 For default ChatInput and ChatOutput, `NativeTextBuild.accepts_chat` verifies the
 stored message and its fixed display artifact against the recorded job, flow,
-and source vertex. The database guard also requires the matching message row
+session and source vertex. The database guard also requires the matching message row
 owned by that same job and flow.
 The original stored YAML is compared with regenerated display YAML and never
 parsed. The pinned native PyYAML renderer must be available for these rows.
@@ -411,6 +411,10 @@ ChatInput → ChatOutput run using the Langflow protocol. It also recognizes the
 thirteen AG-UI events for the default two-node chat run and nine for the
 default two-node text run. Both include two snapshots, two exact build-output
 deltas and run IDs. Chat additionally carries the stored message IDs.
+An explicit canonical UUID session is recognized for a completed background
+chat when its request and two owner-bound messages agree. The checked builds,
+trace, transaction outputs and AG-UI thread IDs must resolve to that session.
+An absent session in the request uses the flow ID.
 Its predicates link the events to a single job, its stored result, and the
 two builds in their owner-bound flow. Chat messages
 must match the checked builds and their stored message identifiers. Event files,

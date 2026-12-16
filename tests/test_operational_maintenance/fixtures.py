@@ -72,6 +72,7 @@ def _native_history(variant):
         "text": "native_background_history.json",
         "chat": "native_chat_history.json",
         "agui-chat": "native_agui_chat_history.json",
+        "agui-chat-session": "native_agui_chat_session_history.json",
         "agui-text": "native_agui_text_history.json",
         "streamed-chat": "native_streamed_chat_history.json",
     }[variant]

@@ -194,7 +194,7 @@ class NativeInstallationInspection(InstallationInspection):
             if table == "span"
             else (
                 ("laomedo_verified_text_build", 6, build.accepts),
-                ("laomedo_verified_chat_build", 7, build.accepts_chat),
+                ("laomedo_verified_chat_build", 8, build.accepts_chat),
             )
         )
         for name, arity, verify in functions:
@@ -303,7 +303,7 @@ class NativeInstallationInspection(InstallationInspection):
             kind = self._saved_vertex_kind(
                 '"transaction".vertex_id', '"transaction".flow_id'
             )
-            chat = self._chat_record_inputs(kind, '"transaction".flow_id')
+            chat = self._chat_record_inputs(kind)
             output = f"CASE WHEN ({kind}) IN ('ChatInput','ChatOutput') THEN '$.message' ELSE '$.text' END"
             return (
                 "status IS NOT 'success' OR target_id IS NOT NULL OR error IS NOT NULL",
@@ -314,7 +314,8 @@ class NativeInstallationInspection(InstallationInspection):
                     "AND json_type({field}, '$.input_value') = 'text' "
                     "AND json_type({field}, '$.use_global_variable') = 'false' "
                     "AND (SELECT count(*) FROM json_each({field})) = 2 "
-                    f"WHEN 'TextOutput' THEN json({{field}}) = '{{{{}}}}' ELSE ({chat}) END",
+                    f"WHEN 'TextOutput' THEN json({{field}}) = '{{{{}}}}' "
+                    f"ELSE ({chat}) AND ({self._chat_transaction_session()}) END",
                     required=True,
                 ),
                 self._invalid_json(
@@ -352,7 +353,7 @@ class NativeInstallationInspection(InstallationInspection):
                         source_kind,
                         sink_kind,
                         run_id=self._canonical_uuid("job.job_id"),
-                        thread_id=self._canonical_uuid("flow.id"),
+                        thread_id=self._background_session(),
                     ),
                     required=True,
                 ),
@@ -367,6 +368,36 @@ class NativeInstallationInspection(InstallationInspection):
             f"substr({column},1,8) || '-' || substr({column},9,4) || '-' || "
             f"substr({column},13,4) || '-' || substr({column},17,4) || '-' || substr({column},21,12) END"
         )
+
+    @classmethod
+    def _background_session(cls) -> str:
+        """Resolve the effective session from the completed job's saved request."""
+        request = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
+        return (
+            f"COALESCE(json_extract({request}, '$.request.session_id'), "
+            f"{cls._canonical_uuid('job.flow_id')})"
+        )
+
+    def _chat_transaction_session(self) -> str:
+        """Match a nondefault transaction session to an owner-bound vertex result."""
+        flow_id = '"transaction".flow_id'
+        session = "json_extract({field}, '$.session_id')"
+        output = """CASE WHEN json_valid("transaction".outputs)
+                         THEN "transaction".outputs ELSE 'null' END"""
+        build = "CASE WHEN json_valid(build.data) THEN build.data ELSE 'null' END"
+        return f"""
+            {session} = ({self._canonical_uuid(flow_id)})
+            OR EXISTS (
+                SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
+                JOIN vertex_build AS build ON build.job_id = job.job_id AND build.flow_id = flow.id
+                WHERE flow.id = {flow_id} AND job.type = 'workflow' AND job.status = 'completed'
+                AND job.finished_timestamp IS NOT NULL AND build.valid = 1 AND build.params IS NOT NULL
+                AND build.id = "transaction".vertex_id AND ({self._background_session()}) = {session}
+                AND json_extract({build}, '$.results.message.data.session_id') = {session}
+                AND json_extract({build}, '$.results.message.text')
+                    = json_extract({output}, '$.message.message')
+            )
+        """
 
     @staticmethod
     def _saved_vertex_kind(vertex_id: str, flow_id: str) -> str:
@@ -418,10 +449,7 @@ class NativeInstallationInspection(InstallationInspection):
             "AND edge.value ->> '$.target' = vertex_build.id"
         )
         return f"""
-            vertex_build.valid IS NOT 1 OR NOT laomedo_verified_chat_build(
-                ({kind}), vertex_build.flow_id, vertex_build.job_id, ({source_id}),
-                vertex_build.data, vertex_build.artifacts, vertex_build.params
-            ) OR NOT EXISTS (
+            vertex_build.valid IS NOT 1 OR NOT EXISTS (
                 SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
                 JOIN message ON message.run_id = job.job_id AND message.flow_id = job.flow_id
                     AND message.user_id = job.user_id
@@ -430,6 +458,11 @@ class NativeInstallationInspection(InstallationInspection):
                 WHERE job.job_id = vertex_build.job_id AND job.flow_id = vertex_build.flow_id
                 AND job.status = 'completed' AND job.type = 'workflow' AND result.key = 'message'
                 AND result.type = 'object' AND ({matches})
+                AND laomedo_verified_chat_build(
+                    ({kind}), vertex_build.flow_id, vertex_build.job_id,
+                    ({self._background_session()}), ({source_id}),
+                    vertex_build.data, vertex_build.artifacts, vertex_build.params
+                )
             )
         """
 
@@ -453,16 +486,23 @@ class NativeInstallationInspection(InstallationInspection):
                 AND CASE WHEN json_valid({alias}.content_blocks) THEN json({alias}.content_blocks) END = json_array()
         """
 
-    def _chat_record_inputs(self, kind: str, flow_id: str, *, span=False) -> str:
+    def _chat_record_inputs(
+        self, kind: str, *, session: str | None = None, span=False
+    ) -> str:
         """Recognize the pinned fields supplied to a native chat component."""
-        flow = self._canonical_uuid(flow_id)
+        session_matches = (
+            f"AND json_extract({{field}}, '$.session_id') = ({session})"
+            if session is not None
+            else ""
+        )
         source_extra = "AND json_extract({field}, '$.files') IS ''" if span else ""
         sink_extra = (
             "AND json_type({field}, '$.input_value') IS 'object'" if span else ""
         )
         return f"""
             json_type({{field}}) = 'object'
-            AND json_extract({{field}}, '$.session_id') = ({flow})
+            AND json_type({{field}}, '$.session_id') = 'text'
+            {session_matches}
             AND json_extract({{field}}, '$.context_id') IS ''
             AND json_type({{field}}, '$.should_store_message') IS 'true'
             AND CASE ({kind})
@@ -480,10 +520,12 @@ class NativeInstallationInspection(InstallationInspection):
 
     def _native_chat_span_refusal(self) -> str:
         """Link native chat span messages to stored builds or to a completed stream."""
-        flow_id = "(SELECT trace.flow_id FROM trace WHERE trace.id = span.trace_id)"
+        session = "SELECT trace.session_id FROM trace WHERE trace.id = span.trace_id"
         kind = "CASE span.name WHEN 'Chat Input' THEN 'ChatInput' WHEN 'Chat Output' THEN 'ChatOutput' END"
         inputs = self._invalid_json(
-            "inputs", self._chat_record_inputs(kind, flow_id, span=True), required=True
+            "inputs",
+            self._chat_record_inputs(kind, session=session, span=True),
+            required=True,
         )
         source_kind = self._saved_vertex_kind("source.id", "source.flow_id")
         output_kind = self._saved_vertex_kind("output.id", "output.flow_id")
@@ -504,8 +546,10 @@ class NativeInstallationInspection(InstallationInspection):
             AND (SELECT count(*) FROM json_each({{field}})) = 1
             AND (EXISTS (
                 SELECT 1 FROM trace JOIN vertex_build AS output ON output.flow_id = trace.flow_id
+                JOIN job ON job.job_id = output.job_id
                 WHERE trace.id = span.trace_id AND output.valid = 1 AND output.params IS NOT NULL
                 AND output.job_id IS NOT NULL AND ({output_kind}) = ({kind})
+                AND ({self._background_session()}) = trace.session_id
                 AND json_extract({{field}}, '$.message') = json_extract({build}, '$.results.message')
                 AND CASE span.name WHEN 'Chat Input' THEN
                     json_extract({recorded}, '$.input_value') = json_extract({{field}}, '$.message.text')
@@ -578,6 +622,7 @@ class NativeInstallationInspection(InstallationInspection):
     def _background_job_metadata(cls) -> str:
         """Match one complete pinned request without overrides or continuation state."""
         flow = cls._canonical_uuid("job.flow_id")
+        session = cls._canonical_uuid("replace(min(atom), '-', '')")
         return f"""
             job.status = 'completed' AND job.finished_timestamp IS NOT NULL
             AND json_type({{field}}) = 'object'
@@ -608,11 +653,22 @@ class NativeInstallationInspection(InstallationInspection):
                     WHEN key = 'stream_protocol' THEN min(type) <> 'text' OR min(atom) NOT IN ('langflow','agui')
                     WHEN key = 'input_value' THEN min(type) <> 'text'
                     WHEN key IN ('expose_graph_state','persist_messages') THEN min(type) NOT IN ('true','false')
-                    WHEN key IN ('session_id','output_ids','data','files','start_component_id',
+                    WHEN key = 'session_id' THEN min(type) <> 'null'
+                        AND (min(type) <> 'text' OR min(atom) IS NOT ({session}))
+                    WHEN key IN ('output_ids','data','files','start_component_id',
                                  'stop_component_id','idempotency_key','end_user_id',
                                  'component_substitution_warning') THEN min(type) <> 'null'
                     ELSE 1 END
             )
+            AND (json_type({{field}}, '$.request.session_id') = 'null' OR EXISTS (
+                SELECT message.run_id FROM message
+                WHERE message.run_id = job.job_id AND message.flow_id = job.flow_id
+                AND message.user_id = job.user_id
+                AND message.session_id = json_extract({{field}}, '$.request.session_id')
+                AND message.sender IN ('User', 'Machine')
+                GROUP BY message.run_id
+                HAVING count(*) = 2 AND count(DISTINCT message.sender) = 2
+            ))
         """
 
     @staticmethod

@@ -1084,6 +1084,33 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_requires_consistent_explicit_background_chat_session(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        insert_native_history(self.connection, "owner", variant="agui-chat-session")
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+
+        other_session = "c132334c-b658-4266-aa77-c919f9b00361"
+        mutations = (
+            "UPDATE job SET job_metadata = json_set(job_metadata, '$.request.session_id', ?)",
+            "UPDATE trace SET session_id = ?",
+            "UPDATE message SET session_id = ? WHERE sender = 'Machine'",
+            "UPDATE job_events SET payload = json_set(payload, '$.threadId', ?) WHERE seq = 1",
+            """UPDATE "transaction" SET inputs = json_set(inputs, '$.session_id', ?)""",
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.connection.execute("SAVEPOINT session_check")
+                try:
+                    self.connection.execute(mutation, (other_session,))
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO session_check")
+                    self.connection.execute("RELEASE session_check")
+
     def test_native_agui_background_events_match_the_flow_job_messages_and_builds(self):
         if NativeTextBuild().dump is None:
             self.skipTest("Requires the pinned Langflow YAML renderer")
