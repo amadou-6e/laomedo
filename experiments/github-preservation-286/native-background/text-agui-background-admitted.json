@@ -1,0 +1,107 @@
+{
+  "sqlite_integrity_ok": true,
+  "revision": "386662af02e9",
+  "counts": {
+    "flow": 1,
+    "job": 1,
+    "job_events": 9,
+    "message": 0,
+    "span": 2,
+    "trace": 1,
+    "transaction": 2,
+    "vertex_build": 2,
+    "execution_signals": 0,
+    "job_checkpoints": 0
+  },
+  "terminal_status": "completed",
+  "events": [
+    {
+      "seq": 1,
+      "kind": "RUN_STARTED",
+      "data_keys": []
+    },
+    {
+      "seq": 2,
+      "kind": "STATE_SNAPSHOT",
+      "data_keys": []
+    },
+    {
+      "seq": 3,
+      "kind": "STATE_SNAPSHOT",
+      "data_keys": []
+    },
+    {
+      "seq": 4,
+      "kind": "STEP_FINISHED",
+      "data_keys": []
+    },
+    {
+      "seq": 5,
+      "kind": "STATE_DELTA",
+      "data_keys": []
+    },
+    {
+      "seq": 6,
+      "kind": "STEP_FINISHED",
+      "data_keys": []
+    },
+    {
+      "seq": 7,
+      "kind": "STATE_DELTA",
+      "data_keys": []
+    },
+    {
+      "seq": 8,
+      "kind": "CUSTOM",
+      "data_keys": []
+    },
+    {
+      "seq": 9,
+      "kind": "RUN_FINISHED",
+      "data_keys": []
+    }
+  ],
+  "builds": [
+    {
+      "component": "TextInput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "text"
+      ],
+      "has_display": true
+    },
+    {
+      "component": "TextOutput",
+      "data_keys": [
+        "artifacts",
+        "duration",
+        "logs",
+        "message",
+        "outputs",
+        "results",
+        "timedelta",
+        "token_usage",
+        "used_frozen_result"
+      ],
+      "artifact_keys": [
+        "text"
+      ],
+      "has_display": true
+    }
+  ],
+  "admission": {
+    "status": "admitted",
+    "refusal": null
+  },
+  "populated_unclassified_tables": []
+}

@@ -51,7 +51,7 @@ def graph_data(catalog_path, marker):
     }
 
 
-async def run(database, catalog):
+async def run(database, catalog, protocol):
     from langflow.api.v2.workflow import (
         execute_workflow_background,
         resolve_flow_for_execution,
@@ -95,7 +95,7 @@ async def run(database, catalog):
             None,
             actor,
             None,
-            "langflow",
+            protocol,
         )
         job_id = UUID(str(result.job_id))
         jobs = get_job_service()
@@ -174,6 +174,9 @@ def observation(database, job_id, flow_id):
 
 if __name__ == "__main__":
     catalog_path = Path(sys.argv[1]).resolve(strict=True)
+    protocol = sys.argv[4] if len(sys.argv) == 5 else "langflow"
+    if protocol not in {"langflow", "agui"}:
+        raise SystemExit("Expected langflow or agui")
     launch_dir = Path.cwd()
     with TemporaryDirectory(prefix="laomedo-native-background-") as temp:
         root = Path(temp).resolve()
@@ -189,8 +192,8 @@ if __name__ == "__main__":
             HF_HUB_OFFLINE="1",
         )
         try:
-            evidence = asyncio.run(run(database, catalog_path))
-            if len(sys.argv) == 4:
+            evidence = asyncio.run(run(database, catalog_path, protocol))
+            if len(sys.argv) >= 4:
                 sys.path.insert(0, str(Path(sys.argv[2]).resolve(strict=True)))
                 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
                     NativeInstallationInspection,

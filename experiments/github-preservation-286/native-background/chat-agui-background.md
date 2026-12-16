@@ -18,3 +18,14 @@ matched the corresponding native build's stored structured result exactly.
 The two message events and terminal timing event appear inside `langflow.event`
 custom frames. All data was synthetic, with no GitHub or model calls. This
 observation does not admit or stage the AG-UI background records.
+
+## Admission and preservation
+
+At Laomedo `692fe65adbf321b09f0531c16e1bd2e966dde636`, the default
+pinned native chat and text background runs are both admitted. The aggregate
+observations record 13 and 9 events respectively. Both used synthetic local
+input, with no model or GitHub calls. The text variant uses `live.py` with the
+same optional final `agui` argument as `chat.py`. The production package's
+focused Windows preparation test preserves the original rows for both runs in
+the operational stage. The original source storage and verified backup stay
+byte-identical. This verifies preparation on a disposable directory.
