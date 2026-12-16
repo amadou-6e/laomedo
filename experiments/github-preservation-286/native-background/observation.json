@@ -1,0 +1,59 @@
+{
+  "owner_and_flow_match": true,
+  "status": "completed",
+  "metadata_keys": [
+    "heartbeat_at",
+    "owner",
+    "request"
+  ],
+  "request_field_types": {
+    "component_substitution_warning": "NoneType",
+    "data": "NoneType",
+    "end_user_id": "NoneType",
+    "expose_graph_state": "bool",
+    "files": "NoneType",
+    "flow_id": "str",
+    "idempotency_key": "NoneType",
+    "input_value": "str",
+    "mode": "str",
+    "output_ids": "NoneType",
+    "persist_messages": "bool",
+    "session_id": "NoneType",
+    "start_component_id": "NoneType",
+    "stop_component_id": "NoneType",
+    "stream_protocol": "str"
+  },
+  "result_output_keys": [
+    "component_id",
+    "metadata",
+    "text",
+    "type"
+  ],
+  "events": [
+    {
+      "type": "build_start",
+      "seq": 1,
+      "payload_keys": [
+        "data",
+        "event"
+      ]
+    },
+    {
+      "type": "end_vertex",
+      "seq": 2,
+      "payload_keys": [
+        "data",
+        "event"
+      ]
+    },
+    {
+      "type": "end",
+      "seq": 3,
+      "payload_keys": [
+        "data",
+        "event"
+      ]
+    }
+  ],
+  "checkpoint_count": 0
+}
