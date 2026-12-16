@@ -11,6 +11,9 @@ from pydantic import SecretStr
 
 import authenticated_worker_write
 from laomedo.github.connections.models import GitHubConnectionScope
+from laomedo.integrations.langflow.execution.providers.settings import (
+    PROVIDER_GITHUB_APPROVAL_HEADER,
+)
 from test_github.test_connections.test_service import GitHubConnectionServiceTests
 
 
@@ -23,18 +26,24 @@ class SyntheticRepository(GitHubConnectionServiceTests):
 
 
 class ApprovalExpiryClient:
-    """Advance only the test OAuth clock after a real write plan is prepared."""
+    """Check revoked access and expiry through real prepared workflow plans."""
 
     def __init__(self, client, provider, connection_id):
         self.client = client
         self.provider = provider
         self.connection_id = connection_id
         self.prepared = 0
+        self.revoked = 0
 
     async def post(self, url, **kwargs):
         response = await self.client.post(url, **kwargs)
         if url == "/api/v2/workflows/prepare" and response.status_code == 200:
             if response.json()["reference"]:
+                await self.refuse_revoked_reference(
+                    response.json()["reference"], **kwargs
+                )
+                response = await self.client.post(url, **kwargs)
+                assert response.status_code == 200 and response.json()["reference"]
                 current = self.provider.journal.get(
                     self.provider.owner, self.connection_id
                 )
@@ -46,6 +55,24 @@ class ApprovalExpiryClient:
             assert "synthetic-access" not in response.text
             assert "synthetic-refresh" not in response.text
         return response
+
+    async def refuse_revoked_reference(self, reference, *, headers, json):
+        approved = {**headers, PROVIDER_GITHUB_APPROVAL_HEADER: reference}
+        self.provider.repository_status = 404
+        try:
+            refused = await self.client.post(
+                "/api/v2/workflows", headers=approved, json=json
+            )
+            assert refused.status_code == 200 and "RUN_ERROR" in refused.text
+            assert "RUN_FINISHED" not in refused.text
+        finally:
+            self.provider.repository_status = None
+        replay = await self.client.post(
+            "/api/v2/workflows", headers=approved, json=json
+        )
+        assert replay.status_code == 200 and "RUN_ERROR" in replay.text
+        assert "RUN_FINISHED" not in replay.text
+        self.revoked += 1
 
 
 class AuthenticatedWorkerRenewal(authenticated_worker_write.AuthenticatedWriteCheck):
@@ -89,7 +116,12 @@ class AuthenticatedWorkerRenewal(authenticated_worker_write.AuthenticatedWriteCh
                 await self.verify_effect(expiry, csrf, reference, kind)
                 current = fixture.journal.get(owner, connection_id)
                 assert fixture.oauth.exchanges == 1
-                assert fixture.oauth.refreshes == expiry.prepared == index
+                assert (
+                    fixture.oauth.refreshes
+                    == expiry.prepared
+                    == expiry.revoked
+                    == index
+                )
                 assert original.generation < current.generation
                 assert original.repositories == current.repositories
             print(
@@ -98,6 +130,8 @@ class AuthenticatedWorkerRenewal(authenticated_worker_write.AuthenticatedWriteCh
                         "browser_authorizations": 1,
                         "automatic_refreshes": 2,
                         "scoped_effects": 2,
+                        "revoked_access_refusals": 2,
+                        "stale_approval_refusals": 2,
                     }
                 )
             )
