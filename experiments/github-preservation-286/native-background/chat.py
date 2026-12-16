@@ -60,7 +60,7 @@ def graph_data(marker):
     }
 
 
-async def run(database, protocol, session_id):
+async def run(database, protocol, session_id, turns):
     from langflow.api.v2.workflow import (
         execute_workflow_background,
         resolve_flow_for_execution,
@@ -98,40 +98,50 @@ async def run(database, protocol, session_id):
             session.add(flow)
         actor = UserRead.model_validate(owner, from_attributes=True)
         saved = await resolve_flow_for_execution(str(flow_id), actor)
-        result = await execute_workflow_background(
-            ParsedWorkflowRun(
-                flow_id=str(flow_id),
-                input_value=marker,
-                mode="background",
-                session_id=session_id,
-            ),
-            saved,
-            None,
-            actor,
-            None,
-            protocol,
-        )
-        job_id = UUID(str(result.job_id))
         jobs = get_job_service()
-        for _ in range(300):
-            job = await jobs.get_job_by_job_id(job_id, user_id=owner_id)
-            if job.status in {
-                JobStatus.COMPLETED,
-                JobStatus.FAILED,
-                JobStatus.TIMED_OUT,
-            }:
-                break
-            await asyncio.sleep(0.1)
-        assert job.status is JobStatus.COMPLETED, (job.status, job.error)
+        for turn in range(1, turns + 1):
+            value = f"{marker} {turn}"
+            result = await execute_workflow_background(
+                ParsedWorkflowRun(
+                    flow_id=str(flow_id),
+                    input_value=value,
+                    mode="background",
+                    session_id=session_id,
+                ),
+                saved,
+                None,
+                actor,
+                None,
+                protocol,
+            )
+            job_id = UUID(str(result.job_id))
+            for _ in range(300):
+                job = await jobs.get_job_by_job_id(job_id, user_id=owner_id)
+                if job.status in {
+                    JobStatus.COMPLETED,
+                    JobStatus.FAILED,
+                    JobStatus.TIMED_OUT,
+                }:
+                    break
+                await asyncio.sleep(0.1)
+            assert job.status is JobStatus.COMPLETED, (job.status, job.error)
+            assert job.user_id == owner_id and job.flow_id == flow_id
+            assert value in json.dumps(job.result), job.result
         await get_background_execution_service().stop()
-        assert job.user_id == owner_id and job.flow_id == flow_id
-        assert marker in json.dumps(job.result), job.result
-        return observation(database, job_id, flow_id)
+        evidence = observation(database, job_id, flow_id, turns)
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            evidence["builds_per_job"] = [
+                row[0]
+                for row in db.execute(
+                    "SELECT count(vertex_build.build_id) FROM job LEFT JOIN vertex_build ON vertex_build.job_id = job.job_id GROUP BY job.job_id ORDER BY job.created_timestamp"
+                )
+            ]
+        return evidence
     finally:
         await get_service_manager().teardown()
 
 
-def observation(database, job_id, flow_id):
+def observation(database, job_id, flow_id, turns):
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         events = db.execute(
             "SELECT seq,event_type,payload FROM job_events WHERE job_id=? ORDER BY seq",
@@ -162,7 +172,7 @@ def observation(database, job_id, flow_id):
             "SELECT sender, typeof(text), length(files) FROM message WHERE flow_id=? ORDER BY timestamp",
             (flow_id.hex,),
         ).fetchall()
-        assert [row[0] for row in messages] == ["User", "Machine"], messages
+        assert [row[0] for row in messages] == ["User", "Machine"] * turns, messages
         return {
             "sqlite_integrity_ok": db.execute("PRAGMA quick_check").fetchone()[0]
             == "ok",
@@ -197,7 +207,13 @@ def observation(database, job_id, flow_id):
 
 if __name__ == "__main__":
     protocol = sys.argv[3] if len(sys.argv) >= 4 else "langflow"
-    session_id = sys.argv[4] if len(sys.argv) == 5 else None
+    session_id = sys.argv[4] if len(sys.argv) >= 5 else None
+    turns = int(sys.argv[5]) if len(sys.argv) >= 6 else 1
+    builds = int(sys.argv[6]) if len(sys.argv) == 7 else 50
+    if len(sys.argv) > 7 or not 1 <= turns <= 51 or not 1 <= builds <= 50:
+        raise SystemExit(
+            "Expected at most 51 turns and at most 50 retained builds per vertex"
+        )
     if protocol not in {"langflow", "agui"}:
         raise SystemExit("Expected native langflow or agui protocol")
     launch_dir = Path.cwd()
@@ -211,12 +227,13 @@ if __name__ == "__main__":
             LANGFLOW_DO_NOT_TRACK="true",
             DO_NOT_TRACK="1",
             LANGFLOW_VERTEX_BUILDS_STORAGE_ENABLED="true",
+            LANGFLOW_MAX_VERTEX_BUILDS_PER_VERTEX=str(builds),
             LANGFLOW_AUTO_LOGIN="false",
             HF_HUB_OFFLINE="1",
         )
         try:
-            evidence = asyncio.run(run(database, protocol, session_id))
-            if len(sys.argv) in (3, 4, 5):
+            evidence = asyncio.run(run(database, protocol, session_id, turns))
+            if len(sys.argv) >= 3:
                 sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
                 from laomedo.integrations.langflow.operational_storage.maintenance.native import (
                     NativeInstallationInspection,
