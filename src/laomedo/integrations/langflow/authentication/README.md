@@ -26,6 +26,9 @@ the same broker readiness check.
 Trace list and detail reads require a live private browser session. They use
 the native owner-filtered trace queries against the operational database and
 return uncached responses. Trace deletion is unavailable.
+Saved vertex build reads use that same browser admission and the native
+owner-filtered build query. The response retains the native canvas shape.
+Requests for another profile's flow return an empty build map.
 Project mutation and project authentication settings remain unavailable. Both
 database files are excluded from declared public roots and Agent mounts. This
 composition does not itself select a normal launcher or migrate an existing

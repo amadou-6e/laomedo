@@ -336,6 +336,11 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
                            ?, 'INTERNAL', ?)""",
                 (uuid4().hex, json.dumps(marker), trace_id.hex),
             )
+            operations.execute(
+                """INSERT INTO vertex_build (build_id, timestamp, id, valid, data, flow_id)
+                   VALUES (?, '2026-01-01 12:00:00', 'output', 1, ?, ?)""",
+                (uuid4().hex, json.dumps(marker), UUID(flow_id).hex),
+            )
             operations.commit()
         await asyncio.to_thread(self.fixture.start)
         self.assertTrue(
@@ -350,6 +355,10 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             traces = "/api/v1/monitor/traces"
             detail = f"{traces}/{trace_id}"
             self.assertIn((await client.get(traces)).status_code, {401, 403})
+            builds = "/api/v1/monitor/builds"
+            flow_filter = {"flow_id": flow_id}
+            anonymous_builds = await client.get(builds, params=flow_filter)
+            self.assertIn(anonymous_builds.status_code, {401, 403})
             self.assertEqual(
                 (
                     await client.post(
@@ -376,6 +385,12 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(recorded.status_code, 200)
             self.assertEqual(recorded.headers["cache-control"], "no-store")
             self.assertEqual(recorded.json()["spans"][0]["outputs"], marker)
+            built = await client.get(builds, params=flow_filter)
+            self.assertEqual(built.status_code, 200)
+            self.assertEqual(built.headers["cache-control"], "no-store")
+            self.assertEqual(built.json()["vertex_builds"]["output"][0]["data"], marker)
+            deletion = await client.delete(builds, params=flow_filter)
+            self.assertIn(deletion.status_code, {404, 405})
         async with httpx.AsyncClient(
             base_url=self.fixture.origin,
             trust_env=False,
@@ -400,6 +415,9 @@ class InstalledCatalogLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(listed.status_code, 200)
             self.assertEqual(listed.json()["total"], 0)
             self.assertEqual((await client.get(detail)).status_code, 404)
+            built = await client.get(builds, params=flow_filter)
+            self.assertEqual(built.status_code, 200)
+            self.assertEqual(built.json(), {"vertex_builds": {}})
         await asyncio.to_thread(self.fixture.stop)
         retained = history.with_name("retained-history.db")
         self.assertTrue(history.resolve().is_relative_to(self.fixture.root.resolve()))

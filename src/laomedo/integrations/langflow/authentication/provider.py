@@ -89,18 +89,32 @@ class ProviderBrowserRoutes:
             headers={"Cache-Control": "no-store"},
         )
 
-    async def admit_trace_read(
+    async def admit_history_read(
         self,
         request: Request,
         response: Response,
         user=Depends(get_current_active_user),
     ):
-        """Require a private browser lease before returning saved trace data."""
+        """Require a private browser lease before returning saved run history."""
         try:
             await self.policy.authorize(request, user)
         except PrivateSessionError as error:
             raise HTTPException(403, detail={"code": error.code}) from None
         response.headers["Cache-Control"] = "no-store"
+
+    async def read_builds(self, flow_id: UUID, user=Depends(get_current_active_user)):
+        """Load retained native builds through the owner-only repository query."""
+        from langflow.services.database.models.vertex_builds.crud import (
+            get_vertex_builds_by_flow_id,
+        )
+        from langflow.services.database.models.vertex_builds.model import (
+            VertexBuildMapModel,
+        )
+        from langflow.services.deps import session_scope
+
+        async with session_scope() as session:
+            builds = await get_vertex_builds_by_flow_id(session, flow_id, user.id)
+            return VertexBuildMapModel.from_list_of_dicts(builds)
 
     async def admit_flow_write(
         self, request: Request, user=Depends(get_current_active_user)
@@ -255,8 +269,14 @@ class ProviderBrowserRoutes:
                 path,
                 handler,
                 methods=["GET"],
-                dependencies=[Depends(self.admit_trace_read)],
+                dependencies=[Depends(self.admit_history_read)],
             )
+        app.add_api_route(
+            "/api/v1/monitor/builds",
+            self.read_builds,
+            methods=["GET"],
+            dependencies=[Depends(self.admit_history_read)],
+        )
 
     def install_fallback(self, app):
         """Install only after every trusted API and before the SPA catch-all."""
