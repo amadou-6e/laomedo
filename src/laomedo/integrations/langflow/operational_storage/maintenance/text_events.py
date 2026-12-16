@@ -1,4 +1,4 @@
-"""Recognize the persisted native event sequence for a two-node text run."""
+"""Recognize the persisted native event sequence for a two-node text or chat run."""
 
 
 class NativeTextEvents:
@@ -13,23 +13,47 @@ class NativeTextEvents:
         sink = cls._build_event(
             "sink", "TextOutput", "Text Output", "json_array()", "true"
         )
+        chat_source = cls._build_event(
+            "source", "ChatInput", "Chat Input", "json_array(sink.id)", "false"
+        )
+        chat_sink = cls._build_event(
+            "sink", "ChatOutput", "Chat Output", "json_array()", "true"
+        )
+        source_message = cls._message_event("source")
+        sink_message = cls._message_event("sink")
+        chat = f"({source_kind}) = 'ChatInput'"
         graph = "CASE WHEN json_valid(flow.data) THEN flow.data ELSE 'null' END"
         metadata = "CASE WHEN json_valid(job.job_metadata) THEN job.job_metadata ELSE 'null' END"
         result = "CASE WHEN json_valid(job.result) THEN job.result ELSE 'null' END"
+        output_event = f"""
+            job_events.event_type = 'output'
+            AND json_array_length({result}, '$.outputs') = 1
+            AND json_extract({{field}}, '$.data.component_id') = sink.id
+            AND json_extract({{field}}, '$.data') = json_extract({result}, '$.outputs[0]')
+        """
+        end_event = """
+            job_events.event_type = 'end'
+            AND (SELECT count(*) FROM json_each({field}, '$.data')) = 1
+            AND json_type({field}, '$.data.build_duration') IN ('real','integer')
+            AND json_extract({field}, '$.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
+        """
         return f"""
             json_type({{field}}) = 'object'
             AND (SELECT count(*) FROM json_each({{field}})) = 2
             AND json_type({{field}}, '$.event') = 'text'
             AND json_extract({{field}}, '$.event') = job_events.event_type
             AND json_type({{field}}, '$.data') = 'object'
-            AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id) = 6
             AND EXISTS (
                 SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
                 JOIN vertex_build AS source ON source.job_id = job.job_id AND source.flow_id = flow.id
                 JOIN vertex_build AS sink ON sink.job_id = job.job_id AND sink.flow_id = flow.id
                 WHERE job.job_id = job_events.job_id AND job.status = 'completed' AND job.type = 'workflow'
                 AND job.finished_timestamp IS NOT NULL AND source.valid = 1 AND sink.valid = 1
-                AND ({source_kind}) = 'TextInput' AND ({sink_kind}) = 'TextOutput'
+                AND (({source_kind}) = 'TextInput' AND ({sink_kind}) = 'TextOutput'
+                     OR {chat} AND ({sink_kind}) = 'ChatOutput'
+                                AND json_type({metadata}, '$.request.persist_messages') = 'true')
+                AND (SELECT count(*) FROM job_events AS related WHERE related.job_id = job_events.job_id)
+                    = CASE WHEN {chat} THEN 8 ELSE 6 END
                 AND (SELECT count(*) FROM vertex_build AS related WHERE related.job_id = job.job_id) = 2
                 AND json_array_length({graph}, '$.nodes') = 2
                 AND json_array_length({graph}, '$.edges') = 1
@@ -45,18 +69,25 @@ class NativeTextEvents:
                             (json_array(source.id, sink.id), json_array(sink.id, source.id))
                     WHEN 2 THEN job_events.event_type = 'build_start'
                         AND json_extract({{field}}, '$.data') = json_object()
-                    WHEN 3 THEN {source}
-                    WHEN 4 THEN {sink}
-                    WHEN 5 THEN job_events.event_type = 'output'
-                        AND json_array_length({result}, '$.outputs') = 1
-                        AND json_extract({{field}}, '$.data.component_id') = sink.id
-                        AND json_extract({{field}}, '$.data') = json_extract({result}, '$.outputs[0]')
-                    WHEN 6 THEN job_events.event_type = 'end'
-                        AND (SELECT count(*) FROM json_each({{field}}, '$.data')) = 1
-                        AND json_type({{field}}, '$.data.build_duration') IN ('real','integer')
-                        AND json_extract({{field}}, '$.data.build_duration') BETWEEN 0 AND 1.7976931348623157e308
+                    WHEN 3 THEN CASE WHEN {chat} THEN ({source_message}) ELSE ({source}) END
+                    WHEN 4 THEN CASE WHEN {chat} THEN ({chat_source}) ELSE ({sink}) END
+                    WHEN 5 THEN CASE WHEN {chat} THEN ({sink_message}) ELSE ({output_event}) END
+                    WHEN 6 THEN CASE WHEN {chat} THEN ({chat_sink}) ELSE ({end_event}) END
+                    WHEN 7 THEN {chat} AND ({output_event})
+                    WHEN 8 THEN {chat} AND ({end_event})
                     ELSE 0 END
             )
+        """
+
+    @staticmethod
+    def _message_event(row):
+        """The native add_message event adds the stored ID to the built Message."""
+        data = f"CASE WHEN json_valid({row}.data) THEN {row}.data ELSE NULL END"
+        return f"""
+            job_events.event_type = 'add_message'
+            AND json_type({{field}}, '$.data.id') = 'text'
+            AND json_extract({{field}}, '$.data.id') = json_extract({data}, '$.results.message.data.id')
+            AND json_remove(json_extract({{field}}, '$.data'), '$.id') = json_extract({data}, '$.results.message')
         """
 
     @staticmethod

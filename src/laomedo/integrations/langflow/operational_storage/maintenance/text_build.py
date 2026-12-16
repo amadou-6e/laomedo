@@ -39,6 +39,72 @@ class NativeTextBuild:
             value, sort_keys=sort_keys, ensure_ascii=True, allow_nan=False
         )
 
+    def accepts_chat(self, kind, flow_id, job_id, source_id, data, artifacts, params):
+        """Verify the native API build of a stored, attachment-free chat message."""
+        if (
+            self.dump is None
+            or kind not in ("ChatInput", "ChatOutput")
+            or any(
+                not isinstance(value, str)
+                or len(value) > MAX_NATIVE_TEXT_BUILD_CHARS
+                or "\0" in value
+                for value in (flow_id, job_id, data, artifacts, params)
+            )
+        ):
+            return False
+        try:
+            actual_data = json.loads(data, object_pairs_hook=self._unique)
+            actual_artifacts = json.loads(artifacts, object_pairs_hook=self._unique)
+            stored = actual_data["results"]["message"]["data"]
+            stamp = stored["timestamp"]
+            text = stored["text"]
+            elapsed = actual_data["timedelta"]
+            if (
+                not isinstance(text, str)
+                or "\0" in text
+                or not isinstance(stamp, str)
+                or re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6} UTC", stamp)
+                is None
+                or type(elapsed) not in (int, float)
+                or elapsed < 0
+                or (kind == "ChatOutput" and not isinstance(source_id, str))
+            ):
+                return False
+            expected = self._expected_chat(
+                kind,
+                str(UUID(flow_id)),
+                str(UUID(job_id)),
+                str(UUID(stored["id"])),
+                source_id,
+                stamp,
+                text,
+            )
+            artifact = expected["artifacts"]
+            display = {
+                "Message": text,
+                "Sender": artifact["sender"],
+                "Sender Name": artifact["sender_name"],
+                "Files": [],
+                "Type": "object",
+            }
+            return (
+                self._json(actual_data, sort_keys=True)
+                == self._json(self._wrapped(expected, elapsed), sort_keys=True)
+                and self._json(actual_artifacts, sort_keys=True)
+                == self._json(artifact, sort_keys=True)
+                and params
+                == self.dump([display], default_flow_style=False, allow_unicode=True)
+            )
+        except (
+            AttributeError,
+            KeyError,
+            TypeError,
+            ValueError,
+            RecursionError,
+            OverflowError,
+        ):
+            return False
+
     def accepts(self, vertex_id, flow_id, kind, data, artifacts, params):
         """Return one SQLite boolean even when submitted history is malformed."""
         if (
@@ -117,9 +183,9 @@ class NativeTextBuild:
         }
 
     @staticmethod
-    def _expected(kind, vertex_id, flow_id, stamp, text):
-        """Reproduce the two native components' closed plain-text record shape."""
-        fields = {
+    def _message_fields(flow_id, stamp):
+        """Reproduce the shared plain native Message defaults."""
+        return {
             "files": [],
             "sender": None,
             "sender_name": None,
@@ -148,6 +214,52 @@ class NativeTextBuild:
             "duration": None,
             "session_metadata": None,
         }
+
+    @classmethod
+    def _expected_chat(cls, kind, flow_id, job_id, message_id, source_id, stamp, text):
+        fields = cls._message_fields(flow_id, stamp)
+        sender, name = ("User", "User") if kind == "ChatInput" else ("Machine", "AI")
+        fields.update(
+            sender=sender,
+            sender_name=name,
+            session_id=flow_id,
+            run_id=job_id,
+            session_metadata={"graph_run_id": job_id},
+        )
+        if kind == "ChatOutput":
+            fields["properties"]["source"] = {
+                "id": source_id,
+                "display_name": "Chat Input",
+                "source": "Chat Input",
+            }
+        artifact = {
+            "type": "object",
+            "files": [],
+            "message": text,
+            "sender": sender,
+            "sender_name": name,
+        }
+        return {
+            "results": {
+                "message": {
+                    "text_key": "text",
+                    "data": {"text": text, "id": message_id, **fields},
+                    "default_value": "",
+                    **fields,
+                    "text": text,
+                }
+            },
+            "artifacts": artifact,
+            "outputs": {"message": {"message": text, "type": "text"}},
+            "logs": {"message": []},
+            "used_frozen_result": False,
+            "token_usage": None,
+        }
+
+    @classmethod
+    def _expected(cls, kind, vertex_id, flow_id, stamp, text):
+        """Reproduce the two native components' closed plain-text record shape."""
+        fields = cls._message_fields(flow_id, stamp)
         message = {"text": text, **fields}
         artifact = {
             "repr": json.dumps(message, indent=4) if kind == "TextInput" else text,

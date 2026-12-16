@@ -392,6 +392,13 @@ class DatabasePreparationTests(unittest.TestCase):
                 "1,0,'2026-01-01','2026-01-01')"
             )
             history = insert_native_background_history(connection, "owner")
+            chat = insert_native_background_history(connection, "owner", chat=True)
+            for table, rows in chat.items():
+                history.setdefault(table, []).extend(rows)
+            connection.row_factory = sqlite3.Row
+            history["flow"] = [
+                dict(row) for row in connection.execute("SELECT * FROM flow")
+            ]
         original = database.read_bytes()
         result = MaintenanceInspection(self.root).prepare(self.operation_id)
         self.assertEqual(result.status, "admitted", result.refusal)

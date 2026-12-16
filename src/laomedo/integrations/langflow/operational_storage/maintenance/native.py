@@ -188,14 +188,18 @@ class NativeInstallationInspection(InstallationInspection):
         query = f"SELECT count(*) FROM {self._quote(table)} WHERE {refusal}"
         if table != "vertex_build":
             return self._count(connection, query)
-        name = "laomedo_verified_text_build"
-        connection.create_function(
-            name, 6, NativeTextBuild().accepts, deterministic=True
+        build = NativeTextBuild()
+        functions = (
+            ("laomedo_verified_text_build", 6, build.accepts),
+            ("laomedo_verified_chat_build", 7, build.accepts_chat),
         )
+        for name, arity, verify in functions:
+            connection.create_function(name, arity, verify, deterministic=True)
         try:
             return self._count(connection, query)
         finally:
-            connection.create_function(name, 6, None)
+            for name, arity, _ in functions:
+                connection.create_function(name, arity, None)
 
     def _unclassified_fields(self, table: str) -> str:
         """Return fixed predicates for unrecognized structured configuration."""
@@ -266,7 +270,8 @@ class NativeInstallationInspection(InstallationInspection):
                 "parent_span_id IS NOT NULL AND NOT EXISTS ("
                 "SELECT 1 FROM span AS parent WHERE parent.id = span.parent_span_id "
                 "AND parent.trace_id = span.trace_id AND parent.id <> span.id)",
-                f"({scalar_inputs} OR {scalar_outputs}) AND ({self._native_text_span_refusal()})",
+                f"({scalar_inputs} OR {scalar_outputs}) AND ({self._native_text_span_refusal()}) "
+                f"AND ({self._native_chat_span_refusal()})",
                 self._invalid_json(
                     "attributes",
                     "json_type({field}) = 'object' AND NOT EXISTS ("
@@ -286,6 +291,7 @@ class NativeInstallationInspection(InstallationInspection):
                 "SELECT 1 FROM job WHERE job.job_id = vertex_build.job_id "
                 "AND job.flow_id = vertex_build.flow_id)",
                 f"CASE WHEN params IS NULL THEN {inline_data} OR {inline_artifacts} "
+                f"WHEN ({kind}) IN ('ChatInput','ChatOutput') THEN {self._native_chat_build_refusal(kind)} "
                 "ELSE valid IS NOT 1 OR NOT laomedo_verified_text_build("
                 f"vertex_build.id, vertex_build.flow_id, ({kind}), data, artifacts, params) END",
             )
@@ -293,6 +299,8 @@ class NativeInstallationInspection(InstallationInspection):
             kind = self._saved_vertex_kind(
                 '"transaction".vertex_id', '"transaction".flow_id'
             )
+            chat = self._chat_record_inputs(kind, '"transaction".flow_id')
+            output = f"CASE WHEN ({kind}) IN ('ChatInput','ChatOutput') THEN '$.message' ELSE '$.text' END"
             return (
                 "status IS NOT 'success' OR target_id IS NOT NULL OR error IS NOT NULL",
                 self._invalid_json(
@@ -302,17 +310,17 @@ class NativeInstallationInspection(InstallationInspection):
                     "AND json_type({field}, '$.input_value') = 'text' "
                     "AND json_type({field}, '$.use_global_variable') = 'false' "
                     "AND (SELECT count(*) FROM json_each({field})) = 2 "
-                    "WHEN 'TextOutput' THEN json({field}) = '{{}}' ELSE 0 END",
+                    f"WHEN 'TextOutput' THEN json({{field}}) = '{{{{}}}}' ELSE ({chat}) END",
                     required=True,
                 ),
                 self._invalid_json(
                     "outputs",
                     "json_type({field}) = 'object' "
                     "AND (SELECT count(*) FROM json_each({field})) = 1 "
-                    "AND json_type({field}, '$.text') = 'object' "
-                    "AND (SELECT count(*) FROM json_each({field}, '$.text')) = 2 "
-                    "AND json_type({field}, '$.text.message') = 'text' "
-                    "AND json_extract({field}, '$.text.type') = 'text'",
+                    f"AND json_type({{field}}, ({output})) = 'object' "
+                    f"AND (SELECT count(*) FROM json_each({{field}}, ({output}))) = 2 "
+                    f"AND json_type({{field}}, ({output}) || '.message') = 'text' "
+                    f"AND json_extract({{field}}, ({output}) || '.type') = 'text'",
                     required=True,
                 ),
             )
@@ -386,6 +394,112 @@ class NativeInstallationInspection(InstallationInspection):
             "WHEN 'TextOutput' THEN 'Text Output' END = span.name "
             "AND json_extract(CASE WHEN json_valid(build.data) THEN build.data ELSE 'null' END, "
             "'$.results.text') = json_extract({field}, '$.text'))",
+            required=True,
+        )
+        return f"span.span_type IS NOT 'chain' OR span.status IS NOT 'ok' OR ({inputs}) OR ({outputs})"
+
+    def _native_chat_build_refusal(self, kind: str) -> str:
+        """Require both a verified display and its row in the owning chat history."""
+        message = "(CASE WHEN result.type = 'object' THEN result.value ELSE json_object() END) -> '$.data'"
+        message_id = self._canonical_uuid("message.id")
+        source_id = (
+            "SELECT edge.value ->> '$.source' FROM flow, "
+            "json_each(CASE WHEN json_valid(flow.data) THEN flow.data ELSE json_object() END, '$.edges') edge "
+            "WHERE flow.id = vertex_build.flow_id AND edge.type = 'object' "
+            "AND edge.value ->> '$.target' = vertex_build.id"
+        )
+        return f"""
+            vertex_build.valid IS NOT 1 OR NOT laomedo_verified_chat_build(
+                ({kind}), vertex_build.flow_id, vertex_build.job_id, ({source_id}),
+                vertex_build.data, vertex_build.artifacts, vertex_build.params
+            ) OR NOT EXISTS (
+                SELECT 1 FROM job JOIN flow ON flow.id = job.flow_id AND flow.user_id = job.user_id
+                JOIN message ON message.run_id = job.job_id AND message.flow_id = job.flow_id
+                    AND message.user_id = job.user_id
+                JOIN json_each(CASE WHEN json_valid(vertex_build.data) THEN vertex_build.data
+                                    ELSE json_object() END, '$.results') result
+                WHERE job.job_id = vertex_build.job_id AND job.flow_id = vertex_build.flow_id
+                AND job.status = 'completed' AND job.type = 'workflow' AND result.key = 'message'
+                AND result.type = 'object' AND ({message}) ->> '$.id' = ({message_id})
+                AND ({message}) ->> '$.text' = message.text
+                AND ({message}) ->> '$.sender' = message.sender
+                AND ({message}) ->> '$.sender_name' = message.sender_name
+                AND ({message}) ->> '$.timestamp' = message.timestamp || ' UTC'
+                AND ({message}) ->> '$.session_id' = message.session_id
+                AND message.category = 'message' AND message.context_id = ''
+                AND message.error = 0 AND message.edit = 0 AND message.is_output = 0
+                AND CASE WHEN json_valid(message.properties) THEN json(message.properties) END
+                    = ({message}) -> '$.properties'
+                AND CASE WHEN json_valid(message.session_metadata) THEN json(message.session_metadata) END
+                    = ({message}) -> '$.session_metadata'
+                AND CASE WHEN json_valid(message.files) THEN json(message.files) END = json_array()
+                AND CASE WHEN json_valid(message.content_blocks) THEN json(message.content_blocks) END = json_array()
+            )
+        """
+
+    def _chat_record_inputs(self, kind: str, flow_id: str, *, span=False) -> str:
+        """Recognize the pinned fields supplied to a native chat component."""
+        flow = self._canonical_uuid(flow_id)
+        source_extra = "AND json_extract({field}, '$.files') IS ''" if span else ""
+        sink_extra = (
+            "AND json_type({field}, '$.input_value') IS 'object'" if span else ""
+        )
+        return f"""
+            json_type({{field}}) = 'object'
+            AND json_extract({{field}}, '$.session_id') = ({flow})
+            AND json_extract({{field}}, '$.context_id') IS ''
+            AND json_type({{field}}, '$.should_store_message') IS 'true'
+            AND CASE ({kind})
+                WHEN 'ChatInput' THEN (SELECT count(*) FROM json_each({{field}})) = {6 + int(span)}
+                    AND json_type({{field}}, '$.input_value') IS 'text'
+                    AND json_extract({{field}}, '$.sender') IS 'User'
+                    AND json_extract({{field}}, '$.sender_name') IS 'User' {source_extra}
+                WHEN 'ChatOutput' THEN (SELECT count(*) FROM json_each({{field}})) = {7 + int(span)}
+                    AND json_extract({{field}}, '$.sender') IS 'Machine'
+                    AND json_extract({{field}}, '$.sender_name') IS 'AI'
+                    AND json_type({{field}}, '$.clean_data') IS 'true'
+                    AND json_extract({{field}}, '$.data_template') IS '{{{{text}}}}' {sink_extra}
+                ELSE 0 END
+        """
+
+    def _native_chat_span_refusal(self) -> str:
+        """Link native chat span messages to both checked builds in the same job."""
+        flow_id = "(SELECT trace.flow_id FROM trace WHERE trace.id = span.trace_id)"
+        kind = "CASE span.name WHEN 'Chat Input' THEN 'ChatInput' WHEN 'Chat Output' THEN 'ChatOutput' END"
+        inputs = self._invalid_json(
+            "inputs", self._chat_record_inputs(kind, flow_id, span=True), required=True
+        )
+        source_kind = self._saved_vertex_kind("source.id", "source.flow_id")
+        output_kind = self._saved_vertex_kind("output.id", "output.flow_id")
+        build = (
+            "CASE WHEN json_valid(output.data) THEN output.data ELSE json_object() END"
+        )
+        source = (
+            "CASE WHEN json_valid(source.data) THEN source.data ELSE json_object() END"
+        )
+        recorded = (
+            "CASE WHEN json_valid(span.inputs) THEN span.inputs ELSE json_object() END"
+        )
+        outputs = self._invalid_json(
+            "outputs",
+            f"""
+            json_type({{field}}) = 'object' AND json_type({{field}}, '$.message') = 'object'
+            AND (SELECT count(*) FROM json_each({{field}})) = 1
+            AND EXISTS (
+                SELECT 1 FROM trace JOIN vertex_build AS output ON output.flow_id = trace.flow_id
+                WHERE trace.id = span.trace_id AND output.valid = 1 AND output.params IS NOT NULL
+                AND output.job_id IS NOT NULL AND ({output_kind}) = ({kind})
+                AND json_extract({{field}}, '$.message') = json_extract({build}, '$.results.message')
+                AND CASE span.name WHEN 'Chat Input' THEN
+                    json_extract({recorded}, '$.input_value') = json_extract({{field}}, '$.message.text')
+                    WHEN 'Chat Output' THEN EXISTS (
+                        SELECT 1 FROM vertex_build AS source WHERE source.job_id = output.job_id
+                        AND source.flow_id = output.flow_id AND source.valid = 1 AND source.params IS NOT NULL
+                        AND ({source_kind}) = 'ChatInput'
+                        AND json_extract({recorded}, '$.input_value') = json_extract({source}, '$.results.message')
+                    ) ELSE 0 END
+            )
+        """,
             required=True,
         )
         return f"span.span_type IS NOT 'chain' OR span.status IS NOT 'ok' OR ({inputs}) OR ({outputs})"

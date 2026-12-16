@@ -1009,6 +1009,43 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO candidate")
                     self.connection.execute("RELEASE candidate")
 
+    def test_requires_consistent_native_chat_messages_builds_and_events(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        history = insert_native_background_history(self.connection, "owner", chat=True)
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        event = json.loads(history["job_events"][2]["payload"])
+        event["data"]["id"] = "different-message"
+        build = json.loads(history["vertex_build"][0]["data"])
+        build["results"]["message"]["data"]["session_metadata"][
+            "provider_token"
+        ] = "fixture"
+        for sql, values in (
+            ("UPDATE job_events SET payload = ? WHERE seq = 3", (json.dumps(event),)),
+            (
+                "UPDATE vertex_build SET data = ? WHERE id = 'ChatInput-native-proof'",
+                (json.dumps(build),),
+            ),
+            ("UPDATE message SET text = 'Different history' WHERE sender = 'User'", ()),
+            ("UPDATE message SET user_id = 'another-owner' WHERE sender = 'User'", ()),
+            (
+                "UPDATE message SET files = '[\"attachment.txt\"]' WHERE sender = 'User'",
+                (),
+            ),
+            ("UPDATE span SET inputs = '{}' WHERE name = 'Chat Output'", ()),
+        ):
+            with self.subTest(sql=sql):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(sql, values)
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()
         for table, field, value in (

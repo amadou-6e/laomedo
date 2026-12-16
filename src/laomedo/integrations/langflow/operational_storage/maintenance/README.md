@@ -393,14 +393,20 @@ direct graph result and the API's native `ResultDataResponse` are supported.
 The API wrapper repeats the artifacts under `message` and carries elapsed
 time in seconds and the corresponding native display string. The validator takes
 bounded values through one SQLite predicate and returns only a match flag.
+For default ChatInput and ChatOutput, `NativeTextBuild.accepts_chat` verifies the
+stored message and its fixed display artifact against the recorded job, flow,
+and source vertex. The database guard also requires the matching message row
+owned by that same job and flow.
 The original stored YAML is compared with regenerated display YAML and never
 parsed. The pinned native PyYAML renderer must be available for these rows.
 Successful text-node transactions retain the plain text output and the pinned
 input fields associated with a vertex in the owning flow. The TextInput record
 must use a literal input. TextOutput records have an empty transaction input.
 `NativeTextEvents.shape` recognizes the six durable events of a completed
-TextInput → TextOutput run. Its predicate links the events to a single job,
-its stored result, and the two builds in their owner-bound flow. Event files,
+TextInput → TextOutput run and the eight durable events of a completed
+ChatInput → ChatOutput run. Its predicate links the events to a single job,
+its stored result, and the two builds in their owner-bound flow. Chat messages
+must match the checked builds and their stored message identifiers. Event files,
 warnings, explicitly paused runs and other graph types require their own
 classification. This enables offline retention only. No event replay route
 is mounted by the private-connection app.
