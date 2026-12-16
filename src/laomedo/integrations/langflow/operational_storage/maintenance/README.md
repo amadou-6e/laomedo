@@ -379,6 +379,9 @@ private workflows with shipped GitHub Issue, PR, Codex, Claude, OpenCode,
 pinned Local Skill nodes and the two native text components, trace summaries, and native messages with
 display properties and grouped text, reasoning or usage history. Finished
 workflow jobs can retain native text output captures and trace correlation.
+Completed native background jobs can also retain the default Langflow text
+request and its native ownership heartbeat. The request names the same flow
+and carries no overrides, files, deduplication key or continuation state.
 Spans can retain typed text fields and token counts. Vertex builds can retain
 data-free records and text results without executable parameters or artifacts.
 The native text build format also admits a display representation when it
@@ -390,6 +393,9 @@ time in seconds and the corresponding native display string. The validator takes
 bounded values through one SQLite predicate and returns only a match flag.
 The original stored YAML is compared with regenerated display YAML and never
 parsed. The pinned native PyYAML renderer must be available for these rows.
+Successful text-node transactions retain the plain text output and the pinned
+input fields associated with a vertex in the owning flow. The TextInput record
+must use a literal input. TextOutput records have an empty transaction input.
 The history rules verify that jobs and builds belong to the owning flow and that
 parent spans belong to the same trace. Unknown structured history and resumable
 jobs require a separate policy. Known

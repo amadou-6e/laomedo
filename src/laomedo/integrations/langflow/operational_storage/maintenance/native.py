@@ -85,6 +85,7 @@ class NativeInstallationInspection(InstallationInspection):
         "vertex_build": (
             "timestamp id data artifacts params build_id flow_id valid job_id"
         ),
+        "transaction": "timestamp vertex_id target_id inputs outputs status id flow_id error",
         "job": (
             "job_id flow_id status created_timestamp finished_timestamp type user_id "
             "asset_id asset_type dedupe_key job_metadata result error"
@@ -109,6 +110,13 @@ class NativeInstallationInspection(InstallationInspection):
         "flow": ("tags",),
         "message": ("files",),
     }
+
+    _TRACEPARENT = (
+        "min(type) = 'text' AND length(min(atom)) = 55 "
+        "AND substr(min(atom),1,3) = '00-' AND substr(min(atom),36,1) = '-' "
+        "AND substr(min(atom),53,1) = '-' AND length(replace(min(atom),'-','')) = 52 "
+        "AND min(atom) NOT GLOB '*[^0-9a-f-]*'"
+    )
 
     def __init__(self) -> None:
         """Read only the installed public resource and verify its pinned identity."""
@@ -254,6 +262,7 @@ class NativeInstallationInspection(InstallationInspection):
         if table == "vertex_build":
             inline_data = self._invalid_json("data", text_only)
             inline_artifacts = self._invalid_json("artifacts", empty_object)
+            kind = self._saved_vertex_kind("vertex_build.id", "vertex_build.flow_id")
             return (
                 "NOT EXISTS (SELECT 1 FROM flow WHERE flow.id = vertex_build.flow_id "
                 "AND flow.user_id IS NOT NULL)",
@@ -262,12 +271,34 @@ class NativeInstallationInspection(InstallationInspection):
                 "AND job.flow_id = vertex_build.flow_id)",
                 f"CASE WHEN params IS NULL THEN {inline_data} OR {inline_artifacts} "
                 "ELSE valid IS NOT 1 OR NOT laomedo_verified_text_build("
-                "vertex_build.id, vertex_build.flow_id, "
-                "(SELECT node.value ->> '$.data.type' FROM flow, "
-                "json_each(CASE WHEN json_valid(flow.data) THEN flow.data ELSE '{}' END, '$.nodes') node "
-                "WHERE flow.id = vertex_build.flow_id AND "
-                "(CASE WHEN node.type = 'object' THEN node.value ELSE '{}' END) "
-                "->> '$.id' = vertex_build.id), data, artifacts, params) END",
+                f"vertex_build.id, vertex_build.flow_id, ({kind}), data, artifacts, params) END",
+            )
+        if table == "transaction":
+            kind = self._saved_vertex_kind(
+                '"transaction".vertex_id', '"transaction".flow_id'
+            )
+            return (
+                "status IS NOT 'success' OR target_id IS NOT NULL OR error IS NOT NULL",
+                self._invalid_json(
+                    "inputs",
+                    f"CASE ({kind}) "
+                    "WHEN 'TextInput' THEN json_type({field}) = 'object' "
+                    "AND json_type({field}, '$.input_value') = 'text' "
+                    "AND json_type({field}, '$.use_global_variable') = 'false' "
+                    "AND (SELECT count(*) FROM json_each({field})) = 2 "
+                    "WHEN 'TextOutput' THEN json({field}) = '{{}}' ELSE 0 END",
+                    required=True,
+                ),
+                self._invalid_json(
+                    "outputs",
+                    "json_type({field}) = 'object' "
+                    "AND (SELECT count(*) FROM json_each({field})) = 1 "
+                    "AND json_type({field}, '$.text') = 'object' "
+                    "AND (SELECT count(*) FROM json_each({field}, '$.text')) = 2 "
+                    "AND json_type({field}, '$.text.message') = 'text' "
+                    "AND json_extract({field}, '$.text.type') = 'text'",
+                    required=True,
+                ),
             )
         if table == "job":
             return (
@@ -276,24 +307,78 @@ class NativeInstallationInspection(InstallationInspection):
                 "asset_id IS NOT NULL OR asset_type IS NOT NULL OR dedupe_key IS NOT NULL",
                 "NOT EXISTS (SELECT 1 FROM flow WHERE flow.id = job.flow_id "
                 "AND flow.user_id = job.user_id)",
-                self._invalid_json("job_metadata", self._job_trace_metadata()),
+                self._invalid_json(
+                    "job_metadata",
+                    f"({self._job_trace_metadata()}) OR ({self._background_job_metadata()})",
+                ),
                 self._invalid_json("error", empty_object),
                 self._invalid_json("result", self._completed_text_outputs()),
             )
         return ()
 
     @staticmethod
-    def _job_trace_metadata() -> str:
+    def _saved_vertex_kind(vertex_id: str, flow_id: str) -> str:
+        """Resolve a record's vertex against its owner-bound saved flow."""
+        return (
+            "SELECT node.value ->> '$.data.type' FROM flow, "
+            "json_each(CASE WHEN json_valid(flow.data) THEN flow.data ELSE json_object() END, '$.nodes') node "
+            f"WHERE flow.id = {flow_id} AND flow.user_id IS NOT NULL AND "
+            "(CASE WHEN node.type = 'object' THEN node.value ELSE json_object() END) "
+            f"->> '$.id' = {vertex_id}"
+        )
+
+    @classmethod
+    def _job_trace_metadata(cls) -> str:
         """Recognize the pinned writer's W3C trace context without arbitrary headers."""
         return (
             "json_type({field}) = 'object' AND NOT EXISTS ("
             "SELECT 1 FROM json_each({field}) GROUP BY key "
-            "HAVING key <> 'otel_traceparent' OR count(*) <> 1 OR min(type) <> 'text' "
-            "OR length(min(atom)) <> 55 OR substr(min(atom),1,3) <> '00-' "
-            "OR substr(min(atom),36,1) <> '-' OR substr(min(atom),53,1) <> '-' "
-            "OR length(replace(min(atom),'-','')) <> 52 "
-            "OR min(atom) GLOB '*[^0-9a-f-]*')"
+            f"HAVING key <> 'otel_traceparent' OR count(*) <> 1 OR NOT ({cls._TRACEPARENT}))"
         )
+
+    @classmethod
+    def _background_job_metadata(cls) -> str:
+        """Match one complete pinned request without overrides or continuation state."""
+        return f"""
+            job.status = 'completed' AND job.finished_timestamp IS NOT NULL
+            AND json_type({{field}}) = 'object'
+            AND json_type({{field}}, '$.request') = 'object'
+            AND (json_type({{field}}, '$.owner') IS NULL) = (json_type({{field}}, '$.heartbeat_at') IS NULL)
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each({{field}}) GROUP BY key
+                HAVING count(*) <> 1 OR CASE key
+                    WHEN 'request' THEN 0
+                    WHEN 'owner' THEN min(type) <> 'text' OR min(atom) NOT GLOB 'api:[0-9]*'
+                        OR substr(min(atom),-9,1) <> ':'
+                        OR substr(min(atom),5,length(min(atom))-13) GLOB '*[^0-9]*'
+                        OR substr(min(atom),-8) GLOB '*[^0-9a-f]*'
+                    WHEN 'heartbeat_at' THEN min(type) <> 'text'
+                        OR length(min(atom)) NOT IN (25,32)
+                        OR substr(min(atom),11,1) <> 'T'
+                        OR substr(min(atom),-6) <> '+00:00'
+                        OR julianday(min(atom)) IS NULL
+                    WHEN 'otel_traceparent' THEN NOT ({cls._TRACEPARENT})
+                    ELSE 1 END
+            )
+            AND (SELECT count(*) FROM json_each({{field}}, '$.request')) = 15
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each({{field}}, '$.request') GROUP BY key
+                HAVING count(*) <> 1 OR CASE
+                    WHEN key = 'flow_id' THEN min(type) <> 'text' OR min(atom) <>
+                        (substr(job.flow_id,1,8) || '-' || substr(job.flow_id,9,4) || '-' ||
+                         substr(job.flow_id,13,4) || '-' || substr(job.flow_id,17,4) || '-' ||
+                         substr(job.flow_id,21,12))
+                        OR length(job.flow_id) <> 32 OR job.flow_id GLOB '*[^0-9a-f]*'
+                    WHEN key = 'mode' THEN min(type) <> 'text' OR min(atom) <> 'background'
+                    WHEN key = 'stream_protocol' THEN min(type) <> 'text' OR min(atom) <> 'langflow'
+                    WHEN key = 'input_value' THEN min(type) <> 'text'
+                    WHEN key IN ('expose_graph_state','persist_messages') THEN min(type) NOT IN ('true','false')
+                    WHEN key IN ('session_id','output_ids','data','files','start_component_id',
+                                 'stop_component_id','idempotency_key','end_user_id',
+                                 'component_substitution_warning') THEN min(type) <> 'null'
+                    ELSE 1 END
+            )
+        """
 
     @staticmethod
     def _completed_text_outputs() -> str:
@@ -336,13 +421,15 @@ class NativeInstallationInspection(InstallationInspection):
             )
         """
 
-    def _invalid_json(self, column: str, valid_shape: str) -> str:
-        """Allow absent values and evaluate JSON predicates only on valid TEXT."""
+    def _invalid_json(self, column: str, valid_shape: str, *, required=False) -> str:
+        """Evaluate JSON predicates only on valid TEXT."""
         field = self._quote(column)
+        absent = int(required)
+        null_allowed = "" if required else f"json_type({field}) = 'null' OR "
         return (
-            f"CASE WHEN {field} IS NULL THEN 0 "
+            f"CASE WHEN {field} IS NULL THEN {absent} "
             f"WHEN typeof({field}) <> 'text' OR NOT json_valid({field}) THEN 1 "
             f"WHEN instr({field}, char(0)) OR instr({field}, '\\u0000') THEN 1 "
-            f"WHEN json_type({field}) = 'null' OR ({valid_shape.format(field=field)}) "
+            f"WHEN {null_allowed}({valid_shape.format(field=field)}) "
             "THEN 0 ELSE 1 END"
         )

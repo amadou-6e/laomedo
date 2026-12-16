@@ -695,6 +695,122 @@ class NativeInstallationInspectionTests(unittest.TestCase):
                     InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
                 )
 
+    def test_classifies_successful_transactions_for_native_text_vertices(self):
+        if NativeTextBuild().dump is None:
+            self.skipTest("Requires the pinned Langflow YAML renderer")
+        flow_id, _, builds = insert_native_text_builds(self.connection, "owner")
+        (source, _, data, _, _), (sink, _, _, _, _) = builds
+        output = json.loads(data)["outputs"]
+        source_inputs = {
+            "input_value": output["text"]["message"],
+            "use_global_variable": False,
+        }
+        self.connection.executemany(
+            'INSERT INTO "transaction"(id, timestamp, vertex_id, inputs, outputs, status, flow_id) '
+            "VALUES (?, '2026-01-01', ?, ?, ?, 'success', ?)",
+            [
+                (
+                    "source",
+                    source,
+                    json.dumps(source_inputs),
+                    json.dumps(output),
+                    flow_id,
+                ),
+                ("sink", sink, "{}", json.dumps(output), flow_id),
+            ],
+        )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for field, value in (
+            ("inputs", json.dumps({**source_inputs, "use_global_variable": True})),
+            ("inputs", json.dumps({**source_inputs, "provider_token": "fixture"})),
+            ("outputs", '{"text":{"message":"x","type":"text","type":"text"}}'),
+            ("outputs", "null"),
+            ("flow_id", "flow"),
+            ("vertex_id", "unknown"),
+            ("status", "error"),
+            ("target_id", sink),
+        ):
+            with self.subTest(field=field, value=value):
+                self.connection.execute("SAVEPOINT candidate")
+                try:
+                    self.connection.execute(
+                        f"UPDATE \"transaction\" SET {field} = ? WHERE id = 'source'",
+                        (value,),
+                    )
+                    self.assertEqual(
+                        self.inspector.inspect(self.connection).refusal,
+                        InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                    )
+                finally:
+                    self.connection.execute("ROLLBACK TO candidate")
+                    self.connection.execute("RELEASE candidate")
+
+    def test_classifies_completed_default_background_request(self):
+        self._insert_terminal_history()
+        request = {
+            "flow_id": "5f53bdad-da16-45d2-8e88-672be953918c",
+            "mode": "background",
+            "stream_protocol": "langflow",
+            "input_value": "ordinary historical text",
+            "session_id": None,
+            "output_ids": None,
+            "data": None,
+            "files": None,
+            "start_component_id": None,
+            "stop_component_id": None,
+            "expose_graph_state": True,
+            "idempotency_key": None,
+            "persist_messages": True,
+            "end_user_id": None,
+            "component_substitution_warning": None,
+        }
+        flow_id = request["flow_id"].replace("-", "")
+        metadata = {
+            "request": request,
+            "owner": "api:18210:0123abcd",
+            "heartbeat_at": "2026-01-01T12:00:00.123456+00:00",
+        }
+        with self.connection:
+            self.connection.execute(
+                "UPDATE flow SET id = ? WHERE id = 'flow'", (flow_id,)
+            )
+            self.connection.execute("UPDATE trace SET flow_id = ?", (flow_id,))
+            self.connection.execute("UPDATE vertex_build SET flow_id = ?", (flow_id,))
+            self.connection.execute("UPDATE message SET flow_id = ?", (flow_id,))
+            self.connection.execute(
+                "UPDATE job SET flow_id = ?, finished_timestamp = '2026-01-01', job_metadata = ?",
+                (flow_id, json.dumps(metadata)),
+            )
+        self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for candidate in (
+            {"request": request},
+            {
+                **metadata,
+                "owner": "api:3:0123abcd",
+                "heartbeat_at": "2026-01-01T12:00:00+00:00",
+            },
+        ):
+            self.connection.execute(
+                "UPDATE job SET job_metadata = ?", (json.dumps(candidate),)
+            )
+            self.assertEqual(self.inspector.inspect(self.connection).status, "admitted")
+        for candidate in (
+            {**metadata, "owner": "api:1:0123zzzz"},
+            {**metadata, "heartbeat_at": None},
+            {**metadata, "request_overrides_encrypted": "synthetic envelope"},
+            {**metadata, "request": {**request, "files": ["attachment.txt"]}},
+            {**metadata, "request": {**request, "data": {"nodes": []}}},
+            {**metadata, "request": {**request, "flow_id": "other-flow"}},
+        ):
+            with self.subTest(candidate=candidate):
+                self.connection.execute(
+                    "UPDATE job SET job_metadata = ?", (json.dumps(candidate),)
+                )
+                self.assertEqual(
+                    self.inspector.inspect(self.connection).refusal,
+                    InspectionRefusal.SECRET_CONFIGURATION_UNCLASSIFIED,
+                )
+
     def test_refuses_ambiguous_or_unclassified_terminal_history(self):
         self._insert_terminal_history()
         for table, field, value in (
